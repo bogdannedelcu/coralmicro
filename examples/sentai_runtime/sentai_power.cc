@@ -22,6 +22,7 @@ extern "C" int sentai_power_arm_motion(int mg);
 extern "C" int sentai_power_arm_sound(int db);
 extern "C" int sentai_power_motion_latched(void);
 extern "C" void sentai_fs_prepare_poweroff(void);   // sentai_runtime.cc
+extern "C" void sentai_boot_stamp_at(int i, uint32_t tick);   // defined below
 
 namespace {
 // SNVS LPGPR0 survives the power-down: magic | armed sources.
@@ -56,6 +57,12 @@ extern "C" void sentai_power_boot_snapshot(void) {
   s_t_app = SNVS->LPSRTCLR;
   s_t_loader = SNVS->LPGPR[1];
   s_t_jump = SNVS->LPGPR[2];
+  {  // loader milestones packed by apps/elf_loader into LPGPR3 (ms after the loader start)
+    const uint32_t w = SNVS->LPGPR[3];
+    const uint32_t f[3] = {(w >> 20) & 0x3FFu, (w >> 10) & 0x3FFu, w & 0x3FFu};
+    for (int i = 0; i < 3; ++i)
+      if (f[i] != 0x3FFu && s_t_loader != 0) sentai_boot_stamp_at(15 + i, s_t_loader + ((f[i] << 15) / 1000u));
+  }
   s_t_alarm = s_t_loader;                                  // default reference: loader start
   s_boot_gpr = SNVS->LPGPR[0];
   s_boot_lpsr = SNVS->LPSR;
@@ -80,10 +87,11 @@ extern "C" void sentai_wake_times_ms(int32_t out[5]) {
   for (int i = 0; i < 5; ++i) out[i] = (int32_t)(((uint64_t)(uint32_t)(t[i] - s_t_alarm) * 1000u) >> 15);
 }
 // Boot profiling: SRTC stamp i (0..11), read back in ms by sentai.sys.boot_stamps().
-namespace { uint32_t s_stamp[12] = {0}; }
-extern "C" void sentai_boot_stamp(int i) { if (i >= 0 && i < 12) s_stamp[i] = SNVS->LPSRTCLR; }
+namespace { uint32_t s_stamp[20] = {0}; }
+extern "C" void sentai_boot_stamp(int i) { if (i >= 0 && i < 20) s_stamp[i] = SNVS->LPSRTCLR; }
+extern "C" void sentai_boot_stamp_at(int i, uint32_t tick) { if (i >= 0 && i < 20) s_stamp[i] = tick; }
 extern "C" int sentai_boot_stamp_ms(int i) {
-  if (i < 0 || i >= 12 || s_stamp[i] == 0) return -1;
+  if (i < 0 || i >= 20 || s_stamp[i] == 0) return -1;
   return (int)(((uint64_t)(uint32_t)(s_stamp[i] - s_t_alarm) * 1000u) >> 15);
 }
 // Boot complete and healthy: stamp the time and let the loader skip its 1 s USB window next time.

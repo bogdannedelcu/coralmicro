@@ -332,6 +332,12 @@ extern "C" void sentai_storage_boot_succeeded(void) {
   }
 }
 
+// EXP-s279 boot profiling hooks (SentAI: examples/sentai_runtime/sentai_power.cc).  Weak: other
+// applications link without them.  Slots 9..14 = main() milestones, SRTC ticks.
+extern "C" __attribute__((weak)) void sentai_boot_stamp(int i);
+extern "C" __attribute__((weak)) void sentai_boot_stamp_at(int i, uint32_t srtc_tick);
+#define SENTAI_BOOT_STAMP(i) do { if (sentai_boot_stamp) sentai_boot_stamp(i); } while (0)
+
 extern "C" int real_main(int argc, char** argv, bool init_console_tx,
                          bool init_console_rx) {
   // Snapshot the previous boot's last progress checkpoint BEFORE we touch
@@ -340,7 +346,10 @@ extern "C" int real_main(int argc, char** argv, bool init_console_tx,
   g_boot_persist.prev_progress = g_boot_persist.progress;
   g_boot_persist.progress = 0;
 
+  const uint32_t srtc_at_main = SNVS->LPSRTCLR;
   BOARD_InitHardware(true);
+  if (sentai_boot_stamp_at) sentai_boot_stamp_at(9, srtc_at_main);   // main() entered
+  SENTAI_BOOT_STAMP(10);                                              // BOARD_InitHardware done
   SEMA4_Init(SEMA4);
   coralmicro::ResetStoreStats();
   coralmicro::TimerInit();
@@ -413,6 +422,7 @@ extern "C" int real_main(int argc, char** argv, bool init_console_tx,
   sentai_boot_progress_mark(0x02);
 
   CHECK(coralmicro::LfsInit());
+  SENTAI_BOOT_STAMP(11);   // LittleFS (NAND) mounted
   sentai_boot_progress_mark(0x03);
   // 2026-10-30: the user filesystem lives on the microSD card (FileX over
   // fx_sd_driver).  Its mount — and, in storage mode, the raw block-layer
@@ -477,7 +487,9 @@ extern "C" int real_main(int argc, char** argv, bool init_console_tx,
   #if ENABLE_EDGETPU_DFU
     coralmicro::EdgeTpuDfuTask::GetSingleton()->Init();
   #endif
+  SENTAI_BOOT_STAMP(12);   // USB device + host initialised
   coralmicro::EdgeTpuTask::GetSingleton()->Init();
+  SENTAI_BOOT_STAMP(13);   // EdgeTpuTask initialised
   #if ENABLE_TEMP_SENSOR
     coralmicro::TempSensorInit();
   #endif
@@ -607,6 +619,7 @@ extern "C" int real_main(int argc, char** argv, bool init_console_tx,
                     nullptr, coralmicro::kAppTaskPriority, nullptr) == pdPASS);
 
   sentai_boot_progress_mark(0x06);
+  SENTAI_BOOT_STAMP(14);   // about to start the scheduler
   vTaskStartScheduler();
   return 0;
 }

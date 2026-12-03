@@ -193,10 +193,16 @@ usb_device_class_config_struct_t elfloader_config_data_ = {
 };
 
 typedef void (*entry_point)(void);
+// EXP-s279 boot profiling: SRTC ticks (1/32768 s) at loader milestones, packed into SNVS LPGPR3 as
+// three 10-bit millisecond offsets from the loader start (LPGPR1): LittleFS mounted, ELF read
+// started, ELF read finished.
+static uint32_t s_tick_lfs = 0, s_tick_read0 = 0, s_tick_read1 = 0;
+
 void elfloader_main(void *param) {
   ssize_t elf_size = -1;
   std::unique_ptr<uint8_t[]> application_elf;
   if (!param) {
+    s_tick_read0 = SNVS->LPSRTCLR;
     elf_size = coralmicro::LfsSize("/default.elf");
     if (elf_size != -1) {
       application_elf = std::make_unique<uint8_t[]>(elf_size);
@@ -205,6 +211,7 @@ void elfloader_main(void *param) {
         application_elf.reset();
       }
     }
+    s_tick_read1 = SNVS->LPSRTCLR;
   } else {
     application_elf.reset(reinterpret_cast<uint8_t *>(param));
   }
@@ -239,6 +246,15 @@ void elfloader_main(void *param) {
 
   entry_point entry_point_fn =
       reinterpret_cast<entry_point>(elf_header->e_entry);
+  {
+    const uint32_t t0 = SNVS->LPGPR[1];
+    auto ms = [t0](uint32_t t) -> uint32_t {
+      if (t == 0) return 0x3FFu;
+      const uint32_t v = (uint32_t)(((uint64_t)(uint32_t)(t - t0) * 1000u) >> 15);
+      return v > 0x3FEu ? 0x3FEu : v;
+    };
+    SNVS->LPGPR[3] = (ms(s_tick_lfs) << 20) | (ms(s_tick_read0) << 10) | ms(s_tick_read1);
+  }
   SNVS->LPGPR[2] = SNVS->LPSRTCLR;   // EXP-s279: SRTC tick at the jump into the application
   entry_point_fn();
 
@@ -286,6 +302,7 @@ extern "C" int main(int argc, char **argv) {
     GPIO_PinInit(GPIO3, 15, &v33);
   }
   coralmicro::LfsInit();
+  s_tick_lfs = SNVS->LPSRTCLR;
 
   TaskHandle_t usb_task;
   // Create a task that keeps the device from attempting to sleep.

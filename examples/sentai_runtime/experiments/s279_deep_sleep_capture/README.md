@@ -137,6 +137,24 @@ the card before these builds; it now flushes the boot log and dismounts cleanly.
 Still to look at: the loader (550 ms) and main() before app_main (233 ms); the 362 ms cold SD init
 (not broken down: card-internal power-up vs our delays); the real motion and sound wake tests.
 
+### Where the remaining boot time goes (build 1817, `boot_timeline.py`, ms after loader start)
+
+| at | step | what |
+|---:|---:|---|
+| 9 | 9 | loader: LittleFS (NAND) mounted |
+| 61 | 52 | loader: USB init (fixed `SDK_DelayAtLeastUs(50000)` in `UsbDeviceTask::Init`) + 2 ms timer |
+| 521 | **460** | loader: `/default.elf` (1.4 MB) read from LittleFS on NAND = ~3 MB/s |
+| 551 | 30 | loader: ELF segments copied |
+| 667 | 115 | main(): `BOARD_InitHardware` (clocks, SEMC, memset of the 17.2 MB `.sdram_bss`) |
+| 686 | 19 | main(): LittleFS mounted again |
+| 742 | 56 | main(): USB device + host (same 50 ms delay) |
+| 782 | 40 | main(): I2C, camera / PMIC task init |
+| 815 | 32 | app_main to boot complete (IMU probe 30 ms) |
+| 892 | 77 | SD mounted (own task) |
+
+Not yet examined: the FlexSPI NAND read mode / clock behind the 3 MB/s, how the 115 ms of
+`BOARD_InitHardware` splits, and what the 40 ms before the scheduler does.
+
 ## iter1–3: SNVS deep power-down (L3) — did not stay off (cause found later, see RESULT)
 
 Same register sequence as `examples/camera_streaming_http` `shutdown_system()`: SRTC on, LPTAR = now+N,

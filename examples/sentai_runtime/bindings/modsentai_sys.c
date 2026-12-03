@@ -201,23 +201,25 @@ static mp_obj_t mod_sentai_sys_wake_info(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sys_wake_info_obj, mod_sentai_sys_wake_info);
 
-// sentai.sys.boot_stamps() -> tuple of 12 ints: milliseconds (same reference as wake_info) at which
+// sentai.sys.boot_stamps() -> tuple of 20 ints: milliseconds (same reference as wake_info) at which
 // app_main reached each profiling point; -1 = not reached.  0 boot log init, 1 before SD mount,
 // 2 SD mounted, 3 boot log on the card, 4 crash record handled, 5 before REPL task, 6 REPL task
-// created, 7 IMU probed, 8 card-dependent boot steps finished (fs_boot task).
+// created, 7 IMU probed, 8 card-dependent boot steps finished (fs_boot task).  main() in libs/base:
+// 9 entered, 10 BOARD_InitHardware done, 11 LittleFS mounted, 12 USB device+host up, 13 EdgeTpuTask
+// up, 14 scheduler start.  Boot loader: 15 LittleFS mounted, 16 ELF read started, 17 ELF read done.
 #ifndef SENTAI_PLATFORM_SIM
 extern int sentai_boot_stamp_ms(int i);
 #endif
 static mp_obj_t mod_sentai_sys_boot_stamps(void) {
-    mp_obj_t items[12];
-    for (int i = 0; i < 12; i++) {
+    mp_obj_t items[20];
+    for (int i = 0; i < 20; i++) {
 #ifdef SENTAI_PLATFORM_SIM
         items[i] = mp_obj_new_int(-1);
 #else
         items[i] = mp_obj_new_int(sentai_boot_stamp_ms(i));
 #endif
     }
-    return mp_obj_new_tuple(12, items);
+    return mp_obj_new_tuple(20, items);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sys_boot_stamps_obj, mod_sentai_sys_boot_stamps);
 
