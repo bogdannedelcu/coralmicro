@@ -145,6 +145,97 @@ static mp_obj_t mod_sentai_sys_poke32(mp_obj_t addr_obj, mp_obj_t val_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mod_sentai_sys_poke32_obj, mod_sentai_sys_poke32);
 
+// sentai.sys.power_off(wake_s=10, motion_mg=0, sound_db=0, dry=0) -> int.  EXP-s279: SNVS deep power-down
+// (PMIC rails off, ~0.03 W at the USB input); the wake is a cold boot from flash.  Wake sources, any
+// combination: wake_s = SRTC alarm in seconds (0 = none), motion_mg = IMU wake-up threshold in mg
+// (0 = off), sound_db = microphone AAD threshold 60..95 dB SPL (0 = off).  Does not return on
+// success; negative = not powered off (-1 nothing armed, -2 IMU, -3 mic, -4 alarm, -5 WAKEUP low).
+// dry=1: arm the sources, print the SNVS state on the console and return 0 without powering off.
+#ifndef SENTAI_PLATFORM_SIM
+extern int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry);
+extern const char *sentai_wake_reason(void);
+#endif
+static mp_obj_t mod_sentai_sys_power_off(size_t n_args, const mp_obj_t *args) {
+#ifdef SENTAI_PLATFORM_SIM
+    (void)n_args; (void)args;
+    mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("power_off not available on SIM"));
+#else
+    uint32_t s = n_args > 0 ? (uint32_t)mp_obj_get_int(args[0]) : 10u;
+    int mg = n_args > 1 ? mp_obj_get_int(args[1]) : 0;
+    int db = n_args > 2 ? mp_obj_get_int(args[2]) : 0;
+    int dry = n_args > 3 ? mp_obj_get_int(args[3]) : 0;
+    return mp_obj_new_int(sentai_power_off(s, mg, db, dry));
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_sys_power_off_obj, 0, 4, mod_sentai_sys_power_off);
+
+// sentai.sys.wake_reason() -> str: "rtc", "motion", "sound" (woken from power_off by that source),
+// "unknown" (woken, source not identified) or "power" (ordinary power-up or reset).
+static mp_obj_t mod_sentai_sys_wake_reason(void) {
+#ifdef SENTAI_PLATFORM_SIM
+    return mp_obj_new_str("power", 5);
+#else
+    const char *r = sentai_wake_reason();
+    return mp_obj_new_str(r, strlen(r));
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sys_wake_reason_obj, mod_sentai_sys_wake_reason);
+
+// sentai.sys.wake_info() -> (reason, loader_ms, jump_ms, app_ms, ready_ms, now_ms): milliseconds
+// after the reference at which the boot loader started, jumped into the application, app_main was
+// entered, boot completed, and now.  Reference: the alarm second for "rtc", the loader start for
+// every other reason (so loader_ms is 0 there).
+#ifndef SENTAI_PLATFORM_SIM
+extern void sentai_wake_times_ms(int32_t out[5]);
+#endif
+static mp_obj_t mod_sentai_sys_wake_info(void) {
+    int32_t t[5] = {0, 0, 0, 0, 0};
+    const char *r = "power";
+#ifndef SENTAI_PLATFORM_SIM
+    r = sentai_wake_reason();
+    sentai_wake_times_ms(t);
+#endif
+    mp_obj_t items[6] = { mp_obj_new_str(r, strlen(r)), mp_obj_new_int(t[0]), mp_obj_new_int(t[1]),
+                          mp_obj_new_int(t[2]), mp_obj_new_int(t[3]), mp_obj_new_int(t[4]) };
+    return mp_obj_new_tuple(6, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sys_wake_info_obj, mod_sentai_sys_wake_info);
+
+// sentai.sys.boot_stamps() -> tuple of 12 ints: milliseconds (same reference as wake_info) at which
+// app_main reached each profiling point; -1 = not reached.  0 boot log init, 1 before SD mount,
+// 2 SD mounted, 3 boot log on the card, 4 crash record handled, 5 before REPL task, 6 REPL task
+// created, 7 IMU probed, 8 card-dependent boot steps finished (fs_boot task).
+#ifndef SENTAI_PLATFORM_SIM
+extern int sentai_boot_stamp_ms(int i);
+#endif
+static mp_obj_t mod_sentai_sys_boot_stamps(void) {
+    mp_obj_t items[12];
+    for (int i = 0; i < 12; i++) {
+#ifdef SENTAI_PLATFORM_SIM
+        items[i] = mp_obj_new_int(-1);
+#else
+        items[i] = mp_obj_new_int(sentai_boot_stamp_ms(i));
+#endif
+    }
+    return mp_obj_new_tuple(12, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sys_boot_stamps_obj, mod_sentai_sys_boot_stamps);
+
+// sentai.sys.fs_wait(timeout_ms=20000) -> bool.  The SD card mounts in the background at boot
+// (~1.6 s); True once the mount and the boot steps that depend on it have finished.
+#ifndef SENTAI_PLATFORM_SIM
+extern int sentai_fs_boot_wait(uint32_t timeout_ms);
+#endif
+static mp_obj_t mod_sentai_sys_fs_wait(size_t n_args, const mp_obj_t *args) {
+#ifdef SENTAI_PLATFORM_SIM
+    (void)n_args; (void)args; return mp_const_true;
+#else
+    uint32_t ms = n_args > 0 ? (uint32_t)mp_obj_get_int(args[0]) : 20000u;
+    return mp_obj_new_bool(sentai_fs_boot_wait(ms));
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_sys_fs_wait_obj, 0, 1, mod_sentai_sys_fs_wait);
+
 // ---- module table ----
 static const mp_rom_map_elem_t sentai_sys_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__),       MP_ROM_QSTR(MP_QSTR_sys) },
@@ -158,6 +249,11 @@ static const mp_rom_map_elem_t sentai_sys_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_sysfs_read),     MP_ROM_PTR(&mod_sentai_sys_sysfs_read_obj) },
     { MP_ROM_QSTR(MP_QSTR_sysfs_find),     MP_ROM_PTR(&mod_sentai_sys_sysfs_find_obj) },
     { MP_ROM_QSTR(MP_QSTR_poke32),         MP_ROM_PTR(&mod_sentai_sys_poke32_obj) },
+    { MP_ROM_QSTR(MP_QSTR_power_off),      MP_ROM_PTR(&mod_sentai_sys_power_off_obj) },
+    { MP_ROM_QSTR(MP_QSTR_wake_reason),    MP_ROM_PTR(&mod_sentai_sys_wake_reason_obj) },
+    { MP_ROM_QSTR(MP_QSTR_wake_info),      MP_ROM_PTR(&mod_sentai_sys_wake_info_obj) },
+    { MP_ROM_QSTR(MP_QSTR_boot_stamps),    MP_ROM_PTR(&mod_sentai_sys_boot_stamps_obj) },
+    { MP_ROM_QSTR(MP_QSTR_fs_wait),        MP_ROM_PTR(&mod_sentai_sys_fs_wait_obj) },
 };
 static MP_DEFINE_CONST_DICT(sentai_sys_globals, sentai_sys_globals_table);
 static const mp_obj_module_t sentai_sys_module = {

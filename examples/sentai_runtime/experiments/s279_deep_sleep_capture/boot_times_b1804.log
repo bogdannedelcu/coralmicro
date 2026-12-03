@@ -1,0 +1,39 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 0, 0, 0, 0)
+>>> 
+>>> print("V", sentai.sys.health())
+print("V", sentai.sys.health())
+V {'led_codes': [], 'sd': True, 'cam0': None, 'cam1': None, 'imu': True, 'tpu': True, 'led_ms_left': 0}
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 0, 0, 0, 0)
+>>> 
+>>> print("V", sentai.sys.health())
+print("V", sentai.sys.health())
+V {'led_codes': [], 'sd': True, 'cam0': None, 'cam1': None, 'imu': True, 'tpu': True, 'led_ms_left': 0}
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 0, 0, 0, 0)
+>>> 
+>>> print("V", sentai.sys.health())
+print("V", sentai.sys.health())
+V {'led_codes': [], 'sd': True, 'cam0': None, 'cam1': None, 'imu': True, 'tpu': True, 'led_ms_left': 0}
+>>> 

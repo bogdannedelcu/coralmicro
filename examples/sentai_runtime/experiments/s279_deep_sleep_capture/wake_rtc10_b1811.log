@@ -1,0 +1,18 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1811 (2026-12-03 21:41:07) board 58eb
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('rtc', 80, 631, 862, 894, 7948)
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1811 (2026-12-03 21:41:07) board 58eb
+>>> 

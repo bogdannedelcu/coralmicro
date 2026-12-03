@@ -239,6 +239,7 @@ void elfloader_main(void *param) {
 
   entry_point entry_point_fn =
       reinterpret_cast<entry_point>(elf_header->e_entry);
+  SNVS->LPGPR[2] = SNVS->LPSRTCLR;   // EXP-s279: SRTC tick at the jump into the application
   entry_point_fn();
 
   vTaskSuspend(nullptr);
@@ -259,6 +260,16 @@ void usb_timer_callback(TimerHandle_t timer) {
 
 extern "C" int main(int argc, char **argv) {
   BOARD_InitHardware(false);
+  // EXP-s279: the SNVS LP general-purpose register 0 survives resets and the SNVS power-down.
+  // Magic 0x5A79 in the top half + bit 8 = "the application came up healthy last time" (SentAI
+  // sets it at boot-complete and in sentai.sys.power_off): skip the 1 s USB window below, once.
+  // The bit is cleared here, so an application that dies before boot-complete gets the window back
+  // on the next boot and can still be reflashed.  LPGPR1 = SRTC tick at loader start (profiling).
+  CLOCK_EnableClock(kCLOCK_Snvs);
+  const uint32_t wake_word = SNVS->LPGPR[0];
+  const bool fast_boot = (wake_word & 0xFFFF0100u) == 0x5A790100u;
+  if (fast_boot) SNVS->LPGPR[0] = wake_word & ~0x100u;
+  SNVS->LPGPR[1] = SNVS->LPSRTCLR;
   // SentAI board rev 2026-10 (audit F5/F17, 2026-10-31): the legacy pin_mux
   // leaves GPIO_AD_12 (SD_PWREN_B, FDN306P gate) and GPIO_AD_16 (SD1_VSELECT,
   // NX3L1T3157 S, no pull) as parallel-CSI pads while the loader runs -- for
@@ -281,7 +292,7 @@ extern "C" int main(int argc, char **argv) {
   xTaskCreate([](void* param) { while(true) {} }, "wake task", configMINIMAL_STACK_SIZE, nullptr, 1U, nullptr);
   xTaskCreate(usb_device_task, "usb_device_task", configMINIMAL_STACK_SIZE * 10,
               nullptr, coralmicro::kUsbDeviceTaskPriority, &usb_task);
-  usb_timer = xTimerCreate("usb_timer", pdMS_TO_TICKS(1000), pdFALSE, usb_task,
+  usb_timer = xTimerCreate("usb_timer", pdMS_TO_TICKS(fast_boot ? 2 : 1000), pdFALSE, usb_task,
                            usb_timer_callback);
 
   // See TRM chapter 10.3.1 for boot mode choices.

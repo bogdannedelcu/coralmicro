@@ -1,0 +1,28 @@
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 550, 783, 2406, 7781)
+>>> 
+>>> print("V", sentai.sys.boot_stamps())
+print("V", sentai.sys.boot_stamps())
+V (783, 783, 2353, 2374, 2374, 2376, 2376, 2406, -1, -1, -1, -1)
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 550, 783, 2435, 7790)
+>>> 
+>>> print("V", sentai.sys.boot_stamps())
+print("V", sentai.sys.boot_stamps())
+V (783, 783, 2362, 2404, 2404, 2405, 2405, 2435, -1, -1, -1, -1)
+>>> 

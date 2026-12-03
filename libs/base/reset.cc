@@ -34,7 +34,12 @@ void ResetToBootloader() {
   ROM_RunBootloader(&boot_arg);
 }
 
-void ResetToFlash() { SNVS->LPCR |= SNVS_LPCR_TOP_MASK; }
+// EXP-s279 (2026-12-03): was `SNVS->LPCR |= SNVS_LPCR_TOP_MASK`, i.e. a PMIC power cycle that only
+// "worked" as a reset because an enabled GPIO13 interrupt re-asserted PMIC_ON_REQ at once.  With the
+// WAKEUP line quiet (microphone in AAD mode) the rails partly collapse first, the ROM then comes up
+// in the serial downloader (boot straps sit on a PMIC rail, audit F1) -- seen after flashing build
+// 1804.  A warm reset keeps the rails and the straps latched at the last clean power-on.
+void ResetToFlash() { NVIC_SystemReset(); }
 
 void ResetStoreStats() {
   uint32_t watchdog_trip_count, lockup_count;

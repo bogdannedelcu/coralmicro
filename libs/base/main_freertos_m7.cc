@@ -124,7 +124,7 @@ static volatile bool g_ncm_initialized = false;
 #define ENABLE_USB_EEM 0
 #endif
 #ifndef ENABLE_TEMP_SENSOR
-#define ENABLE_TEMP_SENSOR 0
+#define ENABLE_TEMP_SENSOR 1  // EXP-s279 test (was 0 since cd0a5114)
 #endif
 #ifndef ENABLE_EDGETPU_DFU
 #define ENABLE_EDGETPU_DFU 1

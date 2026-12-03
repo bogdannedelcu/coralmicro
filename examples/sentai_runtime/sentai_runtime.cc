@@ -771,9 +771,13 @@ static void CombinedWatchdogTask(void* param) {
     g_http_last_activity = boot_time;
     g_repl_last_activity = boot_time;
     
-    // Enable hardware watchdog
+    // Enable hardware watchdog (EXP-s279: -DSENTAI_HW_WDOG=OFF test builds skip it)
+#if SENTAI_HW_WDOG
     WDOG_Init(WDOG1, &wdog_config);
     g_hw_watchdog_enabled = true;
+#else
+    printf("WDOG1 NOT started (SENTAI_HW_WDOG=OFF test build)\r\n");
+#endif
     
     // WDG initialized: timeout, kick interval, dead threshold
     SERR_LOG(SERR_WDG_KICK, kWdogTimeoutSec);
@@ -1315,8 +1319,21 @@ extern "C" int  FxUserOpenBlockOnly(void);
 extern "C" int  sentai_storage_log_flush_to_fs(void);
 extern "C" void sentai_msc_set_unit_ready(int on);
 
+// EXP-s279: 1 once the SD mount and the boot steps that depend on it have finished (mounted or not).
+static volatile int g_sentai_fs_boot_done = 0;
+extern "C" int sentai_fs_boot_wait(uint32_t timeout_ms) {
+  for (uint32_t waited = 0; !g_sentai_fs_boot_done && waited < timeout_ms; waited += 10) vTaskDelay(pdMS_TO_TICKS(10));
+  return g_sentai_fs_boot_done;
+}
+
+// EXP-s279: deep power-down support (sentai_power.cc).
+extern "C" void sentai_power_boot_snapshot(void);
+extern "C" void sentai_power_mark_boot_ok(void);
+extern "C" void sentai_boot_stamp(int i);   // SRTC stamps, sentai.sys.boot_stamps()
+
 extern "C" void app_main(void* param) {
   (void)param;
+  sentai_power_boot_snapshot();   // why are we up: rtc / motion / sound / power (EXP-s279)
 
   // Diagnostic checkpoint: app_main reached.
   sentai_boot_progress_mark(0x10);
@@ -1335,8 +1352,9 @@ extern "C" void app_main(void* param) {
   // The record is written to /log/crash.log below, after LFS mounts.
 
   // Read crash record from previous boot BEFORE clearing GPRs.
-  sentai_crash_record_t s_prev_crash;
-  bool s_has_prev_crash = sentai_fault_read(&s_prev_crash);
+  static sentai_crash_record_t s_prev_crash;   // static: used by the fs_boot task below
+  static bool s_has_prev_crash;
+  s_has_prev_crash = sentai_fault_read(&s_prev_crash);
   sentai_fault_clear();  // clear immediately so fresh crashes get their own slot
 
   {
@@ -1361,6 +1379,7 @@ extern "C" void app_main(void* param) {
 
   // Initialize boot logging FIRST (before any printf)
   boot_log_init();
+  sentai_boot_stamp(0);   // boot log initialised
   sentai_boot_progress_mark(0x11);
   
   coralmicro::app_start_tick = xTaskGetTickCount();
@@ -1390,6 +1409,12 @@ extern "C" void app_main(void* param) {
   extern void sentai_flow_phase_corr_dump_bc(void);
   sentai_flow_phase_corr_dump_bc();
 
+  // EXP-s279: the SD mount takes ~1.6 s of the ~1.65 s app boot (boot_stamps, build 1809).  It and
+  // the steps that need the card (boot log file, storage log, crash record) run in their own task;
+  // app_main goes on to the REPL, the watchdog and boot-complete.  main.py waits for
+  // sentai_fs_boot_wait() (micropython_task.c).  Storage mode keeps the old synchronous order.
+  static auto fs_boot_steps = []() {
+  sentai_boot_stamp(1);   // before the SD mount
   // === User filesystem: microSD card (2026-10-30) ===
   // FileX over fx_sd_driver, mounted HERE (post-scheduler) because the
   // USDHC host blocks on FreeRTOS events.  Outcomes:
@@ -1425,10 +1450,12 @@ extern "C" void app_main(void* param) {
     }
   }
 
+  sentai_boot_stamp(2);   // SD mounted
   // Initialize boot log file on the (now mounted) user FS
   boot_log_fs_init();
   sentai_boot_progress_mark(0x12);
   coralmicro::logf("Boot logging to /log/boot.log\r\n");
+  sentai_boot_stamp(3);   // boot log on the card
 
   // Log the boot-mode flag so we can diagnose if drive(1) actually wrote
   // the magic and survived the warm reset.  We log ALL persistence signals
@@ -1505,6 +1532,20 @@ extern "C" void app_main(void* param) {
     coralmicro::logf("Prev crash recovered: %s %s\r\n", fault_name, details);
   }
 
+  sentai_boot_stamp(4);   // crash record handled
+  };
+  if (sentai_storage_mode_active()) {
+    fs_boot_steps();
+    g_sentai_fs_boot_done = 1;
+  } else if (xTaskCreate([](void*) {
+                 fs_boot_steps();
+                 sentai_boot_stamp(8);   // card-dependent boot steps finished
+                 g_sentai_fs_boot_done = 1;
+                 vTaskDelete(nullptr);
+               }, "fs_boot", 4096, nullptr, uxTaskPriorityGet(nullptr), nullptr) != pdPASS) {
+    fs_boot_steps();                      // no task: fall back to the synchronous boot
+    g_sentai_fs_boot_done = 1;
+  }
   // User button task: waits for notification from ISR, then enters
   // storage mode by calling sentai_usb_drive_set(1).  That writes the
   // SRC_GPR15 magic and warm-resets the CPU; on the next boot the
@@ -1561,10 +1602,12 @@ extern "C" void app_main(void* param) {
     }
   }
 
+  sentai_boot_stamp(5);   // before the REPL task
   // Launch MicroPython REPL task (interactive Python over serial)
   coralmicro::logf("Starting MicroPython REPL task...\r\n");
   micropython_start_repl_task(16384, tskIDLE_PRIORITY + 1);
 
+  sentai_boot_stamp(6);   // REPL task created
   // Start combined watchdog (monitors HTTP + REPL, auto-resets if both dead)
   start_network_watchdog();
   coralmicro::logf("Watchdog started (WDOG1 30 s; resets only if the scheduler stalls — idle is not a fault)\r\n");
@@ -1574,10 +1617,12 @@ extern "C" void app_main(void* param) {
   // blink code per missing peripheral for 60 s (1 SD, 2 cam0, 3 cam1, 4 IMU,
   // 5 TPU), three short flashes when everything answered.
   { extern int sentai_imu_init(void); sentai_health_periph(PERIPH_IMU, sentai_imu_init() == 0 ? 1 : 0); }
+  sentai_boot_stamp(7);   // IMU probed
   sentai_health_led_start();
 
   // Mark boot complete — transitions from BOOTING to NORMAL (if healthy)
   sentai_health_boot_complete();
+  if (sentai_health_system_mode() == SYS_MODE_NORMAL) sentai_power_mark_boot_ok();   // fast next boot (EXP-s279)
   coralmicro::logf("Boot complete, system mode: %s\r\n",
       sentai_health_system_mode() == SYS_MODE_NORMAL ? "NORMAL" :
       sentai_health_system_mode() == SYS_MODE_DEGRADED ? "DEGRADED" :
@@ -2297,6 +2342,45 @@ extern "C" int sentai_tpu_output_yolo_info(int* layout_out,
 // 256-entry table per head (the logits are 8-bit), so the decode costs ~7k table
 // look-ups per frame, no expf in the loop.  Fills g_nms_cand in input pixels,
 // returns the candidate count.
+// EXP-s274 step b2: async post-processing.  When set (by sentai_tpu_detect_from,
+// PostTask only), the head decoder reads output k from this snapshot instead of
+// the live output tensor, which the next invoke is already overwriting.  Only the
+// headless (4-D grid heads) path honours it; the caller checks the model kind.
+static const uint8_t* s_det_src_override[4] = {nullptr, nullptr, nullptr, nullptr};
+
+// Copy every output tensor of the slot-0 interpreter into dst (back to back) and
+// return the per-output pointers.  Returns the number of outputs copied, -1 not
+// ready, -2 dst too small, -3 not a 4-D heads model (async post not applicable).
+extern "C" int sentai_tpu_snapshot_outputs(uint8_t* dst, int cap,
+                                           const uint8_t** srcs, int max_srcs) {
+  using namespace coralmicro;
+  if (!g_tpu_ready || !g_interpreter) return -1;
+  const int n = (int)g_interpreter->outputs().size();
+  if (n < 1 || n > max_srcs || n > 4) return -2;
+  int off = 0;
+  for (int k = 0; k < n; ++k) {
+    const TfLiteTensor* t = g_interpreter->output_tensor(k);
+    if (!t || !t->data.data || t->dims->size != 4) return -3;
+    const int len = (int)t->bytes;
+    if (off + len > cap) return -2;
+    memcpy(dst + off, t->data.data, (size_t)len);
+    srcs[k] = dst + off;
+    off += (len + 31) & ~31;
+  }
+  return n;
+}
+
+extern "C" int sentai_tpu_detect(int conf_permil, int iou_permil, int max_dets,
+                                 int16_t* out_buf, int* out_count);
+extern "C" int sentai_tpu_detect_from(const uint8_t* const* srcs, int n,
+                                      int conf_permil, int iou_permil, int max_dets,
+                                      int16_t* out_buf, int* out_count) {
+  for (int k = 0; k < 4; ++k) s_det_src_override[k] = (k < n) ? srcs[k] : nullptr;
+  const int rc = sentai_tpu_detect(conf_permil, iou_permil, max_dets, out_buf, out_count);
+  for (int k = 0; k < 4; ++k) s_det_src_override[k] = nullptr;
+  return rc;
+}
+
 static int yolo_decode_heads(float conf_thr, int in_h, int in_w) {
   using namespace coralmicro;
   (void)in_w;
@@ -2318,7 +2402,8 @@ static int yolo_decode_heads(float conf_thr, int in_h, int in_w) {
       const int raw = is_u8 ? q : (int)(int8_t)(uint8_t)q;
       lut[q] = 1.0f / (1.0f + expf(-scale * (float)(raw - zp)));
     }
-    const uint8_t* u = reinterpret_cast<const uint8_t*>(t->data.data);
+    const uint8_t* u = (k < 4 && s_det_src_override[k]) ? s_det_src_override[k]
+                       : reinterpret_cast<const uint8_t*>(t->data.data);
     for (int gy = 0; gy < gh && num_cand < kMaxNmsCandidates; ++gy) {
       for (int gx = 0; gx < gw && num_cand < kMaxNmsCandidates; ++gx) {
         const uint8_t* p = u + ((size_t)gy * gw + gx) * ch;

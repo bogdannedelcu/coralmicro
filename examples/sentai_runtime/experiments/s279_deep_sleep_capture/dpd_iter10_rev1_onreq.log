@@ -1,0 +1,119 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1783 (2026-12-02 17:01:39) board 42a9
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 33
+>>> 
+>>> sentai.sys.poke32(0x40C90038, 0x21)
+sentai.sys.poke32(0x40C90038, 0x21)
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 33
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90050))
+print("V", sentai.sys.peek32(0x40C90050))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90054))
+print("V", sentai.sys.peek32(0x40C90054))
+V 25084738
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 33
+>>> 
+>>> sentai.sys.poke32(0x40C90038, 0x21)
+sentai.sys.poke32(0x40C90038, 0x21)
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 33
+>>> 
+>>> sentai.sys.poke32(0x40C90064, 0x41736166)
+sentai.sys.poke32(0x40C90064, 0x41736166)
+>>> 
+>>> sentai.sys.poke32(0x40C90058, 0x31B)
+sentai.sys.poke32(0x40C90058, 0x31B)
+>>> 
+>>> sentai.sys.poke32(0x40C9004C, 0x9)
+sentai.sys.poke32(0x40C9004C, 0x9)
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C9004C))
+print("V", sentai.sys.peek32(0x40C9004C))
+V 1073741824
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 33
+>>> 
+>>> sentai.sys.poke32(0x40C90038, 0x2B)
+sentai.sys.poke32(0x40C90038, 0x2B)
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 43
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90058))
+print("V", sentai.sys.peek32(0x40C90058))
+V 795
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90050))
+print("V", sentai.sys.peek32(0x40C90050))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90054))
+print("V", sentai.sys.peek32(0x40C90054))
+V 25212545
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C94004))
+print("V", sentai.sys.peek32(0x40C94004))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C94044))
+print("V", sentai.sys.peek32(0x40C94044))
+V 0
+>>> 
+>>> sentai.sys.poke32(0x40C94004, 0x0)
+sentai.sys.poke32(0x40C94004, 0x0)
+>>> 
+>>> sentai.sys.poke32(0x40C94044, 0x0)
+sentai.sys.poke32(0x40C94044, 0x0)
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C94044))
+print("V", sentai.sys.peek32(0x40C94044))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 43
+>>> 
+>>> import sentai
+[AccelTask] X=849.1 Y=489.0 Z=-19.5 mg  T=28.4 C
+[AudioTask] RMS:     776484
+[AudioTask] RMS:     745260
+[AccelTask] X=848.1 Y=483.1 Z=-21.5 mg  T=28.5 C
+[AccelTask] X=848.1 Y=484.1 Z=-24.4 mg  T=28.0 C
+[AudioTask] RMS:     593779
+[AccelTask] X=848.1 Y=482.1 Z=-25.4 mg  T=28.5 C
+[AccelTask] X=846.2 Y=484.1 Z=-22.4 mg  T=28.7 C
+
+>>> print("V", sentai.version())
+[AccelTask] X=850.1 Y=483.1 Z=-24.4 mg  T=28.2 C
+[AccelTask] X=844.2 Y=481.2 Z=-22.4 mg  T=29.0 C
+[AccelTask] X=847.2 Y=482.1 Z=-24.4 mg  T=28.9 C
+[AccelTask] X=845.2 Y=486.0 Z=-26.4 mg  T=27.9 C
+[AccelTask] X=843.3 Y=485.1 Z=-21.5 mg  T=28.5 C
+[AccelTask] X=844.2 Y=483.1 Z=-24.4 mg  T=28.7 C
+[AudioTask] RMS:     616235
+[AccelTask] X=844.2 Y=483.1 Z=-24.4 mg  T=27.9 C
+[AccelTask] X=844.2 Y=486.0 Z=-20.5 mg  T=28.8 C
+[AccelTask] X=845.2 Y=485.1 Z=-22.4 mg  T=28.2 C
+[AccelTask] X=844.2 Y=487.0 Z=-19.5 mg  T=28.7 C
+[AccelTask] X=851.1 Y=475.3 Z=-18.5 mg  T=28.4 C
+

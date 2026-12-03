@@ -1,0 +1,23 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1803 (2026-12-03 20:02:15) board 58eb
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('rtc', 80, 862, 5804)
+>>> [LIS2DUX12] ready at 0x19 (round 0)
+[00:04:076] Boot complete, system mode: NORMAL
+[00:04:076] M4 offload: disabled (flow runs on M7).
+[00:04:076] SentAI MicroPython Runtime
+[EdgeTPU mgr] creating context
+
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1803 (2026-12-03 20:02:15) board 58eb
+>>> 

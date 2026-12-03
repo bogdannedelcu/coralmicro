@@ -1,0 +1,451 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90000))
+print("V", sentai.sys.peek32(0x40C90000))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90004))
+print("V", sentai.sys.peek32(0x40C90004))
+V 2147492096
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90008))
+print("V", sentai.sys.peek32(0x40C90008))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C9000C))
+print("V", sentai.sys.peek32(0x40C9000C))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90010))
+print("V", sentai.sys.peek32(0x40C90010))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90014))
+print("V", sentai.sys.peek32(0x40C90014))
+V 2147523328
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90018))
+print("V", sentai.sys.peek32(0x40C90018))
+V 8192
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90034))
+print("V", sentai.sys.peek32(0x40C90034))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 33
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C9003C))
+print("V", sentai.sys.peek32(0x40C9003C))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90040))
+print("V", sentai.sys.peek32(0x40C90040))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90048))
+print("V", sentai.sys.peek32(0x40C90048))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C9004C))
+print("V", sentai.sys.peek32(0x40C9004C))
+V 1073741824
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C900A0))
+print("V", sentai.sys.peek32(0x40C900A0))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C900A4))
+print("V", sentai.sys.peek32(0x40C900A4))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C04050))
+print("V", sentai.sys.peek32(0x40C04050))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C04000))
+print("V", sentai.sys.peek32(0x40C04000))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C04004))
+print("V", sentai.sys.peek32(0x40C04004))
+V 0
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0008))
+print("V", sentai.sys.peek32(0x40CA0008))
+V 4105
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0008))
+print("V", sentai.sys.peek32(0x40CA0008))
+V 4105
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0008))
+print("V", sentai.sys.peek32(0x40CA0008))
+V 4105
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0008))
+print("V", sentai.sys.peek32(0x40CA0008))
+V 4105
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C94000))
+print("V", sentai.sys.peek32(0x40C94000))
+V 5
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C94040))
+print("V", sentai.sys.peek32(0x40C94040))
+V 14
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0004))
+print("V", sentai.sys.peek32(0x40CA0004))
+V 96
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90050))
+print("V", sentai.sys.peek32(0x40C90050))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90054))
+print("V", sentai.sys.peek32(0x40C90054))
+V 16097169
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90058))
+print("V", sentai.sys.peek32(0x40C90058))
+V 438
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 43
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C9004C))
+print("V", sentai.sys.peek32(0x40C9004C))
+V 1073741833
+>>> 
+>>> print("V", sentai.rtos.uptime())
+print("V", sentai.rtos.uptime())
+V 69
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90050))
+print("V", sentai.sys.peek32(0x40C90050))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90054))
+print("V", sentai.sys.peek32(0x40C90054))
+V 16683770
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90050))
+print("V", sentai.sys.peek32(0x40C90050))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90054))
+print("V", sentai.sys.peek32(0x40C90054))
+V 17358914
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print(sentai.rtos.dmesg(6000))
+print(sentai.rtos.dmesg(6000))
+[         0] I E:0F01:1
+[      4046] I E:0500:30
+
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> d=sentai.rtos.dmesg(8000); print(len(d)); print(d[:3000])
+d=sentai.rtos.dmesg(8000); print(len(d)); print(d[:3000])
+49
+[         0] I E:0F01:1
+[      4046] I E:0500:30
+
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("SZ", sentai.fs.size("/log/boot.log") if hasattr(sentai.fs,"size") else -1)
+print("SZ", sentai.fs.size("/log/boot.log") if hasattr(sentai.fs,"size") else -1)
+SZ 1363
+>>> 
+>>> print("B64", sentai.fs.read_base64("/log/boot.log"))
+print("B64", sentai.fs.read_base64("/log/boot.log"))
+WzAwOjAwOjAwMF0gDQpTZW50QUkgYnVpbGQgIzE3ODMgKDIwMjYtMTItMDIgMTc6MDE6MzkpDQpb
+MDA6MDA6MDAwXSBSZXNldCByZWFzb246IDB4MDAwMTAwMDEgWzAwOjAwOjAwMF0gDQpbZmxvd3Bj
+XSBiYzogbm8gcHJpb3IgYnJlYWRjcnVtYnMgKG1hZ2ljPWI3ZmZmZDdmKQ0KW1NEQ2FyZF0gSW5p
+dDogU0QgaG9zdCBjb25maWd1cmVkIChVU0RIQzEgYXQgMTk4MDAwMDAwIEh6KQ0KW1NEQ2FyZF0g
+SW5pdDogU1VDQ0VTUyAtIENhcmQgaW5pdGlhbGl6ZWQNCltmeF9zZF0gY2FyZCByZWFkeTogMTI0
+NzM1NDg4IGJsb2NrcyB4IDUxMiBCICg2MDkwNiBNQikNCltmeF91c2VyXSBTRCBpbml0IG9rIGlu
+IDgxMiBtcw0KW2Z4X3VzZXJdIGZ4X21lZGlhX29wZW4gKyBqb3VybmFsIGluIDIyMyBtcw0KW2Z4
+X3VzZXJdIG1vdW50ZWQgU0Qgdm9sdW1lIChwYXJ0IHN0YXJ0IDYzLCAxOTQ4NzUyIGNsdXN0ZXJz
+IHggMzI3NjggQikNClswMDowMTowNDVdIEJvb3QgbG9nZ2luZyB0byAvbG9nL2Jvb3QubG9nDQpb
+MDA6MDE6MDQ1XSBbYm9vdC1tb2RlXSBzdG9yYWdlPTAgYXR0ZW1wdHM9MCBwcmV2X3Byb2dyZXNz
+PTB4MDAgc3JhbT0wMDAwMDAwMC8wMDAwMDAwMCBHUFI5PTAwMDAwMDAwIEdQUjEwPTAwMDAwMDAw
+IEdQUjExPTAwMDAwMDAwIEdQUjEyPTAwMDAwMDAwIEdQUjE1PTAwMDAwMDAwIEdQUjE2PTAwMDAw
+MDAwDQpbMDA6MDE6MDQ2XSBVc2VyIGJ1dHRvbiAtPiBzZW50YWkudXNiLmRyaXZlKDEpICBbZW50
+ZXIgU1RPUkFHRSBtb2RlXQ0KWzAwOjAxOjA0Nl0gU3RhcnRpbmcgTWljcm9QeXRob24gUkVQTCB0
+YXNrLi4uDQpbTWljcm9QeXRob25dIFJFUEwgdGFzayBjcmVhdGVkIChzdGFjaz0xNjM4NCwgcHJp
+b3JpdHk9MSkNClswMDowMTowNDZdIFdhdGNoZG9nIHN0YXJ0ZWQgKFdET0cxIDMwIHM7IHJlc2V0
+cyBvbmx5IGlmIHRoZSBzY2hlZHVsZXIgc3RhbGxzIOKAlCBpZGxlIGlzIG5vdCBhIGZhdWx0KQ0K
+W01pY3JvUHl0aG9uXSBSRVBMIHRhc2sgc3RhcnRlZA0KW2NyYXp5XSBSWCB0YXNrIHN0YXJ0ZWQN
+CltjcmF6eV0gQ01EIHRhc2sgc3RhcnRlZA0KW0xJUzJEVVgxMl0gcmVhZHkgYXQgMHgxOSAocm91
+bmQgMCkNClswMDowMTowNzVdIEJvb3QgY29tcGxldGUsIHN5c3RlbSBtb2RlOiBOT1JNQUwNClsw
+MDowMTowNzVdIE00IG9mZmxvYWQ6IGRpc2FibGVkIChmbG93IHJ1bnMgb24gTTcpLg0KWzAwOjAx
+OjA3NV0gU2VudEFJIE1pY3JvUHl0aG9uIFJ1bnRpbWUNCltFZGdlVFBVIG1ncl0gY3JlYXRpbmcg
+Y29udGV4dA0KW2NyYXp5XSBpbml0aWFsaXplZCBhdCA1NzYwMDAgYmF1ZCAoQ1BYL0NSVFApDQpb
+Ym9vdF0gY3JhenkgYnJpZGdlIGF1dG8taW5pdCBPSyAocmFkaW8gc3VyZmFjZSB1cCkNCg==
+B64 WzAwOjAwOjAwMF0gDQpTZW50QUkgYnVpbGQgIzE3ODMgKDIwMjYtMTItMDIgMTc6MDE6MzkpDQpbMDA6MDA6MDAwXSBSZXNldCByZWFzb246IDB4MDAwMTAwMDEgWzAwOjAwOjAwMF0gDQpbZmxvd3BjXSBiYzogbm8gcHJpb3IgYnJlYWRjcnVtYnMgKG1hZ2ljPWI3ZmZmZDdmKQ0KW1NEQ2FyZF0gSW5pdDogU0QgaG9zdCBjb25maWd1cmVkIChVU0RIQzEgYXQgMTk4MDAwMDAwIEh6KQ0KW1NEQ2FyZF0gSW5pdDogU1VDQ0VTUyAtIENhcmQgaW5pdGlhbGl6ZWQNCltmeF9zZF0gY2FyZCByZWFkeTogMTI0NzM1NDg4IGJsb2NrcyB4IDUxMiBCICg2MDkwNiBNQikNCltmeF91c2VyXSBTRCBpbml0IG9rIGluIDgxMiBtcw0KW2Z4X3VzZXJdIGZ4X21lZGlhX29wZW4gKyBqb3VybmFsIGluIDIyMyBtcw0KW2Z4X3VzZXJdIG1vdW50ZWQgU0Qgdm9sdW1lIChwYXJ0IHN0YXJ0IDYzLCAxOTQ4NzUyIGNsdXN0ZXJzIHggMzI3NjggQikNClswMDowMTowNDVdIEJvb3QgbG9nZ2luZyB0byAvbG9nL2Jvb3QubG9nDQpbMDA6MDE6MDQ1XSBbYm9vdC1tb2RlXSBzdG9yYWdlPTAgYXR0ZW1wdHM9MCBwcmV2X3Byb2dyZXNzPTB4MDAgc3JhbT0wMDAwMDAwMC8wMDAwMDAwMCBHUFI5PTAwMDAwMDAwIEdQUjEwPTAwMDAwMDAwIEdQUjExPTAwMDAwMDAwIEdQUjEyPTAwMDAwMDAwIEdQUjE1PTAwMDAwMDAwIEdQUjE2PTAwMDAwMDAwDQpbMDA6MDE6MDQ2XSBVc2VyIGJ1dHRvbiAtPiBzZW50YWkudXNiLmRyaXZlKDEpICBbZW50ZXIgU1RPUkFHRSBtb2RlXQ0KWzAwOjAxOjA0Nl0gU3RhcnRpbmcgTWljcm9QeXRob24gUkVQTCB0YXNrLi4uDQpbTWljcm9QeXRob25dIFJFUEwgdGFzayBjcmVhdGVkIChzdGFjaz0xNjM4NCwgcHJpb3JpdHk9MSkNClswMDowMTowNDZdIFdhdGNoZG9nIHN0YXJ0ZWQgKFdET0cxIDMwIHM7IHJlc2V0cyBvbmx5IGlmIHRoZSBzY2hlZHVsZXIgc3RhbGxzIOKAlCBpZGxlIGlzIG5vdCBhIGZhdWx0KQ0KW01pY3JvUHl0aG9uXSBSRVBMIHRhc2sgc3RhcnRlZA0KW2NyYXp5XSBSWCB0YXNrIHN0YXJ0ZWQNCltjcmF6eV0gQ01EIHRhc2sgc3RhcnRlZA0KW0xJUzJEVVgxMl0gcmVhZHkgYXQgMHgxOSAocm91bmQgMCkNClswMDowMTowNzVdIEJvb3QgY29tcGxldGUsIHN5c3RlbSBtb2RlOiBOT1JNQUwNClswMDowMTowNzVdIE00IG9mZmxvYWQ6IGRpc2FibGVkIChmbG93IHJ1bnMgb24gTTcpLg0KWzAwOjAxOjA3NV0gU2VudEFJIE1pY3JvUHl0aG9uIFJ1bnRpbWUNCltFZGdlVFBVIG1ncl0gY3JlYXRpbmcgY29udGV4dA0KW2NyYXp5XSBpbml0aWFsaXplZCBhdCA1NzYwMDAgYmF1ZCAoQ1BYL0NSVFApDQpbYm9vdF0gY3JhenkgYnJpZGdlIGF1dG8taW5pdCBPSyAocmFkaW8gc3VyZmFjZSB1cCkNCg==
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90050))
+print("V", sentai.sys.peek32(0x40C90050))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90054))
+print("V", sentai.sys.peek32(0x40C90054))
+V 42574738
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90058))
+print("V", sentai.sys.peek32(0x40C90058))
+V 1195
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90058))
+print("V", sentai.sys.peek32(0x40C90058))
+V 1195
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 43
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C9004C))
+print("V", sentai.sys.peek32(0x40C9004C))
+V 1073741833
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C900A4))
+print("V", sentai.sys.peek32(0x40C900A4))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90014))
+print("V", sentai.sys.peek32(0x40C90014))
+V 2147523328
+>>> 
+>>> print("V", sentai.rtos.uptime())
+print("V", sentai.rtos.uptime())
+V 117
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1783 (2026-12-02 17:01:39) board 58eb
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0000))
+print("V", sentai.sys.peek32(0x40CA0000))
+V 4105
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0004))
+print("V", sentai.sys.peek32(0x40CA0004))
+V 96
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0008))
+print("V", sentai.sys.peek32(0x40CA0008))
+V 4105
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA000C))
+print("V", sentai.sys.peek32(0x40CA000C))
+V 131267
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0010))
+print("V", sentai.sys.peek32(0x40CA0010))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0014))
+print("V", sentai.sys.peek32(0x40CA0014))
+V 265
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0018))
+print("V", sentai.sys.peek32(0x40CA0018))
+V 4294962934
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA001C))
+print("V", sentai.sys.peek32(0x40CA001C))
+V 0
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1783 (2026-12-02 17:01:39) board 58eb
+>>> 
+>>> print("SY", sentai.fs.sync())
+print("SY", sentai.fs.sync())
+SY True
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1799 (2026-12-03 19:53:21) board 58eb
+>>> 
+>>> print("V", sentai.sys.wake_reason())
+print("V", sentai.sys.wake_reason())
+V power
+>>> 
+>>> print("V", sentai.sys.health())
+print("V", sentai.sys.health())
+V {'led_codes': [], 'sd': True, 'cam0': None, 'cam1': None, 'imu': True, 'tpu': True, 'led_ms_left': 0}
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 43
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C9004C))
+print("V", sentai.sys.peek32(0x40C9004C))
+V 1073741832
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90100))
+print("V", sentai.sys.peek32(0x40C90100))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90090))
+print("V", sentai.sys.peek32(0x40C90090))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90068))
+print("V", sentai.sys.peek32(0x40C90068))
+V 0
+>>> 
+>>> sentai.sys.poke32(0x40C90100, 0x12345678)
+sentai.sys.poke32(0x40C90100, 0x12345678)
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90100))
+print("V", sentai.sys.peek32(0x40C90100))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90090))
+print("V", sentai.sys.peek32(0x40C90090))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90068))
+print("V", sentai.sys.peek32(0x40C90068))
+V 0
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 43
+>>> 
+>>> sentai.sys.poke32(0x40C90038, 0x100002B)
+sentai.sys.poke32(0x40C90038, 0x100002B)
+>>> 
+>>> sentai.sys.poke32(0x40C90100, 0x12345678)
+sentai.sys.poke32(0x40C90100, 0x12345678)
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90038))
+print("V", sentai.sys.peek32(0x40C90038))
+V 16777259
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90100))
+print("V", sentai.sys.peek32(0x40C90100))
+V 305419896
+>>> 
+>>> sentai.sys.poke32(0x40C90064, 0x41736166)
+sentai.sys.poke32(0x40C90064, 0x41736166)
+>>> 
+>>> sentai.sys.poke32(0x40C9004C, 0x8)
+sentai.sys.poke32(0x40C9004C, 0x8)
+>>> 
+>>> sentai.sys.poke32(0x40C90100, 0x12345678)
+sentai.sys.poke32(0x40C90100, 0x12345678)
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C9004C))
+print("V", sentai.sys.peek32(0x40C9004C))
+V 1073741824
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90100))
+print("V", sentai.sys.peek32(0x40C90100))
+V 305419896
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90050))
+print("V", sentai.sys.peek32(0x40C90050))
+V 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90054))
+print("V", sentai.sys.peek32(0x40C90054))
+V 92539298
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90058))
+print("V", sentai.sys.peek32(0x40C90058))
+V 2769
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1804 (2026-12-03 20:14:54) board 58eb
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 26723, 26956, 31671, 38829)
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90100))
+print("V", sentai.sys.peek32(0x40C90100))
+V 1517879552
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("SY", sentai.fs.sync())
+print("SY", sentai.fs.sync())
+SY True
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("B64", sentai.fs.read_base64("/log/boot.log"))
+print("B64", sentai.fs.read_base64("/log/boot.log"))
+WzAwOjAwOjAwMF0gDQpTZW50QUkgYnVpbGQgIzE4MDcgKDIwMjYtMTItMDMgMjA6Mjc6NDgpDQpb
+MDA6MDA6MDAwXSBSZXNldCByZWFzb246IDB4MDAwMTAwMDEgWzAwOjAwOjAwMF0gDQpbZmxvd3Bj
+XSBiYzogbm8gcHJpb3IgYnJlYWRjcnVtYnMgKG1hZ2ljPWZmNzdmYjdmKQ0KW1NEQ2FyZF0gSW5p
+dDogU0QgaG9zdCBjb25maWd1cmVkIChVU0RIQzEgYXQgMTk4MDAwMDAwIEh6KQ0KW1NEQ2FyZF0g
+SW5pdDogU1VDQ0VTUyAtIENhcmQgaW5pdGlhbGl6ZWQNCltmeF9zZF0gY2FyZCByZWFkeTogMTI0
+NzM1NDg4IGJsb2NrcyB4IDUxMiBCICg2MDkwNiBNQikNCltmeF91c2VyXSBTRCBpbml0IG9rIGlu
+IDgyMiBtcw0KW2Z4X3VzZXJdIGZ4X21lZGlhX29wZW4gKyBqb3VybmFsIGluIDIyMyBtcw0KW2Z4
+X3VzZXJdIG1vdW50ZWQgU0Qgdm9sdW1lIChwYXJ0IHN0YXJ0IDYzLCAxOTQ4NzUyIGNsdXN0ZXJz
+IHggMzI3NjggQikNClswMDowMTowNTVdIEJvb3QgbG9nZ2luZyB0byAvbG9nL2Jvb3QubG9nDQpb
+MDA6MDE6MDU1XSBbYm9vdC1tb2RlXSBzdG9yYWdlPTAgYXR0ZW1wdHM9MCBwcmV2X3Byb2dyZXNz
+PTB4MDAgc3JhbT0wMDAwMDAwMC8wMDAwMDAwMCBHUFI5PTAwMDAwMDAwIEdQUjEwPTAwMDAwMDAw
+IEdQUjExPTAwMDAwMDAwIEdQUjEyPTAwMDAwMDAwIEdQUjE1PTAwMDAwMDAwIEdQUjE2PTAwMDAw
+MDAwDQpbMDA6MDE6MDU2XSBVc2VyIGJ1dHRvbiAtPiBzZW50YWkudXNiLmRyaXZlKDEpICBbZW50
+ZXIgU1RPUkFHRSBtb2RlXQ0KWzAwOjAxOjA1Nl0gU3RhcnRpbmcgTWljcm9QeXRob24gUkVQTCB0
+YXNrLi4uDQpbTWljcm9QeXRob25dIFJFUEwgdGFzayBjcmVhdGVkIChzdGFjaz0xNjM4NCwgcHJp
+b3JpdHk9MSkNClswMDowMTowNTZdIFdhdGNoZG9nIHN0YXJ0ZWQgKFdET0cxIDMwIHM7IHJlc2V0
+cyBvbmx5IGlmIHRoZSBzY2hlZHVsZXIgc3RhbGxzIOKAlCBpZGxlIGlzIG5vdCBhIGZhdWx0KQ0K
+W01pY3JvUHl0aG9uXSBSRVBMIHRhc2sgc3RhcnRlZA0KW2NyYXp5XSBSWCB0YXNrIHN0YXJ0ZWQN
+CltjcmF6eV0gQ01EIHRhc2sgc3RhcnRlZA0KW0xJUzJEVVgxMl0gcmVhZHkgYXQgMHgxOSAocm91
+bmQgMCkNClswMDowMTowODVdIEJvb3QgY29tcGxldGUsIHN5c3RlbSBtb2RlOiBOT1JNQUwNClsw
+MDowMTowODVdIE00IG9mZmxvYWQ6IGRpc2FibGVkIChmbG93IHJ1bnMgb24gTTcpLg0KWzAwOjAx
+OjA4NV0gU2VudEFJIE1pY3JvUHl0aG9uIFJ1bnRpbWUNCltFZGdlVFBVIG1ncl0gY3JlYXRpbmcg
+Y29udGV4dA0KW2NyYXp5XSBpbml0aWFsaXplZCBhdCA1NzYwMDAgYmF1ZCAoQ1BYL0NSVFApDQpb
+Ym9vdF0gY3JhenkgYnJpZGdlIGF1dG8taW5pdCBPSyAocmFkaW8gc3VyZmFjZSB1cCkNCg==
+B64 WzAwOjAwOjAwMF0gDQpTZW50QUkgYnVpbGQgIzE4MDcgKDIwMjYtMTItMDMgMjA6Mjc6NDgpDQpbMDA6MDA6MDAwXSBSZXNldCByZWFzb246IDB4MDAwMTAwMDEgWzAwOjAwOjAwMF0gDQpbZmxvd3BjXSBiYzogbm8gcHJpb3IgYnJlYWRjcnVtYnMgKG1hZ2ljPWZmNzdmYjdmKQ0KW1NEQ2FyZF0gSW5pdDogU0QgaG9zdCBjb25maWd1cmVkIChVU0RIQzEgYXQgMTk4MDAwMDAwIEh6KQ0KW1NEQ2FyZF0gSW5pdDogU1VDQ0VTUyAtIENhcmQgaW5pdGlhbGl6ZWQNCltmeF9zZF0gY2FyZCByZWFkeTogMTI0NzM1NDg4IGJsb2NrcyB4IDUxMiBCICg2MDkwNiBNQikNCltmeF91c2VyXSBTRCBpbml0IG9rIGluIDgyMiBtcw0KW2Z4X3VzZXJdIGZ4X21lZGlhX29wZW4gKyBqb3VybmFsIGluIDIyMyBtcw0KW2Z4X3VzZXJdIG1vdW50ZWQgU0Qgdm9sdW1lIChwYXJ0IHN0YXJ0IDYzLCAxOTQ4NzUyIGNsdXN0ZXJzIHggMzI3NjggQikNClswMDowMTowNTVdIEJvb3QgbG9nZ2luZyB0byAvbG9nL2Jvb3QubG9nDQpbMDA6MDE6MDU1XSBbYm9vdC1tb2RlXSBzdG9yYWdlPTAgYXR0ZW1wdHM9MCBwcmV2X3Byb2dyZXNzPTB4MDAgc3JhbT0wMDAwMDAwMC8wMDAwMDAwMCBHUFI5PTAwMDAwMDAwIEdQUjEwPTAwMDAwMDAwIEdQUjExPTAwMDAwMDAwIEdQUjEyPTAwMDAwMDAwIEdQUjE1PTAwMDAwMDAwIEdQUjE2PTAwMDAwMDAwDQpbMDA6MDE6MDU2XSBVc2VyIGJ1dHRvbiAtPiBzZW50YWkudXNiLmRyaXZlKDEpICBbZW50ZXIgU1RPUkFHRSBtb2RlXQ0KWzAwOjAxOjA1Nl0gU3RhcnRpbmcgTWljcm9QeXRob24gUkVQTCB0YXNrLi4uDQpbTWljcm9QeXRob25dIFJFUEwgdGFzayBjcmVhdGVkIChzdGFjaz0xNjM4NCwgcHJpb3JpdHk9MSkNClswMDowMTowNTZdIFdhdGNoZG9nIHN0YXJ0ZWQgKFdET0cxIDMwIHM7IHJlc2V0cyBvbmx5IGlmIHRoZSBzY2hlZHVsZXIgc3RhbGxzIOKAlCBpZGxlIGlzIG5vdCBhIGZhdWx0KQ0KW01pY3JvUHl0aG9uXSBSRVBMIHRhc2sgc3RhcnRlZA0KW2NyYXp5XSBSWCB0YXNrIHN0YXJ0ZWQNCltjcmF6eV0gQ01EIHRhc2sgc3RhcnRlZA0KW0xJUzJEVVgxMl0gcmVhZHkgYXQgMHgxOSAocm91bmQgMCkNClswMDowMTowODVdIEJvb3QgY29tcGxldGUsIHN5c3RlbSBtb2RlOiBOT1JNQUwNClswMDowMTowODVdIE00IG9mZmxvYWQ6IGRpc2FibGVkIChmbG93IHJ1bnMgb24gTTcpLg0KWzAwOjAxOjA4NV0gU2VudEFJIE1pY3JvUHl0aG9uIFJ1bnRpbWUNCltFZGdlVFBVIG1ncl0gY3JlYXRpbmcgY29udGV4dA0KW2NyYXp5XSBpbml0aWFsaXplZCBhdCA1NzYwMDAgYmF1ZCAoQ1BYL0NSVFApDQpbYm9vdF0gY3JhenkgYnJpZGdlIGF1dG8taW5pdCBPSyAocmFkaW8gc3VyZmFjZSB1cCkNCg==
+>>> 

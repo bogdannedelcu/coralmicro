@@ -1,0 +1,7 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1793 (2026-12-03 19:27:36) board 58eb
+>>> 

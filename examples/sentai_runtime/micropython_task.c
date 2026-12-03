@@ -561,6 +561,10 @@ static void micropython_repl_task(void* param) {
         printf("[boot] storage mode: crazy bridge auto-init skipped\r\n");
     }
 
+    // EXP-s279: the SD card mounts in its own task now (~1.6 s); /main.py lives on the card, so wait
+    // for the mount before looking for it.
+    { extern int sentai_fs_boot_wait(uint32_t timeout_ms); (void)sentai_fs_boot_wait(25000u); }
+
     // Auto-run /main.py if it exists on the user partition
     // Protected by safe boot counter + timeout to prevent boot loops.
     // (skip if USB drive is active — LFS is unmounted)

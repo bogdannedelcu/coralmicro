@@ -936,3 +936,38 @@ int sentai_mic_save_l3(char* out_name, int name_size) {
 }
 
 }  // extern "C"
+
+// ---- EXP-s279: wake sources for sentai.sys.power_off (sentai_power.cc) -------------------------
+// Motion: LIS2DUX12 wake-up engine, latched, routed to INT1 (-> Q5 -> WAKEUP pin).  +/-2 g range:
+// below 500 mg the fine weight is used (1 LSB = 7.8 mg), above it the coarse one (31.25 mg).
+extern "C" int sentai_power_arm_motion(int mg) {
+    if (sentai_imu_init() != 0) return -1;
+    int thr = (mg < 500) ? (mg / 8) : ((mg * 64 / 2000) * 4);
+    if (mg < 500) { if (thr < 1) thr = 1; if (thr > 63) thr = 63; }
+    else          { if (thr < 64) thr = 64; if (thr > 252) thr = 252; }
+    g_imu.DisableEvents();
+    if (!g_imu.SetInt2WakeUpThreshold((uint8_t)thr, true, true, true)) return -2;
+    vTaskDelay(pdMS_TO_TICKS(100));
+    g_imu.ClearWakeUpInterrupt();           // drop whatever latched while it was being set up
+    return 0;
+}
+// 1 = the IMU has a latched wake-up event, 0 = none, -1 = no answer.  Raw read (no init / reset).
+extern "C" int sentai_power_motion_latched(void) {
+    static const uint8_t kAddrs[] = {0x19, 0x18};
+    for (uint8_t a : kAddrs) {
+        uint8_t v = 0;
+        if (imu_i2c_xfer(a, kLPI2C_Read, 0x24 /* ALL_INT_SRC */, &v, 1) == 0) return (v & 0x02) ? 1 : 0;
+    }
+    return -1;
+}
+// Sound: T5838 Always-Active-Detection mode A (analog, lowest power); WAKE -> Q1 -> WAKEUP pin.
+extern "C" int sentai_power_arm_sound(int db) {
+    static coralmicro::T5838Aad aad;
+    sentai_mic_stop();                       // PDM must be stopped before the AAD mode set
+    if (!aad.Init()) return -1;
+    if (db < 60) db = 60;
+    if (db > 95) db = 95;
+    const coralmicro::T5838AadAConf conf = {coralmicro::kT5838AadALpf4_4kHz,
+        static_cast<coralmicro::T5838AadAThr>(((db - 60) / 5) * 2)};
+    return aad.AadAModeSet(conf) ? 0 : -2;
+}

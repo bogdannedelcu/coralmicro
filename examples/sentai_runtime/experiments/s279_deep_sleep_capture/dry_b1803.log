@@ -1,0 +1,51 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1803 (2026-12-03 20:02:15) board 58eb
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 0, 0)
+>>> 
+>>> print("RC", sentai.sys.power_off(10, 0, 0, 1))
+print("RC", sentai.sys.power_off(10, 0, 0, 1))
+[POWER] off: rtc 10 s, motion 0 mg, sound 0 dB
+[POWER] dry run: LPCR 0x01000023 LPSR 0x40000008 LPTAR 10 now 0 LPGPR0 0x5A790101 WAKEUP pin 1
+RC 0
+>>> 
+>>> print("RC", sentai.sys.power_off(10, 300, 0, 1))
+print("RC", sentai.sys.power_off(10, 300, 0, 1))
+[POWER] off: rtc 10 s, motion 300 mg, sound 0 dB
+[POWER] dry run: LPCR 0x01000023 LPSR 0x40000008 LPTAR 10 now 0 LPGPR0 0x5A790103 WAKEUP pin 1
+RC 0
+>>> 
+>>> print("RC", sentai.sys.power_off(10, 0, 70, 1))
+print("RC", sentai.sys.power_off(10, 0, 70, 1))
+[POWER] off: rtc 10 s, motion 0 mg, sound 70 dB
+[POWER] dry run: LPCR 0x01000023 LPSR 0x40000008 LPTAR 10 now 0 LPGPR0 0x5A790105 WAKEUP pin 1
+RC 0
+>>> 
+>>> print("RC", sentai.sys.power_off(0, 300, 70, 1))
+print("RC", sentai.sys.power_off(0, 300, 70, 1))
+[POWER] off: rtc 0 s, motion 300 mg, sound 70 dB
+[POWER] dry run: LPCR 0x01000021 LPSR 0x40000008 LPTAR 10 now 1 LPGPR0 0x5A790106 WAKEUP pin 1
+RC 0
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0008))
+print("V", sentai.sys.peek32(0x40CA0008))
+V 4105
+>>> 
+>>> print("V", sentai.sys.peek32(0x40CA0014))
+print("V", sentai.sys.peek32(0x40CA0014))
+V 265
+>>> 
+>>> print("V", sentai.imu.reg_read(0x21))
+print("V", sentai.imu.reg_read(0x21))
+V 16
+>>> 
+>>> print("V", sentai.imu.reg_read(0x24))
+print("V", sentai.imu.reg_read(0x24))
+V 0
+>>> 

@@ -1,0 +1,10 @@
+[AccelTask] X=845.2 Y=483.1 Z=-25.4 mg  T=28.5 C
+[AccelTask] X=849.1 Y=481.2 Z=-23.4 mg  T=29.4 C
+[AudioTask] RMS:    1060154
+[AccelTask] X=848.1 Y=487.0 Z=-27.3 mg  T=28.9 C
+[AccelTask] X=845.2 Y=486.0 Z=-21.5 mg  T=28.4 C
+[AccelTask] X=844.2 Y=484.1 Z=-25.4 mg  T=28.6 C
+[AccelTask] X=844.2 Y=488.0 Z=-26.4 mg  T=28.6 C
+[AccelTask] X=850.1 Y=485.1 Z=-24.4 mg  T=29.3 C
+[AudioTask] RMS:    1165851
+[AccelTask] X=845.2 Y=489.0 Z=-24.4 mg  T=28.5 C

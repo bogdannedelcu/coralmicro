@@ -183,6 +183,8 @@ target_compile_options(libh3_arm PRIVATE
 # W24-T11: the virtual camera (BMP playback, SIM/bench tool) costs 7.4 MB of the
 # non-cacheable camera SDRAM on the board and is not used there; the SXGA
 # camera mode needs that space.  OFF links a stub that reports "inactive".
+# EXP-s279: OFF builds without the WDOG1 hardware watchdog (test builds only).
+option(SENTAI_HW_WDOG "Enable the WDOG1 hardware watchdog" ON)
 option(SENTAI_VIRTUAL_CAMERA "Link the virtual camera (BMP playback) into the board build" OFF)
 if(SENTAI_VIRTUAL_CAMERA)
     set(SENTAI_VCAM_SRC sentai_virtual_camera.cc)
@@ -266,6 +268,7 @@ add_executable_m7(sentai_runtime
     sentai_log.c
     sentai_explore.cc
     modsentai_hal.cc
+    sentai_power.cc              # EXP-s279: sentai.sys.power_off (SNVS deep power-down, SRTC wake)
     sentai_sdcard_glue.cc        # sentai.sdcard — C shim over libs/sdcard (USDHC1 microSD)
     sentai_mesh.cc
     sentai_link.cc
@@ -354,6 +357,7 @@ target_compile_definitions(sentai_runtime PRIVATE
     # falls back to host stdio (Sim.md §2 rule 2: feature-detect, never
     # branch on SENTAI_SIM directly).
     SENTAI_HAVE_FXUSER=1
+    SENTAI_HW_WDOG=$<BOOL:${SENTAI_HW_WDOG}>
 )
 
 target_link_libraries(sentai_runtime
