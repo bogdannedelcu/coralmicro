@@ -82,6 +82,8 @@ int  FxUserRemount(void);
 void FxUserUnmount(void);
 
 /* Returns 1 if the volume is currently mounted and usable. */
+/* Flush, close and mark the FAT32 volume cleanly shut down (planned power-off / reset). */
+int FxUserUnmountClean(void);
 int  FxUserIsMounted(void);
 
 /* Force a FAT-table flush so any pending writes hit NAND.  Used as an

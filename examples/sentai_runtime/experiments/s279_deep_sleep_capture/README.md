@@ -102,6 +102,41 @@ untested.  Whether the 1804 image in flash is good is unknown until the board is
   Of the ~1.9 s (wake) / ~1.6 s (reset) between app_main and boot complete, boot.log accounts for
   SD init 822 ms + mount 223 ms; the rest is not broken down yet.  Off power 0.03 W.
 
+### Boot under one second: SD mount in parallel and three fixes in the card path (builds 1809–1815)
+
+Profile with SRTC stamps (`sentai.sys.boot_stamps()`, `boot_profile.py`, `cleanbit_test.py`).  On 1809
+the SD mount was 1579 ms of the 1652 ms between app_main and boot complete; everything else 73 ms.
+(The tick clock under-counts while the SD host is busy: boot.log said 1.05 s.  The mount is now timed
+with GPT1 microseconds.)
+
+| change | effect |
+|---|---|
+| SD mount + card-dependent boot steps in their own task (`fs_boot`); main.py waits (`sentai_fs_boot_wait`) | boot complete 2435 → 815 ms after loader start, 894 ms after the alarm |
+| `powerOnDelayMS` 5 instead of the SDK default 400 ms (supply is already on 30 ms earlier) | SD init ~770 → 371 ms |
+| `cdDebounce_ms` 0 instead of 100: there is no card-detect switch, detect always returns true | SD init 371 → 101 ms (warm), 362 ms after a real power-down |
+| `FX_MAX_SECTOR_CACHE` 8 → 256 (8 was sized for the old 2 KB-sector NAND backend = 4 KB reads on SD) | FileX fault-tolerant enable 1174 → 476..650 ms |
+| FAT32 clean-shutdown bit (FAT[1] bit 27) + FSINFO trusted when clean; `third_party/modified/filex/fx_fault_tolerant_enable.c` skips the full FAT recount in that case | fault-tolerant enable 2.3 ms after a clean dismount |
+
+Why the recount existed: with the fault-tolerant module FileX re-reads the whole first FAT (7.8 MB on
+the 64 GB card) at every mount to recompute the free-cluster count, because FSINFO is only written at
+flush/close.  The count only feeds free-space reporting and the disk-full decision; file integrity
+comes from the journal.  Now: clean dismount (`FxUserUnmountClean`, called by `power_off` and
+`sys.reset`) sets the bit; the mount clears it; a session that ends without it gets the recount.
+
+Measured on 1815 (58eb):
+
+| case | clean bit | FAT recount | SD mounted |
+|---|---|---|---:|
+| `sys.reset()` | 1 | skipped | 893 ms after loader start |
+| abrupt reset (AIRCR, no dismount) | 0 | done, 642 ms | 1529 ms |
+| wake from `power_off(10)` | 1 | skipped | 1238 ms after the alarm (SD init 362 ms after power-up) |
+
+A file written before each reset read back correctly in all three cases.  `power_off` did not sync
+the card before these builds; it now flushes the boot log and dismounts cleanly.
+
+Still to look at: the loader (550 ms) and main() before app_main (233 ms); the 362 ms cold SD init
+(not broken down: card-internal power-up vs our delays); the real motion and sound wake tests.
+
 ## iter1–3: SNVS deep power-down (L3) — did not stay off (cause found later, see RESULT)
 
 Same register sequence as `examples/camera_streaming_http` `shutdown_system()`: SRTC on, LPTAR = now+N,

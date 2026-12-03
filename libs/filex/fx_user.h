@@ -31,10 +31,14 @@
 #define FX_MAX_LAST_NAME_LEN  64
 #endif
 
-/* In-memory FAT sector cache.  Power-of-2 only; minimum 2.  8 sectors at
- * 2 KB/sector = 16 KB. */
+/* In-memory FAT sector cache.  Power-of-2 only; minimum 2.
+ * Was 8, sized for the old NAND backend (8 x 2 KB sectors).  On the SD card (512 B sectors) that is
+ * 4 KB per read, and FileX re-reads the whole first FAT in cache-sized pieces every time the
+ * fault-tolerant module is enabled: 7.8 MB in ~1900 reads = 1.17 s per mount on the 64 GB card
+ * (EXP-s279, build 1812).  256 sectors = 128 KB per read.  kFxMediaSize in fx_user_fs.cc must
+ * provide FX_MAX_SECTOR_CACHE * 512 bytes. */
 #ifndef FX_MAX_SECTOR_CACHE
-#define FX_MAX_SECTOR_CACHE   8
+#define FX_MAX_SECTOR_CACHE   256
 #endif
 
 /* Enable the fault-tolerant journaling extension.  This is critical: FAT

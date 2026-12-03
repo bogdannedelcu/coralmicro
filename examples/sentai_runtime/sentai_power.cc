@@ -21,6 +21,7 @@
 extern "C" int sentai_power_arm_motion(int mg);
 extern "C" int sentai_power_arm_sound(int db);
 extern "C" int sentai_power_motion_latched(void);
+extern "C" void sentai_fs_prepare_poweroff(void);   // sentai_runtime.cc
 
 namespace {
 // SNVS LPGPR0 survives the power-down: magic | armed sources.
@@ -145,6 +146,9 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
     if (!alarm_ok) { SNVS->LPGPR[0] = 0; return -4; }
     return 0;
   }
+
+  // Nothing is written after this point: boot log flushed, card dismounted and marked clean.
+  sentai_fs_prepare_poweroff();
 
   // GPIO13 is in the SNVS domain: every enabled pin interrupt is a wake source.  Leave only what was
   // asked for: IO00 (WAKEUP, falling edge) when motion or sound is armed, nothing otherwise.

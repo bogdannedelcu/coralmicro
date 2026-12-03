@@ -1,0 +1,109 @@
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1813 (2026-12-03 21:48:22) board 58eb
+>>> 
+>>> print("V", sentai.sys.fs_wait(20000))
+print("V", sentai.sys.fs_wait(20000))
+V True
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 551, 783, 815, 7372)
+>>> 
+>>> print("V", sentai.sys.boot_stamps())
+print("V", sentai.sys.boot_stamps())
+V (783, 784, 1628, 1653, 1653, 785, 785, 815, 1653, -1, -1, -1)
+>>> 
+>>> print("V", sentai.sys.health())
+print("V", sentai.sys.health())
+V {'led_codes': [], 'sd': True, 'cam0': None, 'cam1': None, 'imu': True, 'tpu': True, 'led_ms_left': 0}
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1813 (2026-12-03 21:48:22) board 58eb
+>>> 
+>>> print("V", sentai.sys.fs_wait(20000))
+print("V", sentai.sys.fs_wait(20000))
+V True
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 551, 782, 815, 7373)
+>>> 
+>>> print("V", sentai.sys.boot_stamps())
+print("V", sentai.sys.boot_stamps())
+V (783, 784, 1631, 1657, 1657, 785, 785, 815, 1657, -1, -1, -1)
+>>> 
+>>> print("V", sentai.sys.health())
+print("V", sentai.sys.health())
+V {'led_codes': [5], 'sd': True, 'cam0': None, 'cam1': None, 'imu': True, 'tpu': False, 'led_ms_left': 53875}
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1813 (2026-12-03 21:48:22) board 58eb
+>>> 
+>>> print("V", sentai.sys.fs_wait(20000))
+print("V", sentai.sys.fs_wait(20000))
+V True
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 551, 782, 815, 7381)
+>>> 
+>>> print("V", sentai.sys.boot_stamps())
+print("V", sentai.sys.boot_stamps())
+V (783, 784, 1633, 1658, 1658, 785, 785, 815, 1658, -1, -1, -1)
+>>> 
+>>> print("V", sentai.sys.health())
+print("V", sentai.sys.health())
+V {'led_codes': [], 'sd': True, 'cam0': None, 'cam1': None, 'imu': True, 'tpu': True, 'led_ms_left': 0}
+>>> 
+>>> print("B64", sentai.fs.read_base64("/log/boot.log"))
+print("B64", sentai.fs.read_base64("/log/boot.log"))
+WzAwOjAwOjAwMF0gDQpTZW50QUkgYnVpbGQgIzE4MTMgKDIwMjYtMTItMDMgMjE6NDg6MjIpDQpb
+MDA6MDA6MDAwXSBSZXNldCByZWFzb246IDB4MDgwMDAwMDIgWzAwOjAwOjAwMF0gDQpbZmxvd3Bj
+XSBiYzogbm8gcHJpb3IgYnJlYWRjcnVtYnMgKG1hZ2ljPTAwMDAwMDAwKQ0KWzAwOjAwOjAwMV0g
+VXNlciBidXR0b24gLT4gc2VudGFpLnVzYi5kcml2ZSgxKSAgW2VudGVyIFNUT1JBR0UgbW9kZV0N
+ClswMDowMDowMDFdIFN0YXJ0aW5nIE1pY3JvUHl0aG9uIFJFUEwgdGFzay4uLg0KW01pY3JvUHl0
+aG9uXSBSRVBMIHRhc2sgY3JlYXRlZCAoc3RhY2s9MTYzODQsIHByaW9yaXR5PTEpDQpbMDA6MDA6
+MDAxXSBXYXRjaGRvZyBzdGFydGVkIChXRE9HMSAzMCBzOyByZXNldHMgb25seSBpZiB0aGUgc2No
+ZWR1bGVyIHN0YWxscyDigJQgaWRsZSBpcyBub3QgYSBmYXVsdCkNCltNaWNyb1B5dGhvbl0gUkVQ
+TCB0YXNrIHN0YXJ0ZWQNCltjcmF6eV0gUlggdGFzayBzdGFydGVkDQpbY3JhenldIENNRCB0YXNr
+IHN0YXJ0ZWQNCltMSVMyRFVYMTJdIHJlYWR5IGF0IDB4MTkgKHJvdW5kIDApDQpbMDA6MDA6MDMx
+XSBCb290IGNvbXBsZXRlLCBzeXN0ZW0gbW9kZTogTk9STUFMDQpbMDA6MDA6MDMxXSBNNCBvZmZs
+b2FkOiBkaXNhYmxlZCAoZmxvdyBydW5zIG9uIE03KS4NClswMDowMDowMzFdIFNlbnRBSSBNaWNy
+b1B5dGhvbiBSdW50aW1lDQpbRWRnZVRQVSBtZ3JdIGNyZWF0aW5nIGNvbnRleHQNCltTRENhcmRd
+IEluaXQ6IFNEIGhvc3QgY29uZmlndXJlZCAoVVNESEMxIGF0IDE5ODAwMDAwMCBIeikNCltjcmF6
+eV0gaW5pdGlhbGl6ZWQgYXQgNTc2MDAwIGJhdWQgKENQWC9DUlRQKQ0KW2Jvb3RdIGNyYXp5IGJy
+aWRnZSBhdXRvLWluaXQgT0sgKHJhZGlvIHN1cmZhY2UgdXApDQpbU0RDYXJkXSBJbml0OiBTVUND
+RVNTIC0gQ2FyZCBpbml0aWFsaXplZA0KW2Z4X3NkXSBjYXJkIHJlYWR5OiAxMjQ3MzU0ODggYmxv
+Y2tzIHggNTEyIEIgKDYwOTA2IE1CKQ0KW2Z4X3VzZXJdIFNEIGluaXQgb2sgaW4gMzczIG1zDQpb
+ZnhfdXNlcl0gbW91bnQgcHJvZmlsZTogZnhfbWVkaWFfb3BlbiAxMTI3IHVzLCBmYXVsdC10b2xl
+cmFudCA0NzYyOTcgdXMgfCBmc2luZm8gc2VjdG9yIDEsIGZyZWUgMTk0NzM5NyBvZiAxOTQ4NzUy
+IGNsdXN0ZXJzLCBzZWFyY2ggc3RhcnQgMTUwNA0KW2Z4X3VzZXJdIGZ4X21lZGlhX29wZW4gKyBq
+b3VybmFsIGluIDQ3MSBtcw0KW2Z4X3VzZXJdIG1vdW50ZWQgU0Qgdm9sdW1lIChwYXJ0IHN0YXJ0
+IDYzLCAxOTQ4NzUyIGNsdXN0ZXJzIHggMzI3NjggQikNClswMDowMDo4NzBdIEJvb3QgbG9nZ2lu
+ZyB0byAvbG9nL2Jvb3QubG9nDQpbMDA6MDA6ODcwXSBbYm9vdC1tb2RlXSBzdG9yYWdlPTAgYXR0
+ZW1wdHM9MCBwcmV2X3Byb2dyZXNzPTB4MDAgc3JhbT0wMDAwMDAwMC8wMDAwMDAwMCBHUFI5PTAw
+MDAwMDAwIEdQUjEwPTAwMDAwMDAwIEdQUjExPTAwMDAwMDAwIEdQUjEyPTAwMDAwMDAwIEdQUjE1
+PTAwMDAwMDAwIEdQUjE2PTAwMDAwMDAwDQo=
+B64 WzAwOjAwOjAwMF0gDQpTZW50QUkgYnVpbGQgIzE4MTMgKDIwMjYtMTItMDMgMjE6NDg6MjIpDQpbMDA6MDA6MDAwXSBSZXNldCByZWFzb246IDB4MDgwMDAwMDIgWzAwOjAwOjAwMF0gDQpbZmxvd3BjXSBiYzogbm8gcHJpb3IgYnJlYWRjcnVtYnMgKG1hZ2ljPTAwMDAwMDAwKQ0KWzAwOjAwOjAwMV0gVXNlciBidXR0b24gLT4gc2VudGFpLnVzYi5kcml2ZSgxKSAgW2VudGVyIFNUT1JBR0UgbW9kZV0NClswMDowMDowMDFdIFN0YXJ0aW5nIE1pY3JvUHl0aG9uIFJFUEwgdGFzay4uLg0KW01pY3JvUHl0aG9uXSBSRVBMIHRhc2sgY3JlYXRlZCAoc3RhY2s9MTYzODQsIHByaW9yaXR5PTEpDQpbMDA6MDA6MDAxXSBXYXRjaGRvZyBzdGFydGVkIChXRE9HMSAzMCBzOyByZXNldHMgb25seSBpZiB0aGUgc2NoZWR1bGVyIHN0YWxscyDigJQgaWRsZSBpcyBub3QgYSBmYXVsdCkNCltNaWNyb1B5dGhvbl0gUkVQTCB0YXNrIHN0YXJ0ZWQNCltjcmF6eV0gUlggdGFzayBzdGFydGVkDQpbY3JhenldIENNRCB0YXNrIHN0YXJ0ZWQNCltMSVMyRFVYMTJdIHJlYWR5IGF0IDB4MTkgKHJvdW5kIDApDQpbMDA6MDA6MDMxXSBCb290IGNvbXBsZXRlLCBzeXN0ZW0gbW9kZTogTk9STUFMDQpbMDA6MDA6MDMxXSBNNCBvZmZsb2FkOiBkaXNhYmxlZCAoZmxvdyBydW5zIG9uIE03KS4NClswMDowMDowMzFdIFNlbnRBSSBNaWNyb1B5dGhvbiBSdW50aW1lDQpbRWRnZVRQVSBtZ3JdIGNyZWF0aW5nIGNvbnRleHQNCltTRENhcmRdIEluaXQ6IFNEIGhvc3QgY29uZmlndXJlZCAoVVNESEMxIGF0IDE5ODAwMDAwMCBIeikNCltjcmF6eV0gaW5pdGlhbGl6ZWQgYXQgNTc2MDAwIGJhdWQgKENQWC9DUlRQKQ0KW2Jvb3RdIGNyYXp5IGJyaWRnZSBhdXRvLWluaXQgT0sgKHJhZGlvIHN1cmZhY2UgdXApDQpbU0RDYXJkXSBJbml0OiBTVUNDRVNTIC0gQ2FyZCBpbml0aWFsaXplZA0KW2Z4X3NkXSBjYXJkIHJlYWR5OiAxMjQ3MzU0ODggYmxvY2tzIHggNTEyIEIgKDYwOTA2IE1CKQ0KW2Z4X3VzZXJdIFNEIGluaXQgb2sgaW4gMzczIG1zDQpbZnhfdXNlcl0gbW91bnQgcHJvZmlsZTogZnhfbWVkaWFfb3BlbiAxMTI3IHVzLCBmYXVsdC10b2xlcmFudCA0NzYyOTcgdXMgfCBmc2luZm8gc2VjdG9yIDEsIGZyZWUgMTk0NzM5NyBvZiAxOTQ4NzUyIGNsdXN0ZXJzLCBzZWFyY2ggc3RhcnQgMTUwNA0KW2Z4X3VzZXJdIGZ4X21lZGlhX29wZW4gKyBqb3VybmFsIGluIDQ3MSBtcw0KW2Z4X3VzZXJdIG1vdW50ZWQgU0Qgdm9sdW1lIChwYXJ0IHN0YXJ0IDYzLCAxOTQ4NzUyIGNsdXN0ZXJzIHggMzI3NjggQikNClswMDowMDo4NzBdIEJvb3QgbG9nZ2luZyB0byAvbG9nL2Jvb3QubG9nDQpbMDA6MDA6ODcwXSBbYm9vdC1tb2RlXSBzdG9yYWdlPTAgYXR0ZW1wdHM9MCBwcmV2X3Byb2dyZXNzPTB4MDAgc3JhbT0wMDAwMDAwMC8wMDAwMDAwMCBHUFI5PTAwMDAwMDAwIEdQUjEwPTAwMDAwMDAwIEdQUjExPTAwMDAwMDAwIEdQUjEyPTAwMDAwMDAwIEdQUjE1PTAwMDAwMDAwIEdQUjE2PTAwMDAwMDAwDQo=
+>>> 

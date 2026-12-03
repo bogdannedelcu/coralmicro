@@ -705,14 +705,21 @@ extern "C" uint32_t sentai_get_boot_attempts(void) {
     return SRC_GetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister1);
 }
 
+// Planned power-off or reset: boot log to the card, then a clean dismount (media closed, FAT32
+// clean-shutdown bit set) so the next mount skips the FAT recount.  The card is unusable afterwards.
+extern "C" void sentai_fs_prepare_poweroff(void) {
+    if (g_boot_log_fs_ready) boot_log_flush_to_file();
+    g_boot_log_fs_ready = false;
+    if (FxUserIsMounted()) (void)FxUserUnmountClean();
+}
+
 extern "C" void sentai_sys_do_reset(void) {
     crash_log_write("SYS_RESET", "User-requested software reset from REPL");
     // FxUserAppendFile does NOT auto-flush (Phase 3.2 perf trade-off);
     // we MUST FxUserSync() before reset or the FAT table never lands on
     // NAND and the crash log row is lost.  Same applies to boot_log
     // entries written this boot.
-    if (g_boot_log_fs_ready) boot_log_flush_to_file();
-    FxUserSync();
+    sentai_fs_prepare_poweroff();
     vTaskDelay(pdMS_TO_TICKS(50));
     NVIC_SystemReset();
 }

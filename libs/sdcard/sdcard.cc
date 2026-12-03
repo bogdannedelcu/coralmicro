@@ -165,8 +165,9 @@ void ConfigureSDHost() {
   s_sdCard.host->hostController.sourceClock_Hz = BOARD_USDHC1ClockConfiguration();
   g_sd_init_stage = 4;
 
-  // Card detect always returns true (assumes card is present)
-  s_cd.cdDebounce_ms = 100U;
+  // Card detect always returns true (no card-detect switch on this board), so there is nothing to
+  // debounce: the SDK otherwise sleeps cdDebounce_ms inside SD_Init (was 100 ms, EXP-s279).
+  s_cd.cdDebounce_ms = 0U;
   s_cd.type = kSD_DetectCardByGpioCD;
   s_cd.cardDetected = SdBoardCardDetected;
   s_cd.callback = nullptr;
@@ -177,6 +178,11 @@ void ConfigureSDHost() {
   s_sdCard.usrParam.ioStrength = nullptr;
   s_sdCard.usrParam.ioVoltage = nullptr;  // 3.3 V only, no UHS-I
   s_sdCard.usrParam.maxFreq = 50000000U;  // 50 MHz high-speed, 3.3 V signalling
+  // EXP-s279: SD_SetCardPower() otherwise waits SD_POWER_ON_DELAY = 400 ms (and 100 ms after a power
+  // off).  The supply is already switched on 30 ms earlier, right below; the SD spec asks for 1 ms of
+  // stable supply plus 74 clocks before the first command.
+  s_sdCard.usrParam.powerOnDelayMS = 5U;
+  s_sdCard.usrParam.powerOffDelayMS = 20U;
 
   // Initialize power control
   // Card supply: off for >= 20 ms (discharge), then on.  C78 on the gate

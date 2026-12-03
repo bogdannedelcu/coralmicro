@@ -20,6 +20,7 @@
 #include "libs/base/fx_user_fs.h"
 #include "libs/base/fx_sd_driver.h"
 #include "libs/base/filesystem.h"
+#include "libs/base/timer.h"
 
 #include <cstdarg>
 #include <cstdint>
@@ -42,14 +43,14 @@ namespace {
 /* ===== Static memory =================================================
  *
  * All buffers live in .sdram_bss.  Embeded.md §D: static allocation
- * only; no heap in steady state.  Total SDRAM cost ~20 KB.
+ * only; no heap in steady state.  Total SDRAM cost ~132 KB.
  *
  * 2026-10-30: backend is the microSD card (fx_sd_driver, 512 B blocks,
  * no LevelX).  The FileX sector cache is also the DMA target for the
  * USDHC host, so it is 32-byte aligned (D-cache line) — fx_sd_driver
  * bounces anything less aligned through its own staging buffer.
  */
-constexpr size_t kFxMediaSize   = 16u * 1024u;   /* 32 cached sectors */
+constexpr size_t kFxMediaSize   = 128u * 1024u;  /* 256 cached sectors = FX_MAX_SECTOR_CACHE (fx_user.h) */
 constexpr size_t kFxFtSize      = 4u * 1024u;    /* >= FX_FAULT_TOLERANT_MINIMAL_BUFFER_SIZE */
 constexpr size_t kPathScratch   = 256u;
 
@@ -154,6 +155,9 @@ inline void bounded_delay_ms(uint32_t ms) {
 inline uint32_t now_ms() {
     return static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
 }
+/* GPT1 microseconds.  The tick count above loses time while the SD host is busy (EXP-s279: the
+ * tick clock said 1.05 s for a mount that took 1.58 s on the SRTC), so the mount is timed with this. */
+inline uint32_t now_us() { return static_cast<uint32_t>(coralmicro::TimerMicros()); }
 
 /* ===== Media driver ==================================================
  *
@@ -316,17 +320,90 @@ int validate_boot_sector() {
 /* Try to mount an EXISTING volume.  Returns the fx_media_open status
  * (FX_MEDIA_INVALID when the boot sector fails validation);
  * FX_SUCCESS => g_mounted = true (journal enabled). */
+/* ===== FAT32 clean-shutdown bit =====================================
+ * FAT32 keeps a volume-dirty flag in FAT entry 1: bit 27 (ClnShutBitMask) set = the volume was
+ * dismounted properly.  Windows and Linux clear it while the volume is mounted and set it on a clean
+ * dismount.  We do the same, with raw sector I/O and ONLY while FileX has the media closed (FileX
+ * caches FAT sector 0 and never changes entry 1 itself):
+ *   mount   : bit set  -> FSINFO is trusted (no FAT recount), bit cleared on the card
+ *             bit clear -> the previous session ended without FxUserUnmountClean(): FileX recounts
+ *   unmount : FxUserUnmountClean() closes the media (FSINFO written), then sets the bit.
+ * Only FAT32 with 512-byte sectors; anything else reports "not clean" and changes nothing. */
+constexpr uint32_t kFat32ClnShutBit = 0x08000000u;
+inline uint32_t fat_rd16(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }
+inline uint32_t fat_rd32(const uint8_t* p) { return fat_rd16(p) | (fat_rd16(p + 2) << 16); }
+
+/* Reads FAT entry 1 and, when `set` >= 0, rewrites bit 27 in every FAT copy.
+ * Returns the previous state of the bit (1 clean / 0 dirty), -1 = not FAT32 or I/O error. */
+int fat32_clean_bit(int set) {
+    /* Partition start from the MBR, as validate_boot_sector() does (the driver only learns it
+     * inside fx_media_open, and this runs while the media is closed). */
+    if (!FxSdRead(0, g_fx_probe_sector, 1)) return -1;
+    ULONG part = 0, part_size = 0;
+    if (_fx_partition_offset_calculate(g_fx_probe_sector, 0, &part, &part_size) != FX_SUCCESS) return -1;
+    if (part != 0u && !FxSdRead(part, g_fx_probe_sector, 1)) return -1;
+    const uint8_t* b = g_fx_probe_sector;
+    if (b[510] != 0x55u || b[511] != 0xAAu) return -1;
+    if (fat_rd16(b + 0x0B) != FX_SD_BLOCK_SIZE) return -1;
+    if (fat_rd16(b + 0x16) != 0u) return -1;                 /* FATSz16 != 0: FAT12/16 */
+    const uint32_t reserved = fat_rd16(b + 0x0E);
+    const uint32_t fats = b[0x10];
+    const uint32_t spf = fat_rd32(b + 0x24);
+    const bool mirrored = (fat_rd16(b + 0x28) & 0x80u) == 0u; /* ExtFlags bit 7 = 0: all FATs live */
+    if (reserved == 0u || fats == 0u || fats > 2u || spf == 0u) return -1;
+    const uint32_t fat0 = part + reserved;
+    if (!FxSdRead(fat0, g_fx_probe_sector, 1)) return -1;
+    uint8_t* e1 = g_fx_probe_sector + 4;
+    const uint32_t entry = fat_rd32(e1);
+    const int was_clean = (entry & kFat32ClnShutBit) ? 1 : 0;
+    if (set < 0 || set == was_clean) return was_clean;
+    const uint32_t next = set ? (entry | kFat32ClnShutBit) : (entry & ~kFat32ClnShutBit);
+    e1[0] = (uint8_t)next; e1[1] = (uint8_t)(next >> 8); e1[2] = (uint8_t)(next >> 16); e1[3] = (uint8_t)(next >> 24);
+    if (!FxSdWrite(fat0, g_fx_probe_sector, 1)) return -1;
+    if (fats == 2u && mirrored) {
+        /* Same first sector in the second copy: read it, patch entry 1 only. */
+        if (FxSdRead(fat0 + spf, g_fx_probe_sector, 1)) {
+            e1[0] = (uint8_t)next; e1[1] = (uint8_t)(next >> 8); e1[2] = (uint8_t)(next >> 16); e1[3] = (uint8_t)(next >> 24);
+            (void)FxSdWrite(fat0 + spf, g_fx_probe_sector, 1);
+        }
+    }
+    return was_clean;
+}
+
+extern "C" { extern UINT _fx_user_trust_fsinfo; }   /* third_party/modified/filex/fx_fault_tolerant_enable.c */
+
 UINT try_mount_existing() {
     int bad = validate_boot_sector();
     if (bad != 0) {
         SERR_LOG(SERR_LFX_BPB_INVALID, bad);
         return FX_MEDIA_INVALID;
     }
+    /* Volume-dirty handling before FileX opens the media (see fat32_clean_bit above). */
+    const int was_clean = fat32_clean_bit(/*set=*/0);
+    const uint32_t t0 = now_us();
     UINT fx = fx_media_open(&g_fx_media, (CHAR*)"sentai_sd",
                             fx_user_media_driver(), FX_NULL,
                             g_fx_media_memory, sizeof(g_fx_media_memory));
     if (fx != FX_SUCCESS) return fx;
+    const uint32_t t1 = now_us();
+    /* Trust FSINFO only if the volume was closed cleanly AND fx_media_open accepted the sector
+     * (it zeroes fx_media_FAT32_additional_info_sector / the counts when FSINFO is unusable). */
+    const bool trust = was_clean == 1 && g_fx_media.fx_media_FAT32_additional_info_sector != 0 &&
+                       g_fx_media.fx_media_available_clusters != 0;
+    _fx_user_trust_fsinfo = trust ? 1u : 0u;
     enable_fault_tolerant();
+    _fx_user_trust_fsinfo = 0u;
+    const uint32_t t2 = now_us();
+    /* EXP-s279 mount profile.  fsinfo sector 0 = FileX found no usable FAT32 FSINFO and counted the
+     * free clusters by reading the whole FAT. */
+    printf("[fx_user] mount profile: clean shutdown %d, FAT recount %s | fx_media_open %lu us, "
+           "fault-tolerant %lu us | fsinfo sector %lu, free %lu of %lu clusters, search start %lu\r\n",
+           was_clean, trust ? "skipped" : "done",
+           (unsigned long)(t1 - t0), (unsigned long)(t2 - t1),
+           (unsigned long)g_fx_media.fx_media_FAT32_additional_info_sector,
+           (unsigned long)g_fx_media.fx_media_available_clusters,
+           (unsigned long)g_fx_media.fx_media_total_clusters,
+           (unsigned long)g_fx_media.fx_media_cluster_search_start);
     g_mounted = true;
     return FX_SUCCESS;
 }
@@ -455,10 +532,10 @@ extern "C" int FxUserInit(int force_format) {
     /* Card bring-up.  Bounded inside the SD stack (command timeouts);
      * no card / dead card => SAFE MODE right here.  Post-scheduler only:
      * the USDHC host blocks on FreeRTOS events (app_main calls us). */
-    const uint32_t t_init0 = now_ms();
+    const uint32_t t_init0 = now_us();
     const int sd_ok = FxSdInit();
     printf("[fx_user] SD init %s in %u ms\r\n", sd_ok ? "ok" : "FAILED",
-           (unsigned)(now_ms() - t_init0));
+           (unsigned)((now_us() - t_init0) / 1000u));
     if (!sd_ok) {
         g_mount_failures++;
         printf("[fx_user] *** NO SD CARD (or init failed) -- SAFE MODE ***\r\n");
@@ -560,6 +637,25 @@ extern "C" void FxUserUnmount(void) {
         g_mounted = false;
         printf("[fx_user] unmounted\r\n");
     }
+}
+
+/* Clean dismount before a planned power-off or reset: everything flushed, media closed (FileX
+ * writes FSINFO), then the FAT32 clean-shutdown bit set so the next mount can skip the FAT recount.
+ * After this every FxUser* call fails cleanly until the next mount.  Returns 1 if the bit was set. */
+extern "C" int FxUserUnmountClean(void) {
+    LockGuard guard;
+    if (!guard.held) return 0;
+    if (!g_mounted) return 0;
+    const UINT fl = fx_media_flush(&g_fx_media);
+    const UINT cl = fx_media_close(&g_fx_media);
+    g_mounted = false;
+    g_unflushed_writes = 0;
+    if (fl != FX_SUCCESS || cl != FX_SUCCESS) {
+        printf("[fx_user] clean unmount: flush %u close %u -- volume left marked dirty\r\n",
+               (unsigned)fl, (unsigned)cl);
+        return 0;
+    }
+    return fat32_clean_bit(/*set=*/1) >= 0 ? 1 : 0;
 }
 
 extern "C" int FxUserIsMounted(void) { return g_mounted ? 1 : 0; }
