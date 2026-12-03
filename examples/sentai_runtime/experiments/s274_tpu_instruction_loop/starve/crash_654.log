@@ -1,0 +1,135 @@
+[94:34:00.639] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=340436594ms
+  REPL: inputs=18 idle=0ms
+  Network=1 FreeHeap=14573740
+
+[00:00:53.306] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=49496ms
+  REPL: inputs=33 idle=0ms
+  Network=1 FreeHeap=13565912
+
+[00:00:48.361] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=44552ms
+  REPL: inputs=33 idle=0ms
+  Network=1 FreeHeap=13565932
+
+[00:01:51.243] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=4 hangs=0 idle=53598ms
+  REPL: inputs=44 idle=0ms
+  Network=1 FreeHeap=13565712
+
+[00:00:58.955] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=55134ms
+  REPL: inputs=11 idle=0ms
+  Network=1 FreeHeap=11476528
+
+[00:00:49.399] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=45587ms
+  REPL: inputs=46 idle=0ms
+  Network=1 FreeHeap=13566000
+
+[00:01:02.133] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=58325ms
+  REPL: inputs=55 idle=0ms
+  Network=1 FreeHeap=13566008
+
+[00:00:53.134] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=49323ms
+  REPL: inputs=38 idle=0ms
+  Network=1 FreeHeap=13565920
+
+[00:00:51.946] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=48135ms
+  REPL: inputs=38 idle=0ms
+  Network=1 FreeHeap=13566000
+
+[00:02:05.165] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=121350ms
+  REPL: inputs=38 idle=0ms
+  Network=1 FreeHeap=13565940
+
+[00:00:18.836] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=15014ms
+  REPL: inputs=27 idle=0ms
+  Network=1 FreeHeap=14569472
+
+[00:03:34.267] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=210460ms
+  REPL: inputs=27 idle=0ms
+  Network=1 FreeHeap=14569472
+
+[00:00:08.046] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=4010ms
+  REPL: inputs=5 idle=0ms
+  Network=1 FreeHeap=14573808
+
+[00:00:06.387] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=2341ms
+  REPL: inputs=4 idle=0ms
+  Network=1 FreeHeap=14573808
+
+[00:00:44.424] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=40594ms
+  REPL: inputs=54 idle=0ms
+  Network=1 FreeHeap=13566000
+
+[00:00:05.386] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=1341ms
+  REPL: inputs=5 idle=0ms
+  Network=1 FreeHeap=14573808
+
+[00:00:54.238] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=50431ms
+  REPL: inputs=41 idle=0ms
+  Network=1 FreeHeap=13565704
+
+[00:00:49.912] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=46100ms
+  REPL: inputs=41 idle=0ms
+  Network=1 FreeHeap=13566012
+
+[00:00:26.536] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=22491ms
+  REPL: inputs=5 idle=0ms
+  Network=1 FreeHeap=14573808
+
+[00:00:02.916] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=2916ms
+  REPL: inputs=5 idle=0ms
+  Network=1 FreeHeap=14573804
+
+[00:00:00.813] MEMMANAGE: code=0x0FF6 PC=0x00023244 LR=0x00000000 CFSR=0x00000082[DACCVIOL ] BFAR=0xFFFE3E00 up=33813ms r0=0xFFFE3E00
+  HTTP: reqs=0 hangs=0 idle=813ms
+  REPL: inputs=1 idle=13ms
+  Network=1 FreeHeap=14613668
+
+[00:03:22.922] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=199102ms
+  REPL: inputs=27 idle=0ms
+  Network=1 FreeHeap=14573736
+
+[00:00:00.811] MEMMANAGE: code=0x0FF6 PC=0x00023244 LR=0x00000000 CFSR=0x00000082[DACCVIOL ] BFAR=0xFFFE3E00 up=28811ms r0=0xFFFE3E00
+  HTTP: reqs=0 hangs=0 idle=811ms
+  REPL: inputs=1 idle=10ms
+  Network=1 FreeHeap=14613668
+
+[00:00:31.227] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=27414ms
+  REPL: inputs=5 idle=0ms
+  Network=1 FreeHeap=14573808
+
+[00:00:45.849] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=10 hangs=0 idle=32066ms
+  REPL: inputs=51 idle=0ms
+  Network=1 FreeHeap=13558336
+
+[00:00:44.064] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=20 hangs=0 idle=16706ms
+  REPL: inputs=50 idle=0ms
+  Network=1 FreeHeap=13558360
+
+[00:00:43.397] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=20 hangs=0 idle=16243ms
+  REPL: inputs=50 idle=0ms
+  Network=1 FreeHeap=13558348
+

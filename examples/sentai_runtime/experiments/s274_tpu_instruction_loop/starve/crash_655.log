@@ -1,0 +1,10 @@
+[00:21:33.894] SYS_RESET: User-requested software reset from REPL
+  HTTP: reqs=0 hangs=0 idle=1289850ms
+  REPL: inputs=5 idle=0ms
+  Network=1 FreeHeap=14573740
+
+[00:00:00.816] USAGE_FAULT: code=0x0FF5 PC=0x000232A0 LR=0x00000000 CFSR=0x01000000[UNALIGNED ] BFAR=0x00000000 up=348811ms r0=0x630007F5
+  HTTP: reqs=0 hangs=0 idle=816ms
+  REPL: inputs=1 idle=16ms
+  Network=1 FreeHeap=14613668
+

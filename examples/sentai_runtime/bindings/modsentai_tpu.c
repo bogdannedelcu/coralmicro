@@ -646,6 +646,53 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(
     mod_sentai_tpu_desc_cache_stats_obj, 0, 1,
     mod_sentai_tpu_desc_cache_stats);
 
+// EXP-s274 / OP-S10-W24-T13: instructions once (scalar-core loop).
+extern int sentai_tpu_loop_arm(const uint8_t* prog, uint32_t size, int n);
+extern int sentai_tpu_loop_arm_inplace(uint32_t size, int n);
+extern uint8_t* sentai_tpu_loop_buffer(uint32_t* cap);
+extern uint32_t sentai_tpu_loop_stats(uint32_t* out, uint32_t max_words, int reset);
+extern int sentai_fs_size(const char* path);
+extern int sentai_fs_read(const char* path, uint8_t* buf, int max_size);
+extern int  sentai_fs_lock(void);
+extern void sentai_fs_unlock(void);
+
+// sentai.tpu.loop()            -> stats tuple (n, size, batches, frames,
+//                                 ins_kb_skipped, events_skipped, disarms,
+//                                 dirty, k, last_fail_code)
+// sentai.tpu.loop(0)           -> 0, or 1 if a batch was in flight (disarmed)
+// sentai.tpu.loop(path, n)     -> 0 armed | -2 bad size | -3 batch in flight
+//                                 | -4 file missing | -5 read error | -6 fs busy
+// sentai.tpu.loop(-1)          -> stats tuple, counters reset
+static mp_obj_t mod_sentai_tpu_loop(size_t n_args, const mp_obj_t* args) {
+    if (n_args == 2) {
+        const char* path = mp_obj_str_get_str(args[0]);
+        int n = mp_obj_get_int(args[1]);
+        uint32_t cap = 0;
+        uint8_t* buf = sentai_tpu_loop_buffer(&cap);
+        int size = sentai_fs_size(path);
+        if (size <= 0) return mp_obj_new_int(-4);
+        if ((uint32_t)size > cap) return mp_obj_new_int(-2);
+        if (!sentai_fs_lock()) return mp_obj_new_int(-6);
+        int got = sentai_fs_read(path, buf, size);
+        sentai_fs_unlock();
+        if (got != size) return mp_obj_new_int(-5);
+        return mp_obj_new_int(sentai_tpu_loop_arm_inplace((uint32_t)size, n));
+    }
+    int reset = 0;
+    if (n_args == 1) {
+        int v = mp_obj_get_int(args[0]);
+        if (v >= 0) return mp_obj_new_int(sentai_tpu_loop_arm(NULL, 0, 0));
+        reset = 1;
+    }
+    uint32_t vals[10] = {0};
+    uint32_t n = sentai_tpu_loop_stats(vals, 10, reset);
+    mp_obj_t out[10];
+    for (uint32_t i = 0; i < n; ++i) out[i] = mp_obj_new_int_from_uint(vals[i]);
+    return mp_obj_new_tuple(n, out);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(
+    mod_sentai_tpu_loop_obj, 0, 2, mod_sentai_tpu_loop);
+
 #if SENTAI_EMU_TPU_HOST_BRIDGE
 extern int sentai_tpu_load_image_mem(const char* path, int stream_to_host);
 extern uint32_t sentai_tpu_image_mem_size(void);
@@ -797,6 +844,7 @@ static const mp_rom_map_elem_t sentai_tpu_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_multi_ep_routing), MP_ROM_PTR(&mod_sentai_tpu_multi_ep_routing_obj) },
     { MP_ROM_QSTR(MP_QSTR_desc_cache),  MP_ROM_PTR(&mod_sentai_tpu_desc_cache_obj) },
     { MP_ROM_QSTR(MP_QSTR_desc_cache_stats), MP_ROM_PTR(&mod_sentai_tpu_desc_cache_stats_obj) },
+    { MP_ROM_QSTR(MP_QSTR_loop),        MP_ROM_PTR(&mod_sentai_tpu_loop_obj) },
     // Multi-slot extension (Phase 1).
     { MP_ROM_QSTR(MP_QSTR_load_slot),    MP_ROM_PTR(&mod_sentai_load_model_slot_obj) },
     { MP_ROM_QSTR(MP_QSTR_invoke_slot),  MP_ROM_PTR(&mod_sentai_invoke_slot_obj) },

@@ -1,0 +1,19 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("@@", sentai.usb.ip(1))
+print("@@", sentai.usb.ip(1))
+[fs_task] started (priority=2 buf=1024KB)
+[httpd] browser.html cached from user FS (13776 bytes)
+[httpd] File browser at http://10.0.0.1/
+USB Ethernet (CDC-NCM) active at 10.0.0.1 — http://10.0.0.1/
+@@ 1
+>>> 
+>>> sentai.fs.sync()
+sentai.fs.sync()
+True
+>>> 
+>>> print("@@", sentai.fs.ls("/models"))
+print("@@", sentai.fs.ls("/models"))
+@@ [('c2f_thick_yuv420_int8.loop1000.bin', 1, 126368), ('c2f_pan2_yuv420_int8_edgetpu.tflite', 1, 344928), ('c2f_thick_yuv420_int8_edgetpu.tflite', 1, 951136), ('c2f_yuv420_int8_edgetpu.tflite', 1, 271200), ('c2f_yuv420_sxga_int8_edgetpu.tflite', 1, 807776), ('c2f_yuv420_sxga_relu_int8_edgetpu.tflite', 1, 516960), ('c2f_yuv420_sxga_s2d_int8_edgetpu.tflite', 1, 684896), ('c2f_yuv420_sxga_s2d_relu_int8_edgetpu.tflite', 1, 500576), ('c2f_yuv420_vga_div8_int8_edgetpu.tflite', 1, 410464), ('c2f_yuv420_vga_int8_edgetpu.tflite', 1, 402272), ('iarna_c2f.tflite', 1, 336640), ('c2f_yuv420_vga_div8_nosplit_relu_nospd_int8_edgetpu.tflite', 1, 320352), ('c2f_yuv420_vga_nospd_int8_edgetpu.tflite', 1, 398176), ('c2f_yuv420_vga_nosplit_int8_edgetpu.tflite', 1, 410464), ('c2f_yuv420_vga_relu_int8_edgetpu.tflite', 1, 324448), ('c3_yuv420_int8_edgetpu.tflite', 1, 258912), ('gelan_yuv420_int8_edgetpu.tflite', 1, 361312), ('msblock_yuv420_int8_edgetpu.tflite', 1, 213856), ('testconv1-edgetpu.tflite', 1, 37424), ('c2f_thick_yuv420_int8.loop16.bin', 1, 126368), ('c2f_thick_yuv420_int8.loop2.bin', 1, 126368), ('c2f_thick_yuv420_int8.loop4.bin', 1, 126368)]
+>>> 

@@ -223,9 +223,21 @@ static inline int yuv_total_bytes(void) {
 // The ONE place that decides which staging buffer a ping-pong slot maps to:
 // PrepTask (writer) and InferTask (reader) must agree, or the TPU reads a
 // buffer nobody filled (the first SXGA run on 1712 did exactly that).
+// EXP-s274 step b1 (build 1773): a VGA YUV420 frame (Y 307 200 + UV 153 600 =
+// 460 800 B) is exactly half of the 921 600 B OCRAM .tpu_input buffer (sized
+// for RGB 640x480x3), so the two ping-pong slots become two REAL buffers in
+// OCRAM: PrepTask's PXP repack of frame k+1 overlaps the whole invoke of frame
+// k instead of waiting for the end of SendInputs.  OCRAM only (the April
+// OCRAM+SDRAM split wedged the TPU).  Both halves are 64-byte aligned
+// (460 800 = 64 x 7 200).
+static inline bool yuv_vga_pingpong(void) {
+    return g_sentai_yuv_dual && 2 * yuv_total_bytes() <= kMaxStagingSize;
+}
 static inline uint8_t* yuv_in_buf(unsigned slot) {
     if (g_sentai_yuv_dual && yuv_total_bytes() > kMaxStagingSize)
         return s_tpu_input_buf_sxga[slot & 1u];
+    if (yuv_vga_pingpong())
+        return s_tpu_input_buf_single + (slot & 1u) * (unsigned)yuv_total_bytes();
     return s_tpu_input_buf[slot & 1u];
 }
 
@@ -267,6 +279,11 @@ static volatile uint32_t s_prep_stage_frames       = 0;
 static volatile uint32_t s_prep_stage_sem_wait_ms  = 0;  // block on sem_input_free
 static volatile uint32_t s_prep_stage_cam_grab_ms  = 0;  // sentai_cam_grab_latest
 static volatile uint32_t s_prep_stage_pxp_ms       = 0;  // sentai_pxp_scale
+// EXP-s278 (build 1783): the same PrepTask stages in GPT1 microseconds.  The tick sums
+// above under-count while SysTick is starved by the USB host task during an invoke.
+// [0] sem wait  [1] camera grab  [2] PXP  [3] int8 quant  [4] iteration total  [5] frames
+static volatile uint32_t s_prep_us[6] = {0, 0, 0, 0, 0, 0};
+extern "C" void sentai_prep_us_stats(uint32_t* out) { for (int i = 0; i < 6; ++i) out[i] = s_prep_us[i]; }
 static volatile uint32_t s_prep_stage_quant_ms     = 0;  // in-place int8 quant
 static volatile uint32_t s_prep_stage_total_ms     = 0;  // full iter wall time
 extern "C" void sentai_prep_stage_stats(uint32_t* frames,
@@ -285,6 +302,7 @@ extern "C" void sentai_prep_stage_reset(void) {
     s_prep_stage_sem_wait_ms = 0;
     s_prep_stage_cam_grab_ms = 0;
     s_prep_stage_pxp_ms      = 0;
+    for (int i = 0; i < 6; ++i) s_prep_us[i] = 0;
     s_prep_stage_quant_ms    = 0;
     s_prep_stage_total_ms    = 0;
 }
@@ -445,6 +463,15 @@ static volatile uint32_t s_cycle_ms_sum      = 0;
 // => prep is NOT overlapping the invoke (scheduling/serialization), so a
 // deeper input buffer would not help.
 static volatile uint32_t s_infer_wait_ms_sum = 0;
+// EXP-s274 step a: InferTask phase sums in GPT1 microseconds (real time; the
+// tick-based ms sums above under-count while SysTick is starved by the USB
+// host task during the invoke).  [0] wait prep  [1] pre-invoke  [2] invoke
+// [3] nms  [4] post (result build, tracker, publish, queue)  [5] throttle
+// [6] frames (successful iterations)
+static volatile uint32_t s_us_phase[7] = {0, 0, 0, 0, 0, 0, 0};
+extern "C" void sentai_pipeline_us_stats(uint32_t* out) {
+    for (int i = 0; i < 7; ++i) out[i] = s_us_phase[i];
+}
 
 // ---- W24-T7: in-pipeline TPU auto-recovery -------------------------------
 // After an orphaned URB (0B6x timeout) the Edge TPU stays wedged: every later
@@ -600,6 +627,7 @@ extern "C" void sentai_pipeline_infer_reset(void) {
     s_nms_ms_sum       = 0;
     s_cycle_ms_sum     = 0;
     s_infer_wait_ms_sum = 0;
+    for (int i = 0; i < 7; ++i) s_us_phase[i] = 0;
     s_first_fail_idx   = 0xFFFFFFFFu;
     s_first_fail_ms    = 0;
     s_infer_reset_us   = vPortGetRunTimeCounterValue();
@@ -967,7 +995,11 @@ static void prep_task_fn(void* /*param*/) {
                     vPortGetRunTimeCounterValue() - t_iter_start_us;
                 if (elapsed_us < min_period_us) {
                     uint32_t delay_ms = (min_period_us - elapsed_us) / 1000u;
-                    if (delay_ms > 0) vTaskDelay(pdMS_TO_TICKS(delay_ms));
+                    if (delay_ms > 0) {
+                    const uint32_t t_th0 = vPortGetRunTimeCounterValue();
+                    vTaskDelay(pdMS_TO_TICKS(delay_ms));
+                    s_us_phase[5] += vPortGetRunTimeCounterValue() - t_th0;
+                }
                 }
             }
             if (s_pipeline_loop_delay_ms > 0) {
@@ -1006,6 +1038,7 @@ static void prep_task_fn(void* /*param*/) {
         }
         pipe_trace(2, (uint16_t)(s_prep_count_dt & 1u), s_prep_count_dt);
         TickType_t t_sem_end = xTaskGetTickCount();
+        const uint32_t u_sem_end = vPortGetRunTimeCounterValue();
         if (!s_running) break;
 
         uint8_t* dst_buf = direct
@@ -1067,6 +1100,7 @@ static void prep_task_fn(void* /*param*/) {
 
         // Get latest camera frame (drains stale ones).
         TickType_t t_cam_start = xTaskGetTickCount();
+        const uint32_t u_cam_start = vPortGetRunTimeCounterValue();
         uint8_t* raw = nullptr;
         int idx = sentai_cam_grab_latest(&raw);
         pipe_trace(3, (uint16_t)(sentai_cam_grabbed_id() & 0xFFFF), sentai_cam_get_frame_seq());  // slot = cam id, seq = camera frame seq
@@ -1129,6 +1163,7 @@ static void prep_task_fn(void* /*param*/) {
             }
         }
         TickType_t t_cam_end = xTaskGetTickCount();
+        const uint32_t u_cam_end = vPortGetRunTimeCounterValue();
         if (idx < 0 || !raw) {
             // Rate-limit: only report to health after 10 consecutive camera misses.
             // A single miss is normal (no frame available yet); sustained misses
@@ -1201,6 +1236,7 @@ static void prep_task_fn(void* /*param*/) {
         // In direct mode, dst_buf IS one of the tensor ping-pong buffers so
         // InferTask can read directly with a pointer swap (no memcpy).
         TickType_t t_pxp_start = xTaskGetTickCount();
+        const uint32_t u_pxp_start = vPortGetRunTimeCounterValue();
 #if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
         if (s_sim_prep_grab_logs <= 8) {
             sentai_logf("det_prep", "pxp begin %dx%d", w, h);
@@ -1293,6 +1329,7 @@ static void prep_task_fn(void* /*param*/) {
             rc = sentai_pxp_scale(raw, cam_src_w(), cam_src_h(), dst_buf, w, h);
         }
         TickType_t t_pxp_end = xTaskGetTickCount();
+        const uint32_t u_pxp_end = vPortGetRunTimeCounterValue();
 #if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
         if (s_sim_prep_grab_logs <= 8) {
             sentai_logf("det_prep", "pxp rc=%d ms=%lu", rc,
@@ -1333,6 +1370,13 @@ static void prep_task_fn(void* /*param*/) {
             sentai_quant_uint8_to_int8(dst_buf, total, zp);
         }
         TickType_t t_quant_end = xTaskGetTickCount();
+        const uint32_t u_quant_end = vPortGetRunTimeCounterValue();
+        s_prep_us[0] += u_sem_end - t_iter_start_us;
+        s_prep_us[1] += u_cam_end - u_cam_start;
+        s_prep_us[2] += u_pxp_end - u_pxp_start;
+        s_prep_us[3] += u_quant_end - u_pxp_end;
+        s_prep_us[4] += u_quant_end - t_iter_start_us;
+        s_prep_us[5] += 1;
 
         // Accumulate per-stage timings.  Ticks are portTICK_PERIOD_MS = 1 ms on
         // this target so subtraction == milliseconds directly.
@@ -1512,6 +1556,164 @@ static bool sentai_dma_memcpy(void* dst, const void* src, uint32_t size) {
 #endif
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// EXP-s274 step b2: async post-processing (PostTask).  OFF by default
+// (sentai.pipeline.async_post(1) before start()).
+// ---------------------------------------------------------------------------
+extern "C" int sentai_tpu_snapshot_outputs(uint8_t* dst, int cap,
+                                           const uint8_t** srcs, int max_srcs);
+extern "C" int sentai_tpu_detect_from(const uint8_t* const* srcs, int n,
+                                      int conf_permil, int iou_permil, int max_dets,
+                                      int16_t* out_buf, int* out_count);
+struct PostJob {
+    uint32_t slot;
+    const uint8_t* srcs[4];
+    int n_srcs;
+    int invoke_ms;
+    uint32_t frame_seq;
+    int cam_id;
+    TickType_t t0, t_memcpy_start, t_memcpy_end;
+    int w, h, ch, zp;
+};
+static volatile int s_async_post = 0;
+static uint8_t s_post_snap[2][64 * 1024] __attribute__((aligned(32), section(".sdram_bss")));
+static uint32_t s_post_next = 0;
+static QueueHandle_t     s_post_q    = nullptr;   // InferTask -> PostTask jobs (len 2)
+static SemaphoreHandle_t s_post_free = nullptr;   // counting 2: free snapshot slots
+static TaskHandle_t      s_post_task = nullptr;
+static StaticTask_t      s_post_tcb;
+static constexpr unsigned kPostStackWords = configMINIMAL_STACK_SIZE * 12;
+static StackType_t s_post_stack[kPostStackWords]
+    __attribute__((aligned(8), section(".sdram_bss")));
+static volatile uint32_t s_post_jobs = 0, s_post_done = 0, s_post_fallback = 0, s_post_us = 0;
+
+// EXP-s274 step b2: everything InferTask did after a successful invoke (NMS,
+// result frame, tracker, publish, queue, counters), as one function so it can
+// run inline (srcs == nullptr: live output tensors) or in PostTask on an output
+// snapshot (srcs != nullptr) while InferTask is already in the next invoke.
+static void finish_frame(int invoke_ms, uint32_t frame_seq, int frame_cam_id,
+                         TickType_t t0, TickType_t t_memcpy_start,
+                         TickType_t t_memcpy_end, uint8_t* tensor_buf,
+                         int w, int h, int ch, int zp,
+                         const uint8_t* const* srcs, int n_srcs,
+                         uint32_t* nms_us) {
+    // NMS post-processing on output tensors
+    TickType_t t_nms_start = xTaskGetTickCount();
+    const uint32_t t_nms0_us = vPortGetRunTimeCounterValue();
+    int16_t det_buf[DETECTION_MAX_DETS * 6];
+    int det_count = 0;
+    if (srcs) {
+        sentai_tpu_detect_from(srcs, n_srcs, s_conf_permil, s_iou_permil,
+                               s_max_dets, det_buf, &det_count);
+    } else {
+        sentai_tpu_detect(s_conf_permil, s_iou_permil, s_max_dets,
+                          det_buf, &det_count);
+    }
+#if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
+    static int s_sim_after_nms_logs = 0;
+    if (s_sim_after_nms_logs < 8) {
+        sentai_logf("det_infer", "nms det_count=%d", det_count);
+        s_sim_after_nms_logs++;
+    }
+#endif
+    TickType_t t_nms_end = xTaskGetTickCount();
+    if (nms_us) *nms_us = vPortGetRunTimeCounterValue() - t_nms0_us;
+
+    TickType_t t_end = xTaskGetTickCount();
+
+    // Build result frame
+    DetectionFrame result;
+    result.count        = det_count;
+    result.frame_seq    = frame_seq;
+    result.cam_id       = (int8_t)frame_cam_id;
+    result.inference_ms = static_cast<uint32_t>(invoke_ms);
+    result.total_ms     = static_cast<uint32_t>((t_end - t0) * portTICK_PERIOD_MS);
+    result.memcpy_ms    = static_cast<uint32_t>((t_memcpy_end - t_memcpy_start) * portTICK_PERIOD_MS);
+    result.nms_ms       = static_cast<uint32_t>((t_nms_end - t_nms_start) * portTICK_PERIOD_MS);
+    s_nms_ms_sum   += result.nms_ms;
+    s_cycle_ms_sum += result.total_ms;
+
+    for (int i = 0; i < det_count && i < DETECTION_MAX_DETS; i++) {
+        result.dets[i].x1          = det_buf[i * 6 + 0];
+        result.dets[i].y1          = det_buf[i * 6 + 1];
+        result.dets[i].x2          = det_buf[i * 6 + 2];
+        result.dets[i].y2          = det_buf[i * 6 + 3];
+        result.dets[i].conf_permil = det_buf[i * 6 + 4];
+        result.dets[i].class_id    = det_buf[i * 6 + 5];
+    }
+
+    // --- Tracker update (if enabled) ---
+    if (sentai_tracker_is_enabled()) {
+        // Read IMU for camera motion compensation
+        float xm, ym, zm, tc;
+        if (sentai_imu_read_accel(&xm, &ym, &zm, &tc) == 0) {
+            float pitch = atan2f(xm, sqrtf(ym * ym + zm * zm)) * 57.2957795f;
+            float roll  = atan2f(ym, sqrtf(xm * xm + zm * zm)) * 57.2957795f;
+            sentai_tracker_set_imu(pitch, roll);
+        }
+        sentai_tracker_update(result.dets, result.count,
+                              tensor_buf, w, h, ch, zp, frame_seq);
+    }
+
+    publish_latest_result(result);
+
+    // Push to consumer queue (overwrite oldest if full)
+    if (xQueueSend(s_det_queue, &result, 0) != pdTRUE) {
+        DetectionFrame discard;
+        if (xQueueReceive(s_det_queue, &discard, 0) == pdTRUE) {
+            if (xQueueSend(s_det_queue, &result, 0) != pdTRUE) {
+                SERR_LOG(SERR_DET_QUEUE_FULL, s_frames_dropped);
+            }
+        } else {
+            SERR_LOG(SERR_DET_QUEUE_CORRUPT, s_frames_processed);
+        }
+        __atomic_fetch_add(&s_frames_dropped, 1, __ATOMIC_RELAXED);
+    }
+#if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
+    static int s_sim_after_queue_logs = 0;
+    if (s_sim_after_queue_logs < 8) {
+        sentai_logf("det_infer", "queued frame=%lu dets=%d",
+                    (unsigned long)frame_seq, det_count);
+        s_sim_after_queue_logs++;
+    }
+#endif
+
+    __atomic_fetch_add(&s_frames_processed, 1, __ATOMIC_RELAXED);
+    sentai_health_success(SUBSYS_DETECT);
+    // Record liveness timestamp: when InferTask last completed a full inference.
+    s_last_infer_frame_tick = xTaskGetTickCount();
+}
+
+static void post_task_fn(void* /*param*/) {
+    // Drain jobs while running; after stop, finish what is queued (bounded).
+    while (s_running || (s_post_q && uxQueueMessagesWaiting(s_post_q) > 0)) {
+        PostJob job;
+        if (xQueueReceive(s_post_q, &job, pdMS_TO_TICKS(20)) != pdTRUE) continue;
+        const uint32_t t_a = vPortGetRunTimeCounterValue();
+        uint32_t nms_us = 0;
+        uint8_t* tensor_buf = nullptr;   // tracker excluded on the async path
+        finish_frame(job.invoke_ms, job.frame_seq, job.cam_id, job.t0,
+                     job.t_memcpy_start, job.t_memcpy_end, tensor_buf,
+                     job.w, job.h, job.ch, job.zp, job.srcs, job.n_srcs, &nms_us);
+        s_post_us += vPortGetRunTimeCounterValue() - t_a;
+        s_post_done++;
+        xSemaphoreGive(s_post_free);
+    }
+    s_post_task = nullptr;
+    vTaskDelete(nullptr);
+}
+
+extern "C" int sentai_pipeline_async_post_get(void) { return s_async_post; }
+extern "C" int sentai_pipeline_async_post_set(int on) {
+    if (s_running) return -1;              // decided per start()
+    s_async_post = on ? 1 : 0;
+    return 0;
+}
+extern "C" void sentai_pipeline_async_post_stats(uint32_t* out) {
+    out[0] = (uint32_t)s_async_post; out[1] = s_post_jobs; out[2] = s_post_done;
+    out[3] = s_post_fallback; out[4] = s_post_us;
+}
+
 // InferTask: memcpy staging→tensor → Invoke → NMS → queue
 // ---------------------------------------------------------------------------
 static void infer_task_fn(void* /*param*/) {
@@ -1537,6 +1739,7 @@ static void infer_task_fn(void* /*param*/) {
         const TickType_t prep_wait_ticks = pdMS_TO_TICKS(100);
 #endif
         TickType_t t_iwait_start = xTaskGetTickCount();
+        const uint32_t t_iwait_us = vPortGetRunTimeCounterValue();
         pipe_trace(10, (uint16_t)(s_infer_count_dt & 1u), s_infer_count_dt);
         if (xSemaphoreTake(sem_prep, prep_wait_ticks) != pdTRUE) {
             if (direct) s_dt_infer_wait_timeout++;
@@ -1561,6 +1764,8 @@ static void infer_task_fn(void* /*param*/) {
         // throttle then injects a spurious ~9 ms vTaskDelay every frame
         // (measured: 30 fps vs 40 fps unthrottled).  Real µs fixes it.
         uint32_t t0_us = vPortGetRunTimeCounterValue();
+        const uint32_t us_wait = t0_us - t_iwait_us;
+        uint32_t t_inv0_us = t0_us;
 
         // Read staging metadata
         int total = s_stg_total;
@@ -1580,6 +1785,7 @@ static void infer_task_fn(void* /*param*/) {
         TickType_t t_memcpy_start = xTaskGetTickCount();
         TickType_t t_memcpy_end;
         int invoke_ms;
+        t_inv0_us = vPortGetRunTimeCounterValue();
 
         if (direct) {
             // Direct mode: PrepTask wrote into s_tpu_input_buf[index] in
@@ -1763,6 +1969,7 @@ static void infer_task_fn(void* /*param*/) {
             xSemaphoreGive(sem_free);
             invoke_ms = s_debug_no_invoke ? 0 : sentai_tpu_invoke_internal();
         }
+        const uint32_t t_inv1_us = vPortGetRunTimeCounterValue();
         s_infer_last_rc = invoke_ms;
 #if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
         static int s_sim_after_invoke_logs = 0;
@@ -1835,84 +2042,46 @@ static void infer_task_fn(void* /*param*/) {
         s_recover_consec_fail = 0;
         if (direct) s_dt_frames++;
 
-        // NMS post-processing on output tensors
-        TickType_t t_nms_start = xTaskGetTickCount();
-        int16_t det_buf[DETECTION_MAX_DETS * 6];
-        int det_count = 0;
-        sentai_tpu_detect(s_conf_permil, s_iou_permil, s_max_dets,
-                          det_buf, &det_count);
-#if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
-        static int s_sim_after_nms_logs = 0;
-        if (s_sim_after_nms_logs < 8) {
-            sentai_logf("det_infer", "nms det_count=%d", det_count);
-            s_sim_after_nms_logs++;
-        }
-#endif
-        TickType_t t_nms_end = xTaskGetTickCount();
-
-        TickType_t t_end = xTaskGetTickCount();
-
-        // Build result frame
-        DetectionFrame result;
-        result.count        = det_count;
-        result.frame_seq    = frame_seq;
-        result.cam_id       = (int8_t)frame_cam_id;
-        result.inference_ms = static_cast<uint32_t>(invoke_ms);
-        result.total_ms     = static_cast<uint32_t>((t_end - t0) * portTICK_PERIOD_MS);
-        result.memcpy_ms    = static_cast<uint32_t>((t_memcpy_end - t_memcpy_start) * portTICK_PERIOD_MS);
-        result.nms_ms       = static_cast<uint32_t>((t_nms_end - t_nms_start) * portTICK_PERIOD_MS);
-        s_nms_ms_sum   += result.nms_ms;
-        s_cycle_ms_sum += result.total_ms;
-
-        for (int i = 0; i < det_count && i < DETECTION_MAX_DETS; i++) {
-            result.dets[i].x1          = det_buf[i * 6 + 0];
-            result.dets[i].y1          = det_buf[i * 6 + 1];
-            result.dets[i].x2          = det_buf[i * 6 + 2];
-            result.dets[i].y2          = det_buf[i * 6 + 3];
-            result.dets[i].conf_permil = det_buf[i * 6 + 4];
-            result.dets[i].class_id    = det_buf[i * 6 + 5];
-        }
-
-        // --- Tracker update (if enabled) ---
-        if (sentai_tracker_is_enabled()) {
-            // Read IMU for camera motion compensation
-            float xm, ym, zm, tc;
-            if (sentai_imu_read_accel(&xm, &ym, &zm, &tc) == 0) {
-                float pitch = atan2f(xm, sqrtf(ym * ym + zm * zm)) * 57.2957795f;
-                float roll  = atan2f(ym, sqrtf(xm * xm + zm * zm)) * 57.2957795f;
-                sentai_tracker_set_imu(pitch, roll);
-            }
-            sentai_tracker_update(result.dets, result.count,
-                                  tensor_buf, w, h, ch, zp, frame_seq);
-        }
-
-        publish_latest_result(result);
-
-        // Push to consumer queue (overwrite oldest if full)
-        if (xQueueSend(s_det_queue, &result, 0) != pdTRUE) {
-            DetectionFrame discard;
-            if (xQueueReceive(s_det_queue, &discard, 0) == pdTRUE) {
-                if (xQueueSend(s_det_queue, &result, 0) != pdTRUE) {
-                    SERR_LOG(SERR_DET_QUEUE_FULL, s_frames_dropped);
+        uint32_t us_nms_frame = 0;
+        bool posted = false;
+        if (s_async_post && s_post_task && s_post_q && s_post_free &&
+            !sentai_tracker_is_enabled() && !s_stop_after_one_result) {
+            // Async post (EXP-s274 b2): snapshot the outputs (~48 KB) into a free
+            // slot and hand the frame to PostTask; fall back to inline if no slot
+            // frees within 50 ms (PostTask behind) or the model is not heads-type.
+            const uint32_t t_snap0 = vPortGetRunTimeCounterValue();
+            if (xSemaphoreTake(s_post_free, pdMS_TO_TICKS(50)) == pdTRUE) {
+                PostJob job;
+                job.slot = s_post_next & 1u;
+                const int n = sentai_tpu_snapshot_outputs(s_post_snap[job.slot],
+                                                          (int)sizeof(s_post_snap[0]),
+                                                          job.srcs, 4);
+                if (n > 0) {
+                    s_post_next++;
+                    job.n_srcs = n; job.invoke_ms = invoke_ms; job.frame_seq = frame_seq;
+                    job.cam_id = frame_cam_id; job.t0 = t0;
+                    job.t_memcpy_start = t_memcpy_start; job.t_memcpy_end = t_memcpy_end;
+                    job.w = w; job.h = h; job.ch = ch; job.zp = zp;
+                    if (xQueueSend(s_post_q, &job, 0) == pdTRUE) {
+                        posted = true;
+                        s_post_jobs++;
+                    }
                 }
+                if (!posted) { xSemaphoreGive(s_post_free); s_post_fallback++; }
             } else {
-                SERR_LOG(SERR_DET_QUEUE_CORRUPT, s_frames_processed);
+                s_post_fallback++;
             }
-            __atomic_fetch_add(&s_frames_dropped, 1, __ATOMIC_RELAXED);
+            us_nms_frame = vPortGetRunTimeCounterValue() - t_snap0;
         }
-#if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
-        static int s_sim_after_queue_logs = 0;
-        if (s_sim_after_queue_logs < 8) {
-            sentai_logf("det_infer", "queued frame=%lu dets=%d",
-                        (unsigned long)frame_seq, det_count);
-            s_sim_after_queue_logs++;
+        if (!posted) {
+            uint32_t nms_inline = 0;
+            finish_frame(invoke_ms, frame_seq, frame_cam_id, t0, t_memcpy_start,
+                         t_memcpy_end, tensor_buf, w, h, ch, zp, nullptr, 0,
+                         &nms_inline);
+            us_nms_frame += nms_inline;
         }
-#endif
-
-        __atomic_fetch_add(&s_frames_processed, 1, __ATOMIC_RELAXED);
-        sentai_health_success(SUBSYS_DETECT);
-        // Record liveness timestamp: when InferTask last completed a full inference.
-        s_last_infer_frame_tick = xTaskGetTickCount();
+        const uint32_t t_nms1_us = vPortGetRunTimeCounterValue();
+        const uint32_t t_nms0_us = t_nms1_us - us_nms_frame;
 
         if (s_stop_after_one_result) {
 #if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
@@ -1926,6 +2095,13 @@ static void infer_task_fn(void* /*param*/) {
             if (s_sem_prep_done_c)  xSemaphoreGive(s_sem_prep_done_c);
         }
 
+        const uint32_t t_post1_us = vPortGetRunTimeCounterValue();
+        s_us_phase[0] += us_wait;
+        s_us_phase[1] += t_inv0_us - t0_us;
+        s_us_phase[2] += t_inv1_us - t_inv0_us;
+        s_us_phase[3] += t_nms1_us - t_nms0_us;
+        s_us_phase[4] += t_post1_us - t_nms1_us;
+        s_us_phase[6] += 1;
         // FPS throttle — run TPU no faster than `s_target_fps` frames
         // per second.  User theory: unthrottled 75 FPS draws too much
         // current → TPU brown-outs during sustained pipeline runs,
@@ -2021,7 +2197,8 @@ extern "C" int sentai_detection_start(int conf_permil, int iou_permil, int max_d
     // geometry (fixed per boot) and the semaphore is recreated if it changes;
     // the pipeline is stopped here, so nobody holds it.
     {
-        const int cap = (g_sentai_yuv_dual && yuv_total_bytes() > kMaxStagingSize) ? 2 : 1;
+        const int cap = ((g_sentai_yuv_dual && yuv_total_bytes() > kMaxStagingSize) ||
+                         yuv_vga_pingpong()) ? 2 : 1;
         if (s_sem_bufs_free && s_bufs_free_cap != cap) {
             vSemaphoreDelete(s_sem_bufs_free);
             s_sem_bufs_free = nullptr;
@@ -2112,6 +2289,21 @@ extern "C" int sentai_detection_start(int conf_permil, int iou_permil, int max_d
                                          kInferStackWords, nullptr,
                                          infer_prio,
                                          s_infer_stack, &s_infer_tcb);
+    }
+
+    // EXP-s274 b2: PostTask (async post-processing), same priority as the
+    // other two; created only when the knob is on and both tasks exist.
+    if (s_prep_task && s_infer_task && s_async_post) {
+        if (!s_post_q)    s_post_q    = xQueueCreate(2, sizeof(PostJob));
+        if (!s_post_free) s_post_free = xSemaphoreCreateCounting(2, 2);
+        if (s_post_q) xQueueReset(s_post_q);
+        while (s_post_free && uxSemaphoreGetCount(s_post_free) < 2) xSemaphoreGive(s_post_free);
+        s_post_jobs = s_post_done = s_post_fallback = s_post_us = 0;
+        if (s_post_q && s_post_free && !s_post_task) {
+            s_post_task = xTaskCreateStatic(post_task_fn, "det_post",
+                                            kPostStackWords, nullptr,
+                                            infer_prio, s_post_stack, &s_post_tcb);
+        }
     }
 
     if (s_prep_task == nullptr || s_infer_task == nullptr) {
@@ -2231,13 +2423,14 @@ extern "C" int sentai_detection_stop(void) {
     return 0;
 #endif
 
-    // Wait for both tasks to self-delete (up to 2 seconds)
+    // Wait for the tasks to self-delete (up to 2 seconds); PostTask drains its
+    // queue (<= 2 jobs) first.
     for (int i = 0; i < 100 &&
-         (s_prep_task || s_infer_task); i++) {
+         (s_prep_task || s_infer_task || s_post_task); i++) {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 
-    if (s_prep_task || s_infer_task) {
+    if (s_prep_task || s_infer_task || s_post_task) {
         SERR_LOG(SERR_DET_EXIT_DIRTY, 0);
     }
 

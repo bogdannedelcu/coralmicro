@@ -1,0 +1,87 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("@@", sentai.verbose(1))
+print("@@", sentai.verbose(1))
+@@ 1
+>>> 
+>>> print("@@", sentai.version())
+print("@@", sentai.version())
+@@ SentAI v1.1 build 1771 (2026-12-02 13:07:25) board 58eb
+>>> 
+>>> print("@@", sentai.tpu.loop())
+print("@@", sentai.tpu.loop())
+@@ (0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+>>> 
+>>> print("@@", sentai.tpu.urb_timeout_ms(200))
+print("@@", sentai.tpu.urb_timeout_ms(200))
+@@ 200
+>>> 
+>>> print("@@", sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+print("@@", sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+Model loaded: 951136 bytes
+[EdgeTPU pkg] inference_exe type=2  parameter_caching_exe=present  token=0xb0032226b8e358e1
+Inputs: 2
+  in[0] uint8[1,240,320,2] (153600 bytes)  scale=0.00326224 zp=0
+  in[1] uint8[1,480,640,1] (307200 bytes)  scale=0.00392157 zp=0
+Outputs: 2
+  [0] uint8[1,30,40,6] (7200 bytes)
+      quant: scale=0.09776910  zero_point=208
+  [1] uint8[1,60,80,6] (28800 bytes)
+      quant: scale=0.09557785  zero_point=208
+Arena used: 485 / 8192 KB
+Model name: c2f_thick_yuv420_int8_edgetpu
+@@ 0
+>>> 
+>>> print("@@", sentai.tpu.invoke())
+print("@@", sentai.tpu.invoke())
+@@ 44
+>>> 
+>>> print("@@", sentai.tpu.output_hash(0))
+print("@@", sentai.tpu.output_hash(0))
+@@ 0
+>>> 
+>>> print("@@", sentai.tpu.invoke())
+print("@@", sentai.tpu.invoke())
+@@ 22
+>>> 
+>>> print("@@", sentai.tpu.output_hash(0))
+print("@@", sentai.tpu.output_hash(0))
+@@ 0
+>>> 
+>>> print("@@", sentai.tpu.loop("/models/c2f_thick_yuv420_int8.loop2.bin", 2))
+print("@@", sentai.tpu.loop("/models/c2f_thick_yuv420_int8.loop2.bin", 2))
+@@ 0
+>>> 
+>>> print("@@", sentai.tpu.loop())
+print("@@", sentai.tpu.loop())
+@@ (2, 126368, 0, 0, 0, 0, 0, 0, 0, 0)
+>>> 
+>>> print("@@", sentai.tpu.invoke())
+print("@@", sentai.tpu.invoke())
+@@ 22
+>>> 
+>>> print("@@", sentai.tpu.output_hash(0))
+print("@@", sentai.tpu.output_hash(0))
+@@ 0
+>>> 
+>>> print("@@", sentai.tpu.loop())
+print("@@", sentai.tpu.loop())
+@@ (2, 126368, 1, 1, 0, 1, 0, 0, 1, 0)
+>>> 
+>>> print("@@", sentai.tpu.invoke())
+print("@@", sentai.tpu.invoke())
+@@ 18
+>>> 
+>>> print("@@", sentai.tpu.output_hash(0))
+print("@@", sentai.tpu.output_hash(0))
+@@ 0
+>>> 
+>>> print("@@", sentai.tpu.loop())
+print("@@", sentai.tpu.loop())
+@@ (2, 126368, 1, 2, 123, 1, 0, 0, 0, 0)
+>>> 
+>>> print("@@", sentai.tpu.urb_sync_stats())
+print("@@", sentai.tpu.urb_sync_stats())
+@@ {'take_ok': 104, 'desync_count': 0, 'stale': 0, 'max_wait_us': (1052, 1049, 1060, 3463, 50, 0), 'ehci': (0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 'gave': 104, 'csr_mutex_timeouts': 0, 'desync_pending': 0, 'events': [], 'take_failed': 0, 'entered': 104, 'usb_attach': 1, 'usb_detach': 0, 'csr_timeouts': 0}
+>>> 

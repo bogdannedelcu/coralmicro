@@ -1,0 +1,23 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("@@", sentai.verbose(1))
+print("@@", sentai.verbose(1))
+@@ 1
+>>> 
+>>> print("@@", sentai.version())
+print("@@", sentai.version())
+@@ SentAI v1.1 build 1771 (2026-12-02 13:07:25) board 58eb
+>>> 
+>>> print("@@", sentai.tpu.loop())
+print("@@", sentai.tpu.loop())
+@@ (0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+>>> 
+>>> print("@@", sentai.tpu.load_slot(1, "/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+print("@@", sentai.tpu.load_slot(1, "/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+Slot 1 arena heap-allocated at 0x8001c8a0 (raw=0x8001c888, 2048 KB)
+Slot 1 model loaded: 951136 bytes
+[EdgeTPU pkg] inference_exe type=2  parameter_caching_exe=present  token=0xb0032226b8e358e1
+ERROR: slot 1 model must have exactly one input tensor
+@@ -4
+>>> 

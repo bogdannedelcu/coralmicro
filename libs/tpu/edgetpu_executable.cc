@@ -16,6 +16,8 @@
 
 #include "libs/tpu/edgetpu_executable.h"
 
+#include <cstring>
+
 #include "tensorflow/lite/micro/kernels/kernel_util.h"
 #ifdef SENTAI_PLATFORM_SIM
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
@@ -61,9 +63,11 @@ extern "C" volatile uint32_t g_sentai_tpu_desc_cache_skip_params = 0;
 extern "C" volatile uint32_t g_sentai_tpu_desc_cache_skip_ins    = 0;
 static uint64_t    g_sentai_tpu_desc_cache_token = 0;
 static const void* g_sentai_tpu_desc_cache_exe   = nullptr;
+static void sentai_tpu_loop_on_model_change(void);
 extern "C" void sentai_tpu_desc_cache_invalidate(void) {
     g_sentai_tpu_desc_cache_token = 0;
     g_sentai_tpu_desc_cache_exe   = nullptr;
+    sentai_tpu_loop_on_model_change();   // EXP-s274: model (re)load / recover
 }
 extern "C" int sentai_tpu_desc_cache_get(void) {
     return g_sentai_tpu_desc_cache_enabled ? 1 : 0;
@@ -87,6 +91,75 @@ extern "C" uint32_t sentai_tpu_desc_cache_stats(uint32_t* out,
     out[3] = g_sentai_tpu_desc_cache_skip_params;
     out[4] = g_sentai_tpu_desc_cache_skip_ins;
     return 5;
+}
+
+// ---------------------------------------------------------------------------
+// EXP-s274 / OP-S10-W24-T13 -- instructions once (scalar-core loop).
+//
+// The looped execution bitstream is built OFF-board (tinycoral coral/loop.py,
+// experiments/s274_tpu_instruction_loop/make_loop_blobs.py): the compiled
+// program's body wrapped in a scalar-core loop of N iterations (+4 words, both
+// sync_init and scsync_init inside the body).  Uploaded with the first frame of
+// a batch; frames 1..N-1 send only the input DMAs and read the outputs; the
+// completion interrupt (sc_int_0) comes once, after frame N-1.
+//
+// Arming is size-keyed: the loop applies only to an executable whose
+// instruction bitstream is exactly (looped size - 64 B) -- the parameter-caching
+// executable and any other model are untouched.  FAIL-SAFE: any invoke failure
+// while armed DISARMS the loop (n = 0) and sets the dirty flag -- the TPU
+// program is then out of step with the host and the model must be reloaded
+// (tpu.recover / tpu.load) before the next invoke.  OFF by default.
+extern "C" volatile int g_sentai_tpu_loop_n = 0;
+extern "C" volatile uint32_t g_sentai_tpu_nohint_diag[16] = {0};           // 0 = off
+static uint8_t s_loop_prog[16384 * 16]
+    __attribute__((aligned(32), section(".sdram_bss")));
+static uint32_t s_loop_size = 0;
+static int      s_loop_k = 0;          // frames done in the current batch
+static int      s_loop_inflight = 0;   // 1 between Invoke entry and success
+extern "C" volatile uint32_t g_sentai_tpu_loop_stats[8] = {0};
+// [0] batches started [1] frames [2] ins bytes skipped (KB) [3] events skipped
+// [4] disarms on failure [5] dirty [6] k [7] last fail code
+extern "C" int sentai_tpu_loop_arm(const uint8_t* prog, uint32_t size, int n) {
+    if (n < 0) return -1;
+    if (n == 0) { g_sentai_tpu_loop_n = 0; return (s_loop_k != 0) ? 1 : 0; }
+    if (!prog || size < 64 + 16 || size > sizeof(s_loop_prog) || (size % 16)) return -2;
+    if (s_loop_k != 0) return -3;      // a batch is in flight on the TPU
+    memcpy(s_loop_prog, prog, size);
+    s_loop_size = size;
+    s_loop_k = 0;
+    g_sentai_tpu_loop_stats[5] = 0;
+    g_sentai_tpu_loop_n = n;
+    return 0;
+}
+extern "C" uint8_t* sentai_tpu_loop_buffer(uint32_t* cap) {
+    if (cap) *cap = sizeof(s_loop_prog);
+    return s_loop_prog;
+}
+extern "C" int sentai_tpu_loop_arm_inplace(uint32_t size, int n) {
+    if (n <= 0 || size < 64 + 16 || size > sizeof(s_loop_prog) || (size % 16)) return -2;
+    if (s_loop_k != 0) return -3;
+    s_loop_size = size; s_loop_k = 0; g_sentai_tpu_loop_stats[5] = 0;
+    g_sentai_tpu_loop_n = n;
+    return 0;
+}
+// Called on model (re)load and TPU recover (via desc_cache_invalidate).  If a
+// batch was in flight the TPU may still be inside the loop: disarm, so no
+// later invoke silently relies on it.  Re-arm explicitly after the reload.
+static void sentai_tpu_loop_on_model_change(void) {
+    if (s_loop_k != 0) g_sentai_tpu_loop_stats[4]++;
+    g_sentai_tpu_loop_n = 0;
+    s_loop_k = 0; s_loop_inflight = 0; g_sentai_tpu_loop_stats[5] = 0;
+}
+extern "C" uint32_t sentai_tpu_loop_stats(uint32_t* out, uint32_t max_words, int reset) {
+    if (reset) for (int i = 0; i < 5; ++i) g_sentai_tpu_loop_stats[i] = 0;
+    g_sentai_tpu_loop_stats[6] = (uint32_t)s_loop_k;
+    uint32_t n = 0;
+    if (out && max_words >= 10) {
+        out[n++] = (uint32_t)g_sentai_tpu_loop_n;
+        out[n++] = s_loop_size;
+        for (int i = 0; i < 8; ++i) out[n++] = g_sentai_tpu_loop_stats[i];
+    }
+    return n;
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +341,14 @@ __attribute__((section(".sdram_text")))
 TfLiteStatus EdgeTpuExecutable::Invoke(const TpuDriver& tpu_driver,
                                        TfLiteContext* context,
                                        TfLiteNode* node) {
+  if (s_loop_inflight) {                 // previous invoke failed while armed
+    s_loop_inflight = 0;
+    g_sentai_tpu_loop_n = 0;
+    g_sentai_tpu_loop_stats[4]++;
+    g_sentai_tpu_loop_stats[5] = 1;      // dirty: reload the model
+    g_sentai_tpu_loop_stats[7] = (uint32_t)g_sentai_tpu_invoke_fail_code;
+    s_loop_k = 0;
+  }
   g_sentai_tpu_invoke_fail_code = 0;
   const TfLiteEvalTensor* input_tensor =
       tflite::micro::GetEvalInput(context, node, 0);
@@ -289,12 +370,46 @@ TfLiteStatus EdgeTpuExecutable::Invoke(const TpuDriver& tpu_driver,
                          (g_sentai_tpu_desc_cache_token == this_token) &&
                          (this_token != 0ULL);
 
+  bool loop_on = false;
+  if (g_sentai_tpu_loop_n > 0 && !g_sentai_tpu_loop_stats[5] &&
+      executable_->instruction_bitstreams() &&
+      executable_->instruction_bitstreams()->size() == 1 &&
+      executable_->instruction_bitstreams()->Get(0)->bitstream()->size() + 64 ==
+          s_loop_size) {
+    loop_on = true;
+    s_loop_inflight = 1;
+  }
+  const bool loop_first = loop_on && (s_loop_k == 0);
+  const bool loop_last  = loop_on && (s_loop_k == g_sentai_tpu_loop_n - 1);
+
   const platforms::darwinn::DmaDescriptorHint* dma_hint;
   const char* name;
   uint8_t* output;
   int32_t ins_idx;
   const flatbuffers::Vector<uint8_t>* bitstream;
 
+  // EXP-s274 crash guard (build 1777): two MemManage faults (loop on, throttle
+  // off, HTTP traffic) dereferenced a NULL dma_hints().  Record who/what and
+  // fail the invoke instead of faulting.  Read via sys.peek32(&g_sentai_tpu_nohint_diag).
+  if (!executable_->dma_hints() || !executable_->dma_hints()->hints()) {
+    g_sentai_tpu_nohint_diag[0]++;
+    g_sentai_tpu_nohint_diag[1] = (uint32_t)(uintptr_t)this;
+    g_sentai_tpu_nohint_diag[2] = (uint32_t)(uintptr_t)executable_;
+    g_sentai_tpu_nohint_diag[3] = (uint32_t)executable_->type();
+    g_sentai_tpu_nohint_diag[4] = (uint32_t)(executable_->instruction_bitstreams() ?
+                                             executable_->instruction_bitstreams()->size() : 0xFFFFu);
+    g_sentai_tpu_nohint_diag[5] = (uint32_t)loop_on | ((uint32_t)s_loop_k << 8);
+    g_sentai_tpu_nohint_diag[6] = g_sentai_tpu_loop_stats[1];
+    g_sentai_tpu_nohint_diag[7] = (uint32_t)(uintptr_t)g_sentai_tpu_desc_cache_exe;
+    const char* tn = pcTaskGetName(nullptr);
+    for (int i = 0; i < 16 && tn && tn[i]; ++i)
+      ((volatile char*)&g_sentai_tpu_nohint_diag[8])[i] = tn[i];
+    const uint32_t* raw = reinterpret_cast<const uint32_t*>(executable_);
+    g_sentai_tpu_nohint_diag[12] = raw[0];
+    g_sentai_tpu_nohint_diag[13] = raw[1];
+    s_loop_inflight = 0;
+    return kTfLiteError;
+  }
   for (const auto* hint : *(executable_->dma_hints()->hints())) {
     switch (hint->any_hint_type()) {
       case platforms::darwinn::AnyHint_DmaDescriptorHint: {
@@ -513,6 +628,20 @@ TfLiteStatus EdgeTpuExecutable::Invoke(const TpuDriver& tpu_driver,
         break;
       }
       case platforms::darwinn::AnyHint_InstructionHint: {
+        if (loop_on) {
+          if (!loop_first) {
+            g_sentai_tpu_loop_stats[2] += s_loop_size / 1024;
+            break;                       // program already running on the TPU
+          }
+          g_sentai_tpu_loop_stats[0]++;
+          uint32_t t0 = tpu_cyc();
+          RETURN_IF_ERROR_S(
+              tpu_driver.SendInstructions(s_loop_prog, s_loop_size), 0x0B62);
+          g_sentai_tpu_cyc_ins += (tpu_cyc() - t0);
+          g_sentai_tpu_n_ins   += 1;
+          g_sentai_tpu_by_ins  += s_loop_size;
+          break;
+        }
         if (cache_hit) {
           g_sentai_tpu_desc_cache_skip_ins++;
           break;
@@ -538,11 +667,18 @@ TfLiteStatus EdgeTpuExecutable::Invoke(const TpuDriver& tpu_driver,
     }
   }
 
-  {
+  if (loop_on && !loop_last) {
+    g_sentai_tpu_loop_stats[3]++;      // sc_int_0 comes once, after frame N-1
+  } else {
     uint32_t t0 = tpu_cyc();
     RETURN_IF_ERROR_S(tpu_driver.ReadEvent(), 0x0B64);
     g_sentai_tpu_cyc_event += (tpu_cyc() - t0);
     g_sentai_tpu_n_event   += 1;
+  }
+  if (loop_on) {                        // all USB legs of this frame done
+    g_sentai_tpu_loop_stats[1]++;
+    s_loop_k = loop_last ? 0 : s_loop_k + 1;
+    s_loop_inflight = 0;
   }
 
   // Refresh cache key AFTER a successful full upload.  On a cache-hit

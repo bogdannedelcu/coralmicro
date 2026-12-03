@@ -1,0 +1,457 @@
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1779 (2026-12-02 13:57:40) board 58eb
+>>> 
+>>> print("IP", sentai.usb.ip(1))
+print("IP", sentai.usb.ip(1))
+[fs_task] started (priority=2 buf=1024KB)
+[httpd] browser.html cached from user FS (13776 bytes)
+[httpd] File browser at http://10.0.0.1/
+USB Ethernet (CDC-NCM) active at 10.0.0.1 — http://10.0.0.1/
+IP 1
+>>> 
+>>> sentai.camera.yuv_mode(1)
+sentai.camera.yuv_mode(1)
+1
+>>> 
+>>> print("INIT", sentai.camera.init(1, 60))
+print("INIT", sentai.camera.init(1, 60))
+HandlePowerRequest: cam0 (bus 1): OK, cam1 (bus 2): OK
+CAMERA_RECEIVER_Init = 0
+BOARD_PullCameraPowerDownPin:1
+BOARD_PullCameraResetPin:0
+BOARD_PullCameraPowerDownPin:0
+BOARD_PullCameraResetPin:1
+CAMERA_DEVICE_Init = 0
+CAMERA_DEVICE_Start = 0
+CAMERA_RECEIVER_Start = 0
+[CAM] sensor_fps=61 (1 s sample, target=30)
+[CAM1] Rotation 270° (mirror=0 flip=1) reg20=0x41 reg21=0x07 -> reg20=0x47 reg21=0x01
+[CAM1] W 0x3820=0x47 (0)
+[CAM1] W 0x3821=0x01 (0)
+[CAM0] Rotation 270° (mirror=0 flip=1) reg20=0x41 reg21=0x07 -> reg20=0x47 reg21=0x01
+[CAM0] W 0x3820=0x47 (0)
+[CAM0] W 0x3821=0x01 (0)
+[CAM0] W 0x380E=0x03 (0)
+[CAM0] W 0x380F=0xF0 (0)
+[CAM0] W 0x380E=0x03 (0)
+[CAM0] W 0x380F=0xD8 (0)
+[cam] pre-trim: cam0 delayed 24 lines (406 us) -> alternation at full rate
+[cam] genlock: phase 30 us after 0 step(s) (T=16724 us)
+[CAM0] W 0x3400=0x06 (0)
+[CAM0] W 0x3401=0x03 (0)
+[CAM0] W 0x3402=0x04 (0)
+[CAM0] W 0x3403=0x00 (0)
+[CAM0] W 0x3404=0x05 (0)
+[CAM0] W 0x3405=0x1B (0)
+[CAM0] W 0x3406=0x01 (0)
+[CAM0] W 0x3500=0x00 (0)
+[CAM0] W 0x3501=0x37 (0)
+[CAM0] W 0x3502=0x60 (0)
+[CAM0] W 0x3503=0x03 (0)
+[CAM0] W 0x350A=0x00 (0)
+[CAM0] W 0x350B=0x1A (0)
+[CAM0] W 0x5381=0x23 (0)
+[CAM0] W 0x5382=0x52 (0)
+[CAM0] W 0x5383=0x11 (0)
+[CAM0] W 0x5384=0x03 (0)
+[CAM0] W 0x5385=0x95 (0)
+[CAM0] W 0x5386=0x98 (0)
+[CAM0] W 0x5387=0x9F (0)
+[CAM0] W 0x5388=0xA6 (0)
+[CAM0] W 0x5389=0x0A (0)
+[CAM0] W 0x538A=0x00 (0)
+[CAM0] W 0x538B=0x98 (0)
+[CAM0] W 0x5481=0x0A (0)
+[CAM0] W 0x5482=0x35 (0)
+[CAM0] W 0x5483=0x49 (0)
+[CAM0] W 0x5484=0x67 (0)
+[CAM0] W 0x5485=0x70 (0)
+[CAM0] W 0x5486=0x7F (0)
+[CAM0] W 0x5487=0x84 (0)
+[CAM0] W 0x5488=0x87 (0)
+[CAM0] W 0x5489=0x95 (0)
+[CAM0] W 0x548A=0xA0 (0)
+[CAM0] W 0x548B=0xA6 (0)
+[CAM0] W 0x548C=0xBA (0)
+[CAM0] W 0x548D=0xCD (0)
+[CAM0] W 0x548E=0xDE (0)
+[CAM0] W 0x548F=0xF3 (0)
+[CAM0] W 0x5490=0x1D (0)
+[CAM0] W 0x5580=0x02 (0)
+[CAM0] W 0x5583=0x40 (0)
+[CAM0] W 0x5584=0x40 (0)
+[CAM0] W 0x5588=0x41 (0)
+[CAM0] W 0x5589=0x10 (0)
+[CAM0] W 0x558A=0x00 (0)
+[CAM0] W 0x558B=0xF8 (0)
+[CAM0] W 0x5800=0x23 (0)
+[CAM0] W 0x5801=0x15 (0)
+[CAM0] W 0x5802=0x0F (0)
+[CAM0] W 0x5803=0x10 (0)
+[CAM0] W 0x5804=0x12 (0)
+[CAM0] W 0x5805=0x26 (0)
+[CAM0] W 0x5806=0x0C (0)
+[CAM0] W 0x5807=0x07 (0)
+[CAM0] W 0x5808=0x03 (0)
+[CAM0] W 0x5809=0x04 (0)
+[CAM0] W 0x580A=0x07 (0)
+[CAM0] W 0x580B=0x0E (0)
+[CAM0] W 0x580C=0x08 (0)
+[CAM0] W 0x580D=0x01 (0)
+[CAM0] W 0x580E=0x01 (0)
+[CAM0] W 0x580F=0x00 (0)
+[CAM0] W 0x5810=0x02 (0)
+[CAM0] W 0x5811=0x09 (0)
+[CAM0] W 0x5812=0x08 (0)
+[CAM0] W 0x5813=0x02 (0)
+[CAM0] W 0x5814=0x01 (0)
+[CAM0] W 0x5815=0x00 (0)
+[CAM0] W 0x5816=0x02 (0)
+[CAM0] W 0x5817=0x07 (0)
+[CAM0] W 0x5818=0x0D (0)
+[CAM0] W 0x5819=0x09 (0)
+[CAM0] W 0x581A=0x07 (0)
+[CAM0] W 0x581B=0x09 (0)
+[CAM0] W 0x581C=0x0B (0)
+[CAM0] W 0x581D=0x0F (0)
+[CAM0] W 0x581E=0x29 (0)
+[CAM0] W 0x581F=0x19 (0)
+[CAM0] W 0x5820=0x13 (0)
+[CAM0] W 0x5821=0x14 (0)
+[CAM0] W 0x5822=0x17 (0)
+[CAM0] W 0x5823=0x29 (0)
+[CAM0] W 0x5824=0x25 (0)
+[CAM0] W 0x5825=0x26 (0)
+[CAM0] W 0x5826=0x0A (0)
+[CAM0] W 0x5827=0x16 (0)
+[CAM0] W 0x5828=0x83 (0)
+[CAM0] W 0x5829=0x15 (0)
+[CAM0] W 0x582A=0x24 (0)
+[CAM0] W 0x582B=0x42 (0)
+[CAM0] W 0x582C=0x23 (0)
+[CAM0] W 0x582D=0x13 (0)
+[CAM0] W 0x582E=0x04 (0)
+[CAM0] W 0x582F=0x42 (0)
+[CAM0] W 0x5830=0x41 (0)
+[CAM0] W 0x5831=0x31 (0)
+[CAM0] W 0x5832=0x14 (0)
+[CAM0] W 0x5833=0x17 (0)
+[CAM0] W 0x5834=0x36 (0)
+[CAM0] W 0x5835=0x34 (0)
+[CAM0] W 0x5836=0x33 (0)
+[CAM0] W 0x5837=0x16 (0)
+[CAM0] W 0x5838=0x24 (0)
+[CAM0] W 0x5839=0x35 (0)
+[CAM0] W 0x583A=0x26 (0)
+[CAM0] W 0x583B=0x38 (0)
+[CAM0] W 0x583C=0x22 (0)
+[CAM0] W 0x583D=0xCE (0)
+[cam] cam0: 109 registers applied from /cam/cam0.regs
+[CAM1] W 0x3400=0x05 (0)
+[CAM1] W 0x3401=0x00 (0)
+[CAM1] W 0x3402=0x04 (0)
+[CAM1] W 0x3403=0x00 (0)
+[CAM1] W 0x3404=0x04 (0)
+[CAM1] W 0x3405=0xBF (0)
+[CAM1] W 0x3406=0x01 (0)
+[CAM1] W 0x3500=0x00 (0)
+[CAM1] W 0x3501=0x37 (0)
+[CAM1] W 0x3502=0x60 (0)
+[CAM1] W 0x3503=0x03 (0)
+[CAM1] W 0x350A=0x00 (0)
+[CAM1] W 0x350B=0x29 (0)
+[CAM1] W 0x5381=0x2C (0)
+[CAM1] W 0x5382=0x4A (0)
+[CAM1] W 0x5383=0x06 (0)
+[CAM1] W 0x5384=0x2A (0)
+[CAM1] W 0x5385=0x5F (0)
+[CAM1] W 0x5386=0x86 (0)
+[CAM1] W 0x5387=0x99 (0)
+[CAM1] W 0x5388=0x87 (0)
+[CAM1] W 0x5389=0x0D (0)
+[CAM1] W 0x538A=0x01 (0)
+[CAM1] W 0x538B=0x98 (0)
+[CAM1] W 0x5481=0x0C (0)
+[CAM1] W 0x5482=0x2D (0)
+[CAM1] W 0x5483=0x40 (0)
+[CAM1] W 0x5484=0x59 (0)
+[CAM1] W 0x5485=0x6A (0)
+[CAM1] W 0x5486=0x6A (0)
+[CAM1] W 0x5487=0x70 (0)
+[CAM1] W 0x5488=0x7D (0)
+[CAM1] W 0x5489=0x93 (0)
+[CAM1] W 0x548A=0x93 (0)
+[CAM1] W 0x548B=0x93 (0)
+[CAM1] W 0x548C=0x9C (0)
+[CAM1] W 0x548D=0xBA (0)
+[CAM1] W 0x548E=0xC4 (0)
+[CAM1] W 0x548F=0xD0 (0)
+[CAM1] W 0x5490=0x1D (0)
+[CAM1] W 0x5580=0x02 (0)
+[CAM1] W 0x5583=0x40 (0)
+[CAM1] W 0x5584=0x40 (0)
+[CAM1] W 0x5588=0x41 (0)
+[CAM1] W 0x5589=0x10 (0)
+[CAM1] W 0x558A=0x00 (0)
+[CAM1] W 0x558B=0xF8 (0)
+[CAM1] W 0x5800=0x25 (0)
+[CAM1] W 0x5801=0x15 (0)
+[CAM1] W 0x5802=0x10 (0)
+[CAM1] W 0x5803=0x10 (0)
+[CAM1] W 0x5804=0x13 (0)
+[CAM1] W 0x5805=0x27 (0)
+[CAM1] W 0x5806=0x0C (0)
+[CAM1] W 0x5807=0x08 (0)
+[CAM1] W 0x5808=0x05 (0)
+[CAM1] W 0x5809=0x06 (0)
+[CAM1] W 0x580A=0x0A (0)
+[CAM1] W 0x580B=0x0E (0)
+[CAM1] W 0x580C=0x08 (0)
+[CAM1] W 0x580D=0x01 (0)
+[CAM1] W 0x580E=0x00 (0)
+[CAM1] W 0x580F=0x00 (0)
+[CAM1] W 0x5810=0x04 (0)
+[CAM1] W 0x5811=0x09 (0)
+[CAM1] W 0x5812=0x06 (0)
+[CAM1] W 0x5813=0x02 (0)
+[CAM1] W 0x5814=0x00 (0)
+[CAM1] W 0x5815=0x00 (0)
+[CAM1] W 0x5816=0x03 (0)
+[CAM1] W 0x5817=0x08 (0)
+[CAM1] W 0x5818=0x0C (0)
+[CAM1] W 0x5819=0x09 (0)
+[CAM1] W 0x581A=0x05 (0)
+[CAM1] W 0x581B=0x07 (0)
+[CAM1] W 0x581C=0x0A (0)
+[CAM1] W 0x581D=0x0F (0)
+[CAM1] W 0x581E=0x29 (0)
+[CAM1] W 0x581F=0x18 (0)
+[CAM1] W 0x5820=0x12 (0)
+[CAM1] W 0x5821=0x12 (0)
+[CAM1] W 0x5822=0x16 (0)
+[CAM1] W 0x5823=0x29 (0)
+[CAM1] W 0x5824=0x55 (0)
+[CAM1] W 0x5825=0x37 (0)
+[CAM1] W 0x5826=0x07 (0)
+[CAM1] W 0x5827=0x25 (0)
+[CAM1] W 0x5828=0x83 (0)
+[CAM1] W 0x5829=0x26 (0)
+[CAM1] W 0x582A=0x23 (0)
+[CAM1] W 0x582B=0x32 (0)
+[CAM1] W 0x582C=0x13 (0)
+[CAM1] W 0x582D=0x24 (0)
+[CAM1] W 0x582E=0x26 (0)
+[CAM1] W 0x582F=0x43 (0)
+[CAM1] W 0x5830=0x23 (0)
+[CAM1] W 0x5831=0x12 (0)
+[CAM1] W 0x5832=0x24 (0)
+[CAM1] W 0x5833=0x37 (0)
+[CAM1] W 0x5834=0x25 (0)
+[CAM1] W 0x5835=0x33 (0)
+[CAM1] W 0x5836=0x13 (0)
+[CAM1] W 0x5837=0x36 (0)
+[CAM1] W 0x5838=0x45 (0)
+[CAM1] W 0x5839=0x15 (0)
+[CAM1] W 0x583A=0x15 (0)
+[CAM1] W 0x583B=0x18 (0)
+[CAM1] W 0x583C=0x43 (0)
+[CAM1] W 0x583D=0xCE (0)
+[cam] cam1: 109 registers applied from /cam/cam1.regs
+INIT 0
+>>> 
+>>> print("V", sentai.camera.current_id())
+print("V", sentai.camera.current_id())
+V 1
+>>> 
+>>> print("V", sentai.camera.reg_read(1, 0x3A00))
+print("V", sentai.camera.reg_read(1, 0x3A00))
+V 88
+>>> 
+>>> sentai.camera.reg_write(1, 0x3A00, 88)
+sentai.camera.reg_write(1, 0x3A00, 88)
+[CAM1] W 0x3A00=0x58 (0)
+0
+>>> 
+>>> print("LOAD", sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+print("LOAD", sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+Model loaded: 951136 bytes
+[EdgeTPU pkg] inference_exe type=2  parameter_caching_exe=present  token=0xb0032226b8e358e1
+Inputs: 2
+  in[0] uint8[1,240,320,2] (153600 bytes)  scale=0.00326224 zp=0
+  in[1] uint8[1,480,640,1] (307200 bytes)  scale=0.00392157 zp=0
+Outputs: 2
+  [0] uint8[1,30,40,6] (7200 bytes)
+      quant: scale=0.09776910  zero_point=208
+  [1] uint8[1,60,80,6] (28800 bytes)
+      quant: scale=0.09557785  zero_point=208
+Arena used: 485 / 8192 KB
+Model name: c2f_thick_yuv420_int8_edgetpu
+LOAD 0
+>>> 
+>>> sentai.tpu.invoke()
+sentai.tpu.invoke()
+45
+>>> 
+>>> print("LP", sentai.tpu.loop("/models/c2f_thick_yuv420_int8.loop1000.bin", 1000))
+print("LP", sentai.tpu.loop("/models/c2f_thick_yuv420_int8.loop1000.bin", 1000))
+LP 0
+>>> 
+>>> sentai.pipeline.target_fps(0)
+sentai.pipeline.target_fps(0)
+0
+>>> 
+>>> print("START", sentai.pipeline.start(0.5))
+print("START", sentai.pipeline.start(0.5))
+START 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 14054, 'post_fallback': 0, 'cycle_ms_sum': 200, 'recover_ok': 0, 'us_frames': 14, 'recover_fail': 0, 'us_pre': 74, 'last_rc': 18, 'infer_wait_ms_sum': 42, 'us_post': 3, 'ok': 14, 'us_wait': 41216, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 13, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 252, 'us_invoke': 257584, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 1731924, 'post_fallback': 0, 'cycle_ms_sum': 19654, 'recover_ok': 0, 'us_frames': 1596, 'recover_fail': 0, 'us_pre': 11672, 'last_rc': 18, 'infer_wait_ms_sum': 62, 'us_post': 313, 'ok': 1596, 'us_wait': 46033, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 1689, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 28736, 'us_invoke': 29311701, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 3445709, 'post_fallback': 0, 'cycle_ms_sum': 39272, 'recover_ok': 0, 'us_frames': 3177, 'recover_fail': 0, 'us_pre': 23333, 'last_rc': 19, 'infer_wait_ms_sum': 78, 'us_post': 680, 'ok': 3177, 'us_wait': 50804, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 3382, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 57207, 'us_invoke': 58344766, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 5162233, 'post_fallback': 0, 'cycle_ms_sum': 58934, 'recover_ok': 0, 'us_frames': 4759, 'recover_fail': 0, 'us_pre': 35027, 'last_rc': 18, 'infer_wait_ms_sum': 91, 'us_post': 1032, 'ok': 4759, 'us_wait': 55577, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 5052, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 85691, 'us_invoke': 87388538, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 6880422, 'post_fallback': 0, 'cycle_ms_sum': 78647, 'recover_ok': 0, 'us_frames': 6341, 'recover_fail': 0, 'us_pre': 46732, 'last_rc': 18, 'infer_wait_ms_sum': 109, 'us_post': 1397, 'ok': 6341, 'us_wait': 60324, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 6730, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 114178, 'us_invoke': 116429704, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 8594414, 'post_fallback': 0, 'cycle_ms_sum': 98187, 'recover_ok': 0, 'us_frames': 7922, 'recover_fail': 0, 'us_pre': 58373, 'last_rc': 19, 'infer_wait_ms_sum': 128, 'us_post': 1749, 'ok': 7922, 'us_wait': 65107, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 8442, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 142644, 'us_invoke': 145452658, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 10315102, 'post_fallback': 0, 'cycle_ms_sum': 117850, 'recover_ok': 0, 'us_frames': 9506, 'recover_fail': 0, 'us_pre': 70018, 'last_rc': 18, 'infer_wait_ms_sum': 143, 'us_post': 2115, 'ok': 9506, 'us_wait': 69871, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 10131, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 171166, 'us_invoke': 174527119, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 12028954, 'post_fallback': 0, 'cycle_ms_sum': 136956, 'recover_ok': 0, 'us_frames': 11088, 'recover_fail': 0, 'us_pre': 81761, 'last_rc': 18, 'infer_wait_ms_sum': 161, 'us_post': 2452, 'ok': 11088, 'us_wait': 74707, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 11823, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 199653, 'us_invoke': 203574263, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 13744750, 'post_fallback': 0, 'cycle_ms_sum': 156255, 'recover_ok': 0, 'us_frames': 12670, 'recover_fail': 0, 'us_pre': 93560, 'last_rc': 18, 'infer_wait_ms_sum': 171, 'us_post': 2832, 'ok': 12669, 'us_wait': 79520, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 13529, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 228118, 'us_invoke': 232611877, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 15458638, 'post_fallback': 0, 'cycle_ms_sum': 175678, 'recover_ok': 0, 'us_frames': 14252, 'recover_fail': 0, 'us_pre': 105348, 'last_rc': 18, 'infer_wait_ms_sum': 185, 'us_post': 3188, 'ok': 14252, 'us_wait': 84307, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 15220, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 256621, 'us_invoke': 261653103, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 17172321, 'post_fallback': 0, 'cycle_ms_sum': 195166, 'recover_ok': 0, 'us_frames': 15834, 'recover_fail': 0, 'us_pre': 116867, 'last_rc': 18, 'infer_wait_ms_sum': 198, 'us_post': 3540, 'ok': 15834, 'us_wait': 89091, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 16906, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 285105, 'us_invoke': 290689677, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 18891133, 'post_fallback': 0, 'cycle_ms_sum': 214813, 'recover_ok': 0, 'us_frames': 17416, 'recover_fail': 0, 'us_pre': 128552, 'last_rc': 18, 'infer_wait_ms_sum': 213, 'us_post': 3897, 'ok': 17416, 'us_wait': 93856, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 18618, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 313592, 'us_invoke': 319728631, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 20604573, 'post_fallback': 0, 'cycle_ms_sum': 234402, 'recover_ok': 0, 'us_frames': 18998, 'recover_fail': 0, 'us_pre': 140329, 'last_rc': 18, 'infer_wait_ms_sum': 223, 'us_post': 4232, 'ok': 18998, 'us_wait': 98669, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 20313, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 342077, 'us_invoke': 348763891, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 22318185, 'post_fallback': 0, 'cycle_ms_sum': 253934, 'recover_ok': 0, 'us_frames': 20580, 'recover_fail': 0, 'us_pre': 152247, 'last_rc': 18, 'infer_wait_ms_sum': 237, 'us_post': 4585, 'ok': 20580, 'us_wait': 103461, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 22008, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 370565, 'us_invoke': 377804420, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 24035208, 'post_fallback': 0, 'cycle_ms_sum': 273712, 'recover_ok': 0, 'us_frames': 22162, 'recover_fail': 0, 'us_pre': 163865, 'last_rc': 18, 'infer_wait_ms_sum': 261, 'us_post': 4936, 'ok': 22162, 'us_wait': 108255, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 23689, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 399053, 'us_invoke': 406838567, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 25749744, 'post_fallback': 0, 'cycle_ms_sum': 292730, 'recover_ok': 0, 'us_frames': 23744, 'recover_fail': 0, 'us_pre': 175558, 'last_rc': 19, 'infer_wait_ms_sum': 286, 'us_post': 5294, 'ok': 23744, 'us_wait': 113048, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 25392, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 427534, 'us_invoke': 435881254, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 27460391, 'post_fallback': 0, 'cycle_ms_sum': 311570, 'recover_ok': 0, 'us_frames': 25326, 'recover_fail': 0, 'us_pre': 187284, 'last_rc': 18, 'infer_wait_ms_sum': 308, 'us_post': 5635, 'ok': 25326, 'us_wait': 117855, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 27080, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 456021, 'us_invoke': 464932603, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 
+>>> print("IS", sentai.pipeline.infer_stats())
+print("IS", sentai.pipeline.infer_stats())
+IS {'post_async': 0, 'us_nms': 29171883, 'post_fallback': 0, 'cycle_ms_sum': 330619, 'recover_ok': 0, 'us_frames': 26908, 'recover_fail': 0, 'us_pre': 198947, 'last_rc': 18, 'infer_wait_ms_sum': 332, 'us_post': 5938, 'ok': 26908, 'us_wait': 122654, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms_ms_sum': 28775, 'bufs_cap': 2, 'post_us': 0, 'bufs_free': 0, 'recover_giveup': 0, 'ms_sum': 484508, 'us_invoke': 493977390, 'fail': 0, 'recover_attempts': 0, 'post_jobs': 0}
+>>> 
+>>> print("D", sentai.sys.peek32(0x2002455C))
+print("D", sentai.sys.peek32(0x2002455C))
+D 0
+>>> 

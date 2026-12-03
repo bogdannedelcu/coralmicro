@@ -169,6 +169,9 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_pipeline_direct_stats_obj,
 // out, ~75 FPS on our YOLO 512).  Default 45 to match camera and
 // avoid sustained peak-current draw that may be destabilising the
 // TPU silicon.  Clamp [0, 120].
+extern int  sentai_pipeline_async_post_get(void);
+extern int  sentai_pipeline_async_post_set(int on);
+extern void sentai_pipeline_async_post_stats(uint32_t* out);
 extern int  sentai_pipeline_target_fps_get(void);
 extern void sentai_pipeline_target_fps_set(int v);
 static mp_obj_t mod_sentai_pipeline_target_fps(size_t n_args, const mp_obj_t *args) {
@@ -177,6 +180,16 @@ static mp_obj_t mod_sentai_pipeline_target_fps(size_t n_args, const mp_obj_t *ar
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_pipeline_target_fps_obj,
                                             0, 1, mod_sentai_pipeline_target_fps);
+
+// sentai.pipeline.async_post([on]) -> int.  EXP-s274 b2: run NMS/publish in a
+// separate PostTask on an output snapshot so InferTask goes straight to the
+// next invoke.  Set before start(); returns -1 if the pipeline is running.
+static mp_obj_t mod_sentai_pipeline_async_post(size_t n_args, const mp_obj_t *args) {
+    if (n_args >= 1) return mp_obj_new_int(sentai_pipeline_async_post_set(mp_obj_get_int(args[0])));
+    return mp_obj_new_int(sentai_pipeline_async_post_get());
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_pipeline_async_post_obj,
+                                            0, 1, mod_sentai_pipeline_async_post);
 
 // sentai.pipeline.auto_recover([after_k[, max_attempts]]) -> (after_k, max_attempts)
 // W24-T7: InferTask power-cycles + reloads the TPU after `after_k`
@@ -237,6 +250,9 @@ extern void sentai_prep_stage_reset(void);
 static mp_obj_t mod_sentai_pipeline_prep_stats(void) {
     uint32_t frames=0, sw=0, cg=0, pxp=0, qt=0, tot=0;
     sentai_prep_stage_stats(&frames, &sw, &cg, &pxp, &qt, &tot);
+    uint32_t pus[6] = {0};
+    {   extern void sentai_prep_us_stats(uint32_t* out);
+        sentai_prep_us_stats(pus); }
     mp_obj_t d = mp_obj_new_dict(0);
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_frames),
                       mp_obj_new_int_from_uint(frames));
@@ -250,6 +266,11 @@ static mp_obj_t mod_sentai_pipeline_prep_stats(void) {
                       mp_obj_new_int_from_uint(qt));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_total_ms_sum),
                       mp_obj_new_int_from_uint(tot));
+    {   /* EXP-s278: PrepTask stages in GPT1 microseconds */
+        static const char* const kP[6] = {"us_sem", "us_grab", "us_pxp", "us_quant", "us_total", "us_frames"};
+        for (int pi = 0; pi < 6; ++pi)
+            mp_obj_dict_store(d, mp_obj_new_str(kP[pi], strlen(kP[pi])), mp_obj_new_int_from_uint(pus[pi]));
+    }
     return d;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_pipeline_prep_stats_obj,
@@ -744,6 +765,8 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(
 extern void sentai_pipeline_infer_stats(uint32_t* ok, uint32_t* fail,
                                         uint32_t* ms_sum,
                                         int32_t*  last_rc);
+extern void sentai_pipeline_us_stats(uint32_t* out);
+
 extern void sentai_pipeline_extra_stats(uint32_t* nms_sum, uint32_t* cycle_sum,
                                         uint32_t* wait_sum);
 extern void sentai_pipeline_infer_reset(void);
@@ -767,6 +790,24 @@ static mp_obj_t mod_sentai_pipeline_infer_stats(void) {
                       mp_obj_new_int_from_uint(cyc));
     mp_obj_dict_store(d, mp_obj_new_str("infer_wait_ms_sum", 17),
                       mp_obj_new_int_from_uint(iwait));
+    {   /* EXP-s274 b2: async post stats */
+        uint32_t ap[5] = {0};
+        sentai_pipeline_async_post_stats(ap);
+        static const char* const kAp[5] = {"post_async", "post_jobs", "post_done",
+                                           "post_fallback", "post_us"};
+        for (int ai = 0; ai < 5; ++ai)
+            mp_obj_dict_store(d, mp_obj_new_str(kAp[ai], strlen(kAp[ai])),
+                              mp_obj_new_int_from_uint(ap[ai]));
+    }
+    {   /* EXP-s274: InferTask phase sums, GPT1 microseconds */
+        uint32_t us[7] = {0};
+        sentai_pipeline_us_stats(us);
+        static const char* const kUs[7] = {"us_wait", "us_pre", "us_invoke", "us_nms",
+                                           "us_post", "us_throttle", "us_frames"};
+        for (int ui = 0; ui < 7; ++ui)
+            mp_obj_dict_store(d, mp_obj_new_str(kUs[ui], strlen(kUs[ui])),
+                              mp_obj_new_int_from_uint(us[ui]));
+    }
     {   // W24-T7 auto-recovery counters
         extern void sentai_pipeline_recover_stats(uint32_t*, uint32_t*, uint32_t*, uint32_t*);
         uint32_t ra=0, ro=0, rf=0, rg=0;
@@ -1480,6 +1521,7 @@ static const mp_rom_map_elem_t sentai_pipeline_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_direct_tensor), MP_ROM_PTR(&mod_sentai_pipeline_direct_tensor_obj) },
     { MP_ROM_QSTR(MP_QSTR_direct_stats),  MP_ROM_PTR(&mod_sentai_pipeline_direct_stats_obj) },
     { MP_ROM_QSTR(MP_QSTR_target_fps),    MP_ROM_PTR(&mod_sentai_pipeline_target_fps_obj) },
+    { MP_ROM_QSTR(MP_QSTR_async_post),    MP_ROM_PTR(&mod_sentai_pipeline_async_post_obj) },
     { MP_ROM_QSTR(MP_QSTR_prep_fps),      MP_ROM_PTR(&mod_sentai_pipeline_prep_fps_obj) },
     { MP_ROM_QSTR(MP_QSTR_auto_recover),  MP_ROM_PTR(&mod_sentai_pipeline_auto_recover_obj) },
     { MP_ROM_QSTR(MP_QSTR_prep_stats),    MP_ROM_PTR(&mod_sentai_pipeline_prep_stats_obj) },

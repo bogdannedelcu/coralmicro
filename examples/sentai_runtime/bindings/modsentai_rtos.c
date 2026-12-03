@@ -138,8 +138,11 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_heap_info_obj, mod_sentai_heap_info)
 
 // sentai.rtos.cpu_usage() -> list of (name, cpu_percent) tuples, sorted by CPU% descending
 // Uses FreeRTOS runtime stats (configGENERATE_RUN_TIME_STATS=1)
-static mp_obj_t mod_sentai_cpu_usage(void) {
-    #define MAX_TASKS 24
+// sentai.rtos.cpu_usage(1) -> [(name, prio, runtime_us), ...] + [("_total", 0, total_us)]:
+// raw GPT1 counters (wrap at 2^32 us) so the host can take deltas over a window.
+static mp_obj_t mod_sentai_cpu_usage(size_t n_args, const mp_obj_t *args) {
+    const int raw = (n_args >= 1) ? mp_obj_get_int(args[0]) : 0;
+    #define MAX_TASKS 32   /* 24 was < the 27 tasks of a running pipeline: uxTaskGetSystemState() then returns 0 */
     TaskStatus_t task_buf[MAX_TASKS];
     uint32_t total_runtime;
     UBaseType_t n = uxTaskGetSystemState(task_buf, MAX_TASKS, &total_runtime);
@@ -148,18 +151,35 @@ static mp_obj_t mod_sentai_cpu_usage(void) {
 
     if (total_runtime == 0) total_runtime = 1;  // avoid div by zero
 
+    if (raw) {
+        for (UBaseType_t i = 0; i < n; i++) {
+            mp_obj_t items[3];
+            items[0] = mp_obj_new_str(task_buf[i].pcTaskName,
+                                      strlen(task_buf[i].pcTaskName));
+            items[1] = mp_obj_new_int(task_buf[i].uxCurrentPriority);
+            items[2] = mp_obj_new_int_from_uint(task_buf[i].ulRunTimeCounter);
+            mp_obj_list_append(MP_OBJ_FROM_PTR(result), mp_obj_new_tuple(3, items));
+        }
+        mp_obj_t tot[3] = {mp_obj_new_str("_total", 6), mp_obj_new_int(0),
+                           mp_obj_new_int_from_uint(total_runtime)};
+        mp_obj_list_append(MP_OBJ_FROM_PTR(result), mp_obj_new_tuple(3, tot));
+        return MP_OBJ_FROM_PTR(result);
+    }
+
     for (UBaseType_t i = 0; i < n; i++) {
         mp_obj_t items[2];
         items[0] = mp_obj_new_str(task_buf[i].pcTaskName,
                                   strlen(task_buf[i].pcTaskName));
-        uint32_t pct = (task_buf[i].ulRunTimeCounter * 100) / total_runtime;
+        // 64-bit: the counter is in us, so x100 overflowed 32 bits after ~43 s of
+        // task runtime and the percentages were garbage on any long-running board.
+        uint32_t pct = (uint32_t)(((uint64_t)task_buf[i].ulRunTimeCounter * 100u) / total_runtime);
         items[1] = mp_obj_new_int(pct);
         mp_obj_list_append(MP_OBJ_FROM_PTR(result), mp_obj_new_tuple(2, items));
     }
     #undef MAX_TASKS
     return MP_OBJ_FROM_PTR(result);
 }
-static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_cpu_usage_obj, mod_sentai_cpu_usage);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_cpu_usage_obj, 0, 1, mod_sentai_cpu_usage);
 
 // ===================== Task suspend/resume =====================
 
