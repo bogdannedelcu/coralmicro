@@ -162,6 +162,7 @@ extern int sentai_fs_read(const char* path, uint8_t* buf, int max_size);
 extern int sentai_fs_write(const char* path, const uint8_t* buf, int size);
 extern int sentai_fs_remove(const char* path);
 extern int sentai_fs_makedirs(const char* path);
+extern int sentai_fs_sync(void);
 extern int sentai_usb_drive_get(void);
 
 // Returns: 0 = run main.py, 1 = skip (safe mode)
@@ -183,20 +184,24 @@ static int safe_boot_check(void) {
         return 1;  // safe mode - skip main.py
     }
 
-    // Write incremented counter.  If the card refuses the write there is no
-    // boot-loop protection this boot — say so instead of failing silently
-    // (audit m4), the operator reads it in boot.log.
+    // Write incremented counter and sync to microSD so an immediate hard
+    // crash inside main.py leaves the pending marker on disk (SYS-C1).
     (void)sentai_fs_makedirs("/log");
     uint8_t counter = (uint8_t)attempts;
     if (sentai_fs_write("/log/.boot_pending", &counter, 1) != 1) {
         printf("[safe_boot] WARNING: cannot write /log/.boot_pending -- "
                "boot-loop protection inactive this boot\r\n");
+    } else {
+        (void)sentai_fs_sync();
     }
 
     return 0;
 }
 
-static void safe_boot_clear(void) {
+void sentai_safe_boot_clear(void) {
+    if (!sentai_fs_file_exists("/log/.boot_pending")) {
+        return;
+    }
     if (sentai_fs_remove("/log/.boot_pending") != 0 &&
         sentai_fs_file_exists("/log/.boot_pending")) {
         printf("[safe_boot] WARNING: cannot clear /log/.boot_pending -- "
@@ -606,11 +611,11 @@ static void micropython_repl_task(void* param) {
                         } else {
                             printf("[main.py] FAILED (errors above, also in /log/boot.log)\r\n");
                         }
-                        // We survived (no hard crash) - clear boot counter
-                        safe_boot_clear();
                     }
                     m_del(byte, buf, size + 1);
                 }
+                // We survived (even if /main.py was empty or unreadable) - clear boot counter.
+                sentai_safe_boot_clear();
             }
         }
     }

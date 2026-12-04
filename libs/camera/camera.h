@@ -363,6 +363,10 @@ class CameraTask
   // Per-camera I2C access (cam_id: 0=front/i2c1, 1=back/i2c2)
   bool WriteToCam(int cam_id, uint16_t reg, uint8_t val);
   bool ReadFromCam(int cam_id, uint16_t reg, uint8_t* val);
+  // Concurrent per-camera register write on LPI2C1 (cam0) and LPI2C6 (cam1)
+  // with independent (reg, val) pairs.  Requires both buses present; returns
+  // true iff both transfers ACK within the 50 ms bound.
+  bool WriteBothDiff(uint16_t reg0, uint8_t val0, uint16_t reg1, uint8_t val1);
 
   // Set OV5640 mirror/flip registers for rotation.
   // cam_id: 0=front, 1=back.  degrees: 0, 90, 180, 270.

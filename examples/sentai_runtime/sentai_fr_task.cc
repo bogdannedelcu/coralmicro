@@ -48,29 +48,36 @@
 #include <stdint.h>
 
 #include "FreeRTOS.h"
+#include "semphr.h"
 #include "task.h"
 
-// Internal helper from sentai_fr.cc — ensures the binary semaphore
-// used by drain_round() exists before the worker starts pulling.
+// Internal helpers from sentai_fr.cc.
 extern "C" void sentai_fr_internal_mu_init(void);
+extern "C" void sentai_fr_internal_set_worker(void* handle);
 
 namespace {
 
-static constexpr uint32_t FR_POLL_MS    = 20;
-static constexpr uint32_t FR_STOP_BUDGET = 30;   // × 50 ms = 1.5 s
-static constexpr uint32_t FR_FINAL_DRAINS = 16;  // bounded best-effort
+static constexpr uint32_t FR_POLL_MS       = 20;
+static constexpr uint32_t FR_STOP_WAIT_MS  = 1500;  // bounded worker exit wait
+static constexpr uint32_t FR_FINAL_DRAINS  = 16;    // bounded best-effort
 
-static TaskHandle_t  s_task_handle  = nullptr;
-static volatile bool s_started      = false;
-static volatile bool s_stop_flag    = false;
-static volatile bool s_worker_alive = false;   // set on entry, cleared
-                                                // on exit; lets stop()
-                                                // join return early
+#ifdef __arm__
+static constexpr uint32_t kFrStackWords = 2048;     // 8 KiB in .sdram_bss (FR-C1)
+#define SENTAI_FR_TASK_STACK_ATTR __attribute__((section(".sdram_bss,\"aw\",%nobits @")))
+#else
+static constexpr uint32_t kFrStackWords = configMINIMAL_STACK_SIZE * 4;
+#define SENTAI_FR_TASK_STACK_ATTR
+#endif
+
+static StaticTask_t      s_task_tcb;
+static StackType_t       s_task_stack[kFrStackWords] SENTAI_FR_TASK_STACK_ATTR;
+static StaticSemaphore_t s_exit_sem_buf;
+static SemaphoreHandle_t s_exit_sem     = nullptr;
+static TaskHandle_t      s_task_handle  = nullptr;
+static volatile bool     s_started      = false;
+static volatile bool     s_stop_flag    = false;
 
 void worker_main_loop_() {
-    // One-shot start / end markers so operators can confirm in stderr
-    // that the recorder task was actually scheduled.  Per-tick prints
-    // were used during s170 bring-up but are noise once stable.
     sentai_logf("sentai_fr", "worker START");
     uint32_t round         = 0;
     uint32_t total_drained = 0;
@@ -90,9 +97,10 @@ void worker_main_loop_() {
 }
 
 void worker_task_entry(void*) {
-    s_worker_alive = true;
+    sentai_fr_internal_set_worker((void*)xTaskGetCurrentTaskHandle());
     worker_main_loop_();
-    s_worker_alive = false;
+    sentai_fr_internal_set_worker(nullptr);
+    if (s_exit_sem) xSemaphoreGive(s_exit_sem);
     vTaskDelete(nullptr);
 }
 
@@ -100,18 +108,23 @@ void worker_task_entry(void*) {
 
 extern "C" int sentai_fr_task_start(void) {
     if (s_started) return 0;                          // F1
-    sentai_fr_internal_mu_init();                     // arm the lock
-    s_stop_flag    = false;
-    s_worker_alive = false;
-    BaseType_t ok = xTaskCreate(
+    sentai_fr_internal_mu_init();                     // arm per-channel locks
+    if (!s_exit_sem) {
+        s_exit_sem = xSemaphoreCreateBinaryStatic(&s_exit_sem_buf);
+    }
+    // Drain any stale token from a prior stop before spawning.
+    while (xSemaphoreTake(s_exit_sem, 0) == pdTRUE) {}
+    s_stop_flag = false;
+    s_task_handle = xTaskCreateStatic(
         worker_task_entry,
         "sentai_fr",
-        configMINIMAL_STACK_SIZE * 4,
+        kFrStackWords,
         nullptr,
         tskIDLE_PRIORITY + 2,
-        &s_task_handle);
-    if (ok != pdPASS || !s_task_handle) {             // F2
-        sentai_logf("sentai_fr", "xTaskCreate FAIL ok=%ld", (long)ok);
+        s_task_stack,
+        &s_task_tcb);
+    if (!s_task_handle) {                             // F2
+        sentai_logf("sentai_fr", "xTaskCreateStatic FAIL");
         return -1;
     }
     s_started = true;
@@ -121,12 +134,16 @@ extern "C" int sentai_fr_task_start(void) {
 extern "C" int sentai_fr_task_stop(void) {
     if (!s_started) return 0;                         // F3
     s_stop_flag = true;
-    // Bounded join: break as soon as worker confirms exit by
-    // clearing s_worker_alive (catches F4).
-    for (uint32_t i = 0; i < FR_STOP_BUDGET; ++i) {
-        if (!s_worker_alive) break;
-        vTaskDelay(pdMS_TO_TICKS(50));
+    // Bounded join via static exit semaphore (FR-H2).
+    // On timeout, keep s_started = true and return -1 so a subsequent
+    // start() can never spawn a duplicate concurrent worker sharing
+    // s_task_tcb / s_task_stack.
+    if (xSemaphoreTake(s_exit_sem, pdMS_TO_TICKS(FR_STOP_WAIT_MS)) != pdTRUE) {
+        return -1;
     }
+    // Let the exiting worker finish vTaskDelete(nullptr) before its static
+    // TCB/stack can be reused by a subsequent task_start().
+    vTaskDelay(pdMS_TO_TICKS(2));
     s_task_handle = nullptr;
     s_started     = false;
     return 0;

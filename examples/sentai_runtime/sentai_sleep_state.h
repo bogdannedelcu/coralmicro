@@ -129,8 +129,9 @@ void sentai_sleep_start_wave1(void);
  * camera regs/switch/ratio, restores UART2/IMU/USB/IO/TPU (all slots). */
 void sentai_sleep_run_wave2(void);
 
-/* Bounded wait for Wave-1 camera task if running on another FreeRTOS task. */
-void sentai_sleep_wait_camera(uint32_t timeout_ms);
+/* Bounded wait for Wave-1 camera task if running on another FreeRTOS task.
+ * Returns 1 when Wave 1 has completed (or was not running), 0 on timeout. */
+int  sentai_sleep_wait_camera(uint32_t timeout_ms);
 
 /* Capture live peripheral state into *out (with magic/version/size/CRC32). */
 void sentai_sleep_capture_live(sentai_sleep_state_t* out);

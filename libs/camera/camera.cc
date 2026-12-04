@@ -678,6 +678,76 @@ bool CameraTask::WriteToCam(int cam_id, uint16_t reg, uint8_t val) {
   return status == kStatus_Success;
 }
 
+bool CameraTask::WriteBothDiff(uint16_t reg0, uint8_t val0,
+                               uint16_t reg1, uint8_t val1) {
+  if (!i2c_handle_ || !i2c_handle2_) return false;
+
+  lpi2c_master_transfer_t transfer1{};
+  transfer1.flags = kLPI2C_TransferDefaultFlag;
+  transfer1.slaveAddress = kCameraAddress;
+  transfer1.direction = kLPI2C_Write;
+  transfer1.subaddress = static_cast<uint16_t>(reg0);
+  transfer1.subaddressSize = sizeof(reg0);
+  transfer1.data = &val0;
+  transfer1.dataSize = sizeof(val0);
+
+  lpi2c_master_transfer_t transfer2{};
+  transfer2.flags = kLPI2C_TransferDefaultFlag;
+  transfer2.slaveAddress = kCameraAddress;
+  transfer2.direction = kLPI2C_Write;
+  transfer2.subaddress = static_cast<uint16_t>(reg1);
+  transfer2.subaddressSize = sizeof(reg1);
+  transfer2.data = &val1;
+  transfer2.dataSize = sizeof(val1);
+
+  status_t status1 = kStatus_Success;
+  status_t status2 = kStatus_Success;
+
+  // Consistent lock order (handle1 then handle2) prevents deadlock.
+  if (LPI2C_RTOS_Lock(i2c_handle_) != pdTRUE) {
+    status1 = kStatus_LPI2C_Busy;
+  } else if (LPI2C_RTOS_Lock(i2c_handle2_) != pdTRUE) {
+    (void)LPI2C_RTOS_Unlock(i2c_handle_);
+    status2 = kStatus_LPI2C_Busy;
+  } else {
+    status1 = LPI2C_MasterTransferNonBlocking(
+        i2c_handle_->base, &i2c_handle_->drv_handle, &transfer1);
+    status2 = LPI2C_MasterTransferNonBlocking(
+        i2c_handle2_->base, &i2c_handle2_->drv_handle, &transfer2);
+
+    const TickType_t kTimeout = pdMS_TO_TICKS(50);
+    if (status1 == kStatus_Success) {
+      if (xSemaphoreTake(i2c_handle_->semaphore, kTimeout) == pdTRUE) {
+        status1 = i2c_handle_->async_status;
+      } else {
+        LPI2C_MasterTransferAbort(i2c_handle_->base, &i2c_handle_->drv_handle);
+        status1 = kStatus_LPI2C_Timeout;
+      }
+    }
+    if (status2 == kStatus_Success) {
+      if (xSemaphoreTake(i2c_handle2_->semaphore, kTimeout) == pdTRUE) {
+        status2 = i2c_handle2_->async_status;
+      } else {
+        LPI2C_MasterTransferAbort(i2c_handle2_->base, &i2c_handle2_->drv_handle);
+        status2 = kStatus_LPI2C_Timeout;
+      }
+    }
+
+    (void)LPI2C_RTOS_Unlock(i2c_handle2_);
+    (void)LPI2C_RTOS_Unlock(i2c_handle_);
+  }
+
+  if (status1 != kStatus_Success || status2 != kStatus_Success) {
+    printf("[CAM] W2 c0:0x%04X=0x%02X(s1=%ld) c1:0x%04X=0x%02X(s2=%ld) FAIL\r\n",
+           reg0, val0, (long)status1, reg1, val1, (long)status2);
+    SERR_LOG(SERR_CAM_I2C_FAIL,
+             ((status1 != kStatus_Success ? 1u : 2u) << 8) |
+             ((status1 != kStatus_Success ? reg0 : reg1) >> 8));
+  }
+
+  return status1 == kStatus_Success && status2 == kStatus_Success;
+}
+
 bool CameraTask::ReadFromCam(int cam_id, uint16_t reg, uint8_t* val) {
   lpi2c_rtos_handle_t* handle = (cam_id == 0) ? i2c_handle_ : i2c_handle2_;
   if (!handle) return false;

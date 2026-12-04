@@ -4,9 +4,16 @@
 // sentai.usb.drive(on) -> int (1=enabled, 0=disabled)
 // Enable/disable USB mass storage. 1=drive visible to host, 0=ejected.
 static mp_obj_t mod_sentai_usb_drive(mp_obj_t on_obj) {
-    int on = mp_obj_get_int(on_obj);
+    int on = mp_obj_get_int(on_obj) ? 1 : 0;
+    if (on == sentai_usb_drive_get()) {
+        return mp_obj_new_int(on);
+    }
     if (on) {
-        printf("\r\nUSB drive on — LFS unmounted, host can mount now\r\n");
+        extern void sentai_safe_boot_clear(void);
+        extern void sentai_fs_prepare_poweroff(void);
+        printf("\r\nUSB drive on — flushing FS and entering storage mode\r\n");
+        sentai_safe_boot_clear();
+        sentai_fs_prepare_poweroff();
     }
     int rc = sentai_usb_drive_set(on);
     if (!on) {

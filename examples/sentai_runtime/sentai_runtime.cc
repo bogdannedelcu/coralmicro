@@ -85,6 +85,7 @@ int      sentai_storage_mode_active(void);
 #include "sentai_pxp_shim.h"
 #include "sentai_virtual_camera.h"
 #include "sentai_fr.h"
+#include "sentai_fr_task.h"
 
 // ===================== Runtime SOURCE geometry of the camera frames =========
 // W24-T20 (audit agent/audit_runtime_geometry_2026-11-02.md).  The sensor
@@ -706,15 +707,20 @@ extern "C" uint32_t sentai_get_boot_attempts(void) {
     return SRC_GetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister1);
 }
 
-// Planned power-off or reset: boot log to the card, then a clean dismount (media closed, FAT32
-// clean-shutdown bit set) so the next mount skips the FAT recount.  The card is unusable afterwards.
+// Planned power-off or reset: stop Flight Recorder worker (draining queues),
+// flush boot log to the card, then cleanly dismount (media closed, FAT32
+// clean-shutdown bit set) so the next mount skips the FAT recount.  The card
+// is unusable afterwards.
 extern "C" void sentai_fs_prepare_poweroff(void) {
+    (void)sentai_fr_task_stop();
     if (g_boot_log_fs_ready) boot_log_flush_to_file();
     g_boot_log_fs_ready = false;
     if (FxUserIsMounted()) (void)FxUserUnmountClean();
 }
 
 extern "C" void sentai_sys_do_reset(void) {
+    extern void sentai_safe_boot_clear(void);
+    sentai_safe_boot_clear();
     crash_log_write("SYS_RESET", "User-requested software reset from REPL");
     // FxUserAppendFile does NOT auto-flush (Phase 3.2 perf trade-off);
     // we MUST FxUserSync() before reset or the FAT table never lands on
@@ -763,7 +769,7 @@ static void CombinedWatchdogTask(void* param) {
     WDOG_GetDefaultConfig(&wdog_config);
     wdog_config.timeoutValue = (kWdogTimeoutSec * 2) - 1;  // Register value = (timeout_s * 2) - 1
     wdog_config.enableWdog = true;
-    wdog_config.workMode.enableWait = true;
+    wdog_config.workMode.enableWait = false;   // WDW=0: keep WDOG1 counting during WFI/WAIT (SYS-C3)
     wdog_config.workMode.enableStop = false;
     wdog_config.workMode.enableDebug = false;  // IMPORTANT: Don't stop in debugger
     wdog_config.enableInterrupt = false;       // No interrupt, just reset
@@ -903,7 +909,7 @@ static void CombinedWatchdogTask(void* param) {
         // user is working with the board as a USB disk and expects no
         // auto-reset until they exit storage mode themselves.
         if (sentai_storage_mode_active()) {
-            WDOG_Refresh(WDOG1);
+            if (g_hw_watchdog_enabled) WDOG_Refresh(WDOG1);
             consecutive_kicks = 0;
             continue;
         }
@@ -917,7 +923,7 @@ static void CombinedWatchdogTask(void* param) {
         // === HEALTHY: At least one interface active recently ===
         if (min_idle < kWarningThresholdMs) {
             // All good - kick the watchdog
-            WDOG_Refresh(WDOG1);
+            if (g_hw_watchdog_enabled) WDOG_Refresh(WDOG1);
             consecutive_kicks++;
             
             // Log periodic status (every 60 kicks = ~5 minutes)
@@ -944,7 +950,7 @@ static void CombinedWatchdogTask(void* param) {
         // script is bounded by the ctrl-c monitor / main.py timeout.  So we
         // keep kicking, keep the diagnostics (one task snapshot per
         // 10 minutes of idle), and never reset on idleness alone.
-        WDOG_Refresh(WDOG1);
+        if (g_hw_watchdog_enabled) WDOG_Refresh(WDOG1);
         if (now - last_warning_time > 600000u) {
             last_warning_time = now;
             char buf[64];
@@ -968,14 +974,17 @@ static void RecoveryWatchdogTask(void* param) {
     WDOG_GetDefaultConfig(&wdog_config);
     wdog_config.timeoutValue  = (30 * 2) - 1; // 30-second timeout
     wdog_config.enableWdog    = true;
-    wdog_config.workMode.enableWait  = true;
+    wdog_config.workMode.enableWait  = false;  // WDW=0: keep WDOG1 counting in WFI/WAIT (SYS-C3)
     wdog_config.workMode.enableStop  = false;
     wdog_config.workMode.enableDebug = false;
     wdog_config.enableInterrupt      = false;
+#if SENTAI_HW_WDOG
     WDOG_Init(WDOG1, &wdog_config);
+    WDOG_Refresh(WDOG1);
     g_hw_watchdog_enabled = true;
+#endif
     for (;;) {
-        WDOG_Refresh(WDOG1);
+        if (g_hw_watchdog_enabled) WDOG_Refresh(WDOG1);
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
 }
@@ -1406,6 +1415,10 @@ extern "C" void app_main(void* param) {
   extern void sentai_prep_init(void);
   sentai_prep_init();
 
+  // Initialize Flight Recorder per-channel mutexes and state deterministically
+  // at single-threaded boot before any printf/worker threads start (FR-C2).
+  (void)sentai_fr_init();
+
   // Initialize boot logging FIRST (before any printf)
   boot_log_init();
   sentai_boot_stamp(0);   // boot log initialised
@@ -1600,8 +1613,12 @@ extern "C" void app_main(void* param) {
   xTaskCreate([](void*) {
     for (;;) {
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+      if (sentai_storage_mode_active()) continue;
       extern int sentai_usb_drive_set(int on);
+      extern void sentai_safe_boot_clear(void);
       printf("\r\n[btn] User button -> storage mode\r\n");
+      sentai_safe_boot_clear();
+      sentai_fs_prepare_poweroff();
       sentai_usb_drive_set(1);  // never returns (warm reset)
     }
   }, "btn_usb", configMINIMAL_STACK_SIZE * 4, nullptr,
@@ -5546,17 +5563,23 @@ static bool cam_regs_addr_allowed(unsigned a) {
   if (a >= 0x4800 && a <= 0x483F) return false;
   return a <= 0xFFFF;
 }
-extern "C" int sentai_cam_apply_regs_file(int cam_id, const char* path) {
-  if (!g_cam_initialized) return -1;
-  if ((cam_id != 0 && cam_id != 1) || !path || !path[0]) return -2;
+struct CamParsedRegs {
+  uint16_t addrs[256];
+  uint8_t  vals[256];
+  int      count;  // >0 parsed regs, 0 absent/empty, <0 error (-3/-4/-6)
+};
+static CamParsedRegs s_cam_regs_parsed[2] __attribute__((section(".sdram_bss")));
+static uint8_t s_regs_file_buf[4096] __attribute__((section(".sdram_bss")));   // 109 regs ~ 1 KB
+
+// Parse + validate a register file from microSD without touching the sensors.
+static int cam_parse_regs_file(const char* path, CamParsedRegs* out) {
+  out->count = 0;
   if (!FxUserFileExists(path)) return 0;
-  static uint8_t s_regs_buf[4096] __attribute__((section(".sdram_bss")));   // 109 regs ~ 1 KB
-  size_t n = FxUserReadFile(path, s_regs_buf, sizeof(s_regs_buf) - 1);
-  if (n == 0 || n >= sizeof(s_regs_buf) - 1) return -3;
-  s_regs_buf[n] = 0;
-  // Pass 1: parse + validate everything before touching the sensor.
-  uint16_t addrs[256]; uint8_t vals[256]; int count = 0;
-  const char* p = (const char*)s_regs_buf;
+  size_t n = FxUserReadFile(path, s_regs_file_buf, sizeof(s_regs_file_buf) - 1);
+  if (n == 0 || n >= sizeof(s_regs_file_buf) - 1) return -3;
+  s_regs_file_buf[n] = 0;
+  int count = 0;
+  const char* p = (const char*)s_regs_file_buf;
   while (*p) {
     while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
     if (!*p) break;
@@ -5567,40 +5590,115 @@ extern "C" int sentai_cam_apply_regs_file(int cam_id, const char* path) {
     if (e2 == e1 || v > 0xFFul) return -6;
     if (!cam_regs_addr_allowed((unsigned)a)) return -4;
     if (count >= 256) return -6;
-    addrs[count] = (uint16_t)a; vals[count] = (uint8_t)v; ++count;
+    out->addrs[count] = (uint16_t)a;
+    out->vals[count]  = (uint8_t)v;
+    ++count;
     p = e2;
     while (*p && *p != '\n') ++p;   // ignore trailing comment
   }
-  if (count == 0) return 0;
-  // Pass 2: direct SCCB writes in file order.  Group-hold batches (0x3212
-  // 0x03 / 0x13 / 0xA3, 32 registers per group) were tried first: every
-  // register READ BACK correctly, yet the measured colour error of the same
-  // 109-register set was dE76 21.8 / 35.7 against 15.2 / 21.9 when the file
-  // was written directly (camera_modules/out/measure_prod_*; the OV5640 group
-  // write does not take every ISP register of this set).  The set is applied
-  // at init, before any consumer, so a frame carrying a half-applied set does
-  // not matter.
+  out->count = count;
+  return count;
+}
+
+extern "C" int sentai_cam_apply_regs_file(int cam_id, const char* path) {
+  if (!g_cam_initialized) return -1;
+  if ((cam_id != 0 && cam_id != 1) || !path || !path[0]) return -2;
+  static CamParsedRegs s_single_regs __attribute__((section(".sdram_bss")));
+  int count = cam_parse_regs_file(path, &s_single_regs);
+  if (count <= 0) return count;
+  // Direct SCCB writes in file order (OV5640 group-hold skips some ISP regs).
   auto* cam = coralmicro::CameraTask::GetSingleton();
   for (int k = 0; k < count; ++k) {
-    if (!cam->WriteToCam(cam_id, addrs[k], vals[k])) return -5;
+    if (!cam->WriteToCam(cam_id, s_single_regs.addrs[k], s_single_regs.vals[k])) return -5;
   }
   return count;
 }
-// Called at the end of camera init for every detected connector.
-static void cam_apply_module_regs(coralmicro::CameraTask* cam) {
-  if (!FxUserIsMounted()) return;   // Wave-1 wakeup runs before SD mount; Wave 2 reapplies
+
+// Parse /cam/cam0.regs and /cam/cam1.regs from microSD into static buffers
+// (synchronous, ~1 ms, zero I2C traffic).  Returns bitmask of cameras with
+// valid registers ready to write (bit 0 = cam0, bit 1 = cam1).
+extern "C" int sentai_cam_preload_module_regs(void) {
+  s_cam_regs_parsed[0].count = 0;
+  s_cam_regs_parsed[1].count = 0;
+  if (!g_cam_initialized || !FxUserIsMounted()) return 0;
+  auto* cam = coralmicro::CameraTask::GetSingleton();
+  int mask = 0;
   for (int c = 0; c < 2; ++c) {
     if (!(cam->DetectedMask() & (1u << c))) continue;
     char path[20];
     snprintf(path, sizeof(path), "/cam/cam%d.regs", c);
-    int rc = sentai_cam_apply_regs_file(c, path);
+    int rc = cam_parse_regs_file(path, &s_cam_regs_parsed[c]);
     if (rc > 0) {
-      SERR_LOG(SERR_CAM_REGS_APPLIED, ((uint32_t)c << 16) | (uint32_t)rc);
-      printf("[cam] cam%d: %d registers applied from %s\r\n", c, rc, path);
+      mask |= (1 << c);
     } else if (rc < 0) {
+      s_cam_regs_parsed[c].count = 0;
       SERR_LOG(SERR_CAM_REGS_FAIL, ((uint32_t)c << 16) | (uint32_t)(-rc));
       printf("[cam] cam%d: register set %s NOT applied (%d)\r\n", c, path, rc);
     }
+  }
+  return mask;
+}
+
+// Write preloaded /cam/cam*.regs to sensors using concurrent dual-bus I2C
+// (LPI2C1 + LPI2C6 via WriteBothDiff) for overlapping indices, then WriteToCam
+// for any remaining tail.  Does ZERO FileX I/O — safe to run concurrently with
+// SD reads (e.g. Wave-2 Edge TPU model loading).
+extern "C" void sentai_cam_write_preloaded_module_regs(void) {
+  if (!g_cam_initialized) return;
+  auto* cam = coralmicro::CameraTask::GetSingleton();
+  const int n0 = s_cam_regs_parsed[0].count;
+  const int n1 = s_cam_regs_parsed[1].count;
+  if (n0 <= 0 && n1 <= 0) return;
+
+  bool ok0 = (n0 > 0);
+  bool ok1 = (n1 > 0);
+  int common = (n0 > 0 && n1 > 0) ? ((n0 < n1) ? n0 : n1) : 0;
+
+  for (int k = 0; k < common; ++k) {
+    if (!cam->WriteBothDiff(s_cam_regs_parsed[0].addrs[k], s_cam_regs_parsed[0].vals[k],
+                            s_cam_regs_parsed[1].addrs[k], s_cam_regs_parsed[1].vals[k])) {
+      ok0 = false;
+      ok1 = false;
+      break;
+    }
+  }
+  if (ok0) {
+    for (int k = common; k < n0; ++k) {
+      if (!cam->WriteToCam(0, s_cam_regs_parsed[0].addrs[k], s_cam_regs_parsed[0].vals[k])) {
+        ok0 = false;
+        break;
+      }
+    }
+  }
+  if (ok1) {
+    for (int k = common; k < n1; ++k) {
+      if (!cam->WriteToCam(1, s_cam_regs_parsed[1].addrs[k], s_cam_regs_parsed[1].vals[k])) {
+        ok1 = false;
+        break;
+      }
+    }
+  }
+
+  for (int c = 0; c < 2; ++c) {
+    const int n = s_cam_regs_parsed[c].count;
+    if (n <= 0) continue;
+    const bool ok = (c == 0) ? ok0 : ok1;
+    if (ok) {
+      SERR_LOG(SERR_CAM_REGS_APPLIED, ((uint32_t)c << 16) | (uint32_t)n);
+      printf("[cam] cam%d: %d registers applied from /cam/cam%d.regs\r\n", c, n, c);
+    } else {
+      SERR_LOG(SERR_CAM_REGS_FAIL, ((uint32_t)c << 16) | 5u);
+      printf("[cam] cam%d: register set /cam/cam%d.regs NOT applied (-5)\r\n", c, c);
+    }
+  }
+}
+
+// Called at the end of camera init for every detected connector.
+static void cam_apply_module_regs(coralmicro::CameraTask* cam) {
+  (void)cam;
+  if (!FxUserIsMounted()) return;   // Wave-1 wakeup runs before SD mount; Wave 2 reapplies
+  if (sentai_cam_preload_module_regs() != 0) {
+    sentai_cam_write_preloaded_module_regs();
   }
 }
 

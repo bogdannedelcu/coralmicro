@@ -26,7 +26,8 @@ extern "C" int sentai_power_arm_motion(int mg);
 extern "C" int sentai_power_arm_sound(int db);
 extern "C" int sentai_power_motion_latched(void);
 extern "C" void sentai_fs_prepare_poweroff(void);   // sentai_runtime.cc
-extern "C" int sentai_detection_stop(void);          // detection_task.cc
+extern "C" void sentai_safe_boot_clear(void);       // micropython_task.c
+extern "C" int sentai_detection_stop(void);         // detection_task.cc
 extern "C" void sentai_boot_stamp_at(int i, uint32_t tick);   // defined below
 
 namespace {
@@ -243,7 +244,7 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
       rc = kPwrAlarm;
     } else {
       uint32_t alarm_s = (wake_s == 0) ? kMaxSleepS : wake_s;
-      if (alarm_s < 2u) alarm_s = 2u;
+      if (alarm_s < 4u) alarm_s = 4u;
       if (!arm_alarm(alarm_s)) rc = kPwrAlarm; else armed |= kArmRtc;
     }
   }
@@ -267,11 +268,15 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
   // ---- point of no return: from here the function ends in a power-off or in a reset ----
   SERR_LOG(SERR_SYS_PWR_OFF, armed);
   (void)sentai_detection_stop();   // status not needed: stopped or never started, both are fine here
+  // SYS-C1: a /main.py that intentionally enters power_off() never returns to
+  // micropython_repl_task's post-run clear; clear /log/.boot_pending here so
+  // planned sleep-wake cycles do not trip 3-strike SAFE MODE.
+  sentai_safe_boot_clear();
   // OP-S10-W27: persist live peripheral config to microSD (write-on-change) BEFORE
   // dismounting the card, and pack the 12-bit fast camera hint into LPGPR0.
   const uint32_t sleep_hint = persist ? sentai_sleep_save_before_poweroff(/*dry=*/0) : 0u;
   (void)lpgpr0_write(kMagic | kFastBoot | armed | sleep_hint);
-  sentai_fs_prepare_poweroff();    // boot log flushed, card dismounted and marked clean
+  sentai_fs_prepare_poweroff();    // FR stopped, boot log flushed, card dismounted and marked clean
   const bool pins_ok = quiesce_snvs_pins();
   vTaskDelay(pdMS_TO_TICKS(300));  // console drains, SNVS_00 pad settles
   GPIO13->ISR = 0xFFFFFFFFu;
@@ -282,11 +287,14 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
   // A wake that arrived during the teardown (GPIO13 edge or SRTC alarm expiry
   // while flushing/unmounting SD) would be missed once rails drop: treat it as
   // an immediate wake (controlled reset; the next boot reports the reason from
-  // LPGPR0, audit C3).
+  // LPGPR0, audit C3 / SYS-C2).  Require >= 2 s margin before TOP so the alarm
+  // cannot fire during LPCR sync + PMIC ramp-down.
   uint32_t now_before_off = 0;
   const bool srtc_ok = srtc_now_s_checked(&now_before_off);
+  const uint32_t armed_tar = SNVS->LPTAR;
   const bool rtc_expired = !srtc_ok ||
-                           (now_before_off >= SNVS->LPTAR) ||
+                           (armed_tar <= now_before_off) ||
+                           ((armed_tar - now_before_off) < 2u) ||
                            ((SNVS->LPSR & SNVS_LPSR_LPTA_MASK) != 0u);
   const bool wake_pending = rtc_expired ||
                             (pin_armed && !(GPIO13->PSR & kWakeupPinMask));

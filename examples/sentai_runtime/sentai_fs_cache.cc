@@ -70,6 +70,8 @@ extern "C" int sentai_fs_cache_write(const uint8_t* data, int size) {
     if (!s_open) return -3;
     if (size < 0) return -1;
     size_t want = (size_t)size;
+    if (want == 0) return 0;
+    if (!data) return -1;
     size_t free_room = (s_len < kCacheBufSize) ? (kCacheBufSize - s_len) : 0;
     if (want > free_room) {
         s_dropped += (want - free_room);
@@ -90,7 +92,7 @@ extern "C" int sentai_fs_cache_save(void) {
     if (!s_open) return -3;
     if (s_len == 0) return 0;
     int rc = FxUserWriteFile(s_path, s_buf, s_len);
-    return (rc < 0) ? rc : (int)s_len;
+    return (rc == 1) ? (int)s_len : -5;
 }
 
 extern "C" int sentai_fs_cache_len(void) {

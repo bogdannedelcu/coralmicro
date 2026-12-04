@@ -38,6 +38,8 @@ int  sentai_cam_get_packed420(void);
 void sentai_camera_set_yuv_mode(int on);
 int  sentai_camera_get_yuv_mode(void);
 void sentai_cam_reapply_module_regs(void);
+int  sentai_cam_preload_module_regs(void);
+void sentai_cam_write_preloaded_module_regs(void);
 extern volatile uint32_t g_runtime_fps;
 
 // Edge TPU state & control (sentai_runtime.cc, sentai_slow_bridge.cc).
@@ -96,6 +98,22 @@ volatile int      s_wave1_done    = 0;
 volatile int      s_wave1_cam_rc  = -99;
 TaskHandle_t      s_wave1_task    = nullptr;
 SemaphoreHandle_t s_wave1_sem     = nullptr;
+
+// Wave-2 static helper task for concurrent dual-bus /cam/cam*.regs I2C writes
+// (overlapped with TPU model loading; SD parsing completes BEFORE launch so
+// there is zero FileX mutex contention).
+static constexpr uint32_t kRegsTaskStackWords = 1024u;
+static StaticTask_t      s_regs_tcb;
+static StackType_t       s_regs_stack[kRegsTaskStackWords] __attribute__((section(".sdram_bss,\"aw\",%nobits @")));
+static StaticSemaphore_t s_regs_sem_buf;
+static SemaphoreHandle_t s_regs_sem = nullptr;
+
+void wave2_regs_task(void* arg) {
+  (void)arg;
+  sentai_cam_write_preloaded_module_regs();
+  if (s_regs_sem) xSemaphoreGive(s_regs_sem);
+  vTaskDelete(nullptr);
+}
 
 // Result summary exposed via sentai.sys.sleep_restored() and SLEEP_RESTORED.
 sentai_sleep_restored_t s_restored = {};
@@ -340,31 +358,41 @@ extern "C" void sentai_sleep_start_wave1(void) {
   }
 }
 
-extern "C" void sentai_sleep_wait_camera(uint32_t timeout_ms) {
-  if (!s_wave1_running || s_wave1_done) return;
+extern "C" int sentai_sleep_wait_camera(uint32_t timeout_ms) {
+  if (!s_wave1_running || s_wave1_done) return 1;
   // Never deadlock if Wave 1 itself calls camera setters/init.
-  if (s_wave1_task != nullptr && xTaskGetCurrentTaskHandle() == s_wave1_task) return;
+  if (s_wave1_task != nullptr && xTaskGetCurrentTaskHandle() == s_wave1_task) return 1;
   if (s_wave1_sem) {
     if (xSemaphoreTake(s_wave1_sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
       xSemaphoreGive(s_wave1_sem);  // keep signalled for any subsequent waiters
-      return;
+      return 1;
     }
+    return (s_wave1_done || !s_wave1_running) ? 1 : 0;
+  } else {
+    // Fallback bounded poll if semaphore wasn't created.
+    for (uint32_t waited = 0; s_wave1_running && !s_wave1_done && waited < timeout_ms; waited += 5u) {
+      vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    return (s_wave1_done || !s_wave1_running) ? 1 : 0;
   }
-  // Fallback bounded poll if semaphore wasn't created.
-  for (uint32_t waited = 0; s_wave1_running && !s_wave1_done && waited < timeout_ms; waited += 5u) {
-    vTaskDelay(pdMS_TO_TICKS(5));
-  }
+}
+
+static bool read_and_validate_snapshot(const char* path, sentai_sleep_state_t* out) {
+  if (!FxUserFileExists(path)) return false;
+  sentai_sleep_state_t tmp{};
+  const size_t got = FxUserReadFile(path, reinterpret_cast<uint8_t*>(&tmp), sizeof(tmp));
+  if (got != sizeof(tmp)) return false;
+  if (!validate_state(&tmp)) return false;
+  *out = tmp;
+  return true;
 }
 
 extern "C" int sentai_sleep_read_persisted(sentai_sleep_state_t* out) {
   if (!out || !FxUserIsMounted()) return 0;
-  if (!FxUserFileExists(kSleepPath)) return 0;
-  sentai_sleep_state_t tmp{};
-  const size_t got = FxUserReadFile(kSleepPath, reinterpret_cast<uint8_t*>(&tmp), sizeof(tmp));
-  if (got != sizeof(tmp)) return 0;
-  if (!validate_state(&tmp)) return 0;
-  *out = tmp;
-  return 1;
+  if (read_and_validate_snapshot(kSleepPath, out)) return 1;
+  // Fallback to kSleepTmp if power dropped between Remove(kSleepPath) and Rename(kSleepTmp).
+  if (read_and_validate_snapshot(kSleepTmp, out)) return 1;
+  return 0;
 }
 
 extern "C" void sentai_sleep_run_wave2(void) {
@@ -372,7 +400,11 @@ extern "C" void sentai_sleep_run_wave2(void) {
 
   const uint32_t t0_us = vPortGetRunTimeCounterValue();
   // Ensure Wave-1 camera task (usually already finished at ~501 ms) has completed.
-  sentai_sleep_wait_camera(5000u);
+  const bool wave1_cam_done = (sentai_sleep_wait_camera(5000u) != 0);
+  if (!wave1_cam_done) {
+    SERR_LOG(SERR_SYS_SLEEP_RESTORE_FAIL, (2u << 8) | 0xFEu);
+    printf("[sleep] wave2: Wave-1 camera wait timed out; skipping camera ops\r\n");
+  }
 
   sentai_sleep_state_t snap{};
   if (!sentai_sleep_read_persisted(&snap)) {
@@ -392,8 +424,14 @@ extern "C" void sentai_sleep_run_wave2(void) {
   s_restored.crc_ok = 1;
   s_restored.from_sd = 1;
 
-  // 1. Camera post-SD finalization (or fallback init if Wave 1 wasn't launched).
-  if (snap.cam_initialized) {
+  // 1. Camera post-SD preparation.
+  // When Wave 1 already brought the sensors up before SD mounted, parse
+  // /cam/cam0.regs and /cam/cam1.regs synchronously (~1 ms, zero contention)
+  // and launch the pure-I2C "slp_regs" task so dual-bus SCCB writes (~125 ms)
+  // overlap in parallel with TPU model loads from SD!
+  bool regs_async = false;
+  bool regs_join_ok = true;
+  if (wave1_cam_done && snap.cam_initialized) {
     if (!sentai_cam_is_initialized()) {
       (void)sentai_cam_set_hw(snap.cam_hw_w, snap.cam_hw_h);
       sentai_camera_set_yuv_mode(snap.cam_yuv_mode);
@@ -407,24 +445,28 @@ extern "C" void sentai_sleep_run_wave2(void) {
         SERR_LOG(SERR_SYS_SLEEP_RESTORE_FAIL, (2u << 8) | (uint32_t)(rc < 0 ? -rc : rc));
       }
     } else {
-      // Wave 1 ran before SD mounted: apply /cam/cam0.regs and /cam/cam1.regs now.
-      if (snap.cam_streaming) sentai_cam_reapply_module_regs();
       s_restored.camera_ok = 1;
-    }
-    if (sentai_cam_is_initialized()) {
-      if (snap.cam_out_w > 0 && snap.cam_out_h > 0) {
-        (void)sentai_cam_set_res(snap.cam_out_w, snap.cam_out_h);
-      }
-      if (snap.cam_ratio_a <= 1000u && snap.cam_ratio_b <= 1000u) {
-        (void)sentai_cam_ratio_set(snap.cam_ratio_a, snap.cam_ratio_b);
-      }
-      if (snap.cam_active_id <= 1u && sentai_cam_current_id() != (int)snap.cam_active_id) {
-        (void)sentai_cam_switch(snap.cam_active_id);
+      if (snap.cam_streaming) {
+        const int preload_mask = sentai_cam_preload_module_regs();
+        if (preload_mask != 0) {
+          if (!s_regs_sem) {
+            s_regs_sem = xSemaphoreCreateBinaryStatic(&s_regs_sem_buf);
+          }
+          while (xSemaphoreTake(s_regs_sem, 0) == pdTRUE) {}
+          TaskHandle_t h = xTaskCreateStatic(
+              wave2_regs_task, "slp_regs", kRegsTaskStackWords, nullptr,
+              tskIDLE_PRIORITY + 2, s_regs_stack, &s_regs_tcb);
+          if (h != nullptr) {
+            regs_async = true;
+          } else {
+            sentai_cam_write_preloaded_module_regs();
+          }
+        }
       }
     }
   }
 
-  // 2. Lightweight local state: verbose (default 1), LED, IMU tap, USB HTTP.
+  // 2. Lightweight local state: verbose (default 1), LED, IMU tap (I2C5), USB HTTP.
   sentai_verbose_set(snap.sys_verbose ? 1 : 0);
   s_restored.verbose = snap.sys_verbose ? 1 : 0;
   if (snap.io_led_on) {
@@ -456,29 +498,58 @@ extern "C" void sentai_sleep_run_wave2(void) {
   const bool need_tpu = (snap.tpu_slots_mask != 0u) || (snap.tpu_mode != s_restored.tpu_mode);
   if (need_tpu) {
     // coralmicro::Main() opens the Edge TPU concurrently (usually done at ~716 ms).
-    (void)sentai_tpu_wait_open_done(3000u);
-    if (snap.tpu_mode <= 3u && snap.tpu_mode != (uint8_t)sentai_tpu_get_mode()) {
-      int mrc = sentai_tpu_set_mode(snap.tpu_mode);
-      if (mrc == 0) {
-        s_restored.tpu_mode = snap.tpu_mode;
-      } else {
-        SERR_LOG(SERR_SYS_SLEEP_RESTORE_FAIL, (3u << 8) | 0x80u | (uint32_t)(mrc < 0 ? -mrc : mrc));
+    if (sentai_tpu_wait_open_done(3000u) == 0) {
+      SERR_LOG(SERR_SYS_SLEEP_RESTORE_FAIL, (3u << 8) | 0xFEu);
+      printf("[sleep] wave2: TPU open wait timed out; skipping TPU ops\r\n");
+    } else {
+      if (snap.tpu_mode <= 3u && snap.tpu_mode != (uint8_t)sentai_tpu_get_mode()) {
+        int mrc = sentai_tpu_set_mode(snap.tpu_mode);
+        if (mrc == 0) {
+          s_restored.tpu_mode = snap.tpu_mode;
+        } else {
+          SERR_LOG(SERR_SYS_SLEEP_RESTORE_FAIL, (3u << 8) | 0x80u | (uint32_t)(mrc < 0 ? -mrc : mrc));
+        }
+      }
+      for (int slot = 0; slot < SENTAI_SLEEP_TPU_SLOTS; ++slot) {
+        if (!(snap.tpu_slots_mask & (1u << slot))) continue;
+        char path[SENTAI_SLEEP_PATH_MAX];
+        memcpy(path, snap.tpu_slot_path[slot], sizeof(path));
+        path[SENTAI_SLEEP_PATH_MAX - 1] = '\0';
+        if (path[0] == '\0') continue;
+        int rc = sentai_load_model_slot(slot, path);
+        if (rc == 0) {
+          s_restored.tpu_slots_mask |= (uint8_t)(1u << slot);
+        } else {
+          SERR_LOG(SERR_SYS_SLEEP_RESTORE_FAIL,
+                   (3u << 8) | ((uint32_t)slot << 4) | (uint32_t)((rc < 0 ? -rc : rc) & 0x0Fu));
+          printf("[sleep] wave2 tpu slot %d load(%s) failed: %d\r\n", slot, path, rc);
+        }
       }
     }
-    for (int slot = 0; slot < SENTAI_SLEEP_TPU_SLOTS; ++slot) {
-      if (!(snap.tpu_slots_mask & (1u << slot))) continue;
-      char path[SENTAI_SLEEP_PATH_MAX];
-      memcpy(path, snap.tpu_slot_path[slot], sizeof(path));
-      path[SENTAI_SLEEP_PATH_MAX - 1] = '\0';
-      if (path[0] == '\0') continue;
-      int rc = sentai_load_model_slot(slot, path);
-      if (rc == 0) {
-        s_restored.tpu_slots_mask |= (uint8_t)(1u << slot);
-      } else {
-        SERR_LOG(SERR_SYS_SLEEP_RESTORE_FAIL,
-                 (3u << 8) | ((uint32_t)slot << 4) | (uint32_t)((rc < 0 ? -rc : rc) & 0x0Fu));
-        printf("[sleep] wave2 tpu slot %d load(%s) failed: %d\r\n", slot, path, rc);
-      }
+  }
+
+  // 5. Join async "slp_regs" task (bounded) BEFORE sentai_cam_switch() and Wave-2 exit.
+  if (regs_async) {
+    if (xSemaphoreTake(s_regs_sem, pdMS_TO_TICKS(3000u)) != pdTRUE) {
+      regs_join_ok = false;
+      SERR_LOG(SERR_SYS_SLEEP_RESTORE_FAIL, (2u << 8) | 0xFDu);
+      printf("[sleep] wave2: slp_regs join timed out\r\n");
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(2));  // let slp_regs finish vTaskDelete(nullptr)
+    }
+  }
+
+  // 6. Camera post-regs finalization (resolution, ratio, active camera switch).
+  if (wave1_cam_done && snap.cam_initialized && sentai_cam_is_initialized()) {
+    if (snap.cam_out_w > 0 && snap.cam_out_h > 0) {
+      (void)sentai_cam_set_res(snap.cam_out_w, snap.cam_out_h);
+    }
+    if (snap.cam_ratio_a <= 1000u && snap.cam_ratio_b <= 1000u) {
+      (void)sentai_cam_ratio_set(snap.cam_ratio_a, snap.cam_ratio_b);
+    }
+    if (regs_join_ok && snap.cam_active_id <= 1u &&
+        sentai_cam_current_id() != (int)snap.cam_active_id) {
+      (void)sentai_cam_switch(snap.cam_active_id);
     }
   }
 
@@ -609,9 +680,8 @@ extern "C" uint32_t sentai_sleep_save_before_poweroff(int dry) {
 
   if (!FxUserIsMounted()) {
     SERR_LOG(SERR_SYS_SLEEP_SAVE_FAIL, 1u);
-    printf("[sleep] SD not mounted; only LP camera hint (0x%04lX) saved\r\n",
-           (unsigned long)hint);
-    return hint;
+    printf("[sleep] SD not mounted; clearing restore bit so Wave 2 cannot load stale state\r\n");
+    return 0u;
   }
 
   // Lazy-load existing SD snapshot once on cold boot so write-on-change skips
@@ -631,26 +701,32 @@ extern "C" uint32_t sentai_sleep_save_before_poweroff(int dry) {
   }
 
   // Atomic save on microSD (FileX fault-tolerant journal): mkdir -> write tmp -> sync -> rename -> sync.
+  // On any failure, return 0u (clear SENTAI_LPGPR_RESTORE_BIT) so Wave 2 never
+  // restores a stale snapshot from an earlier sleep (SYS-H0).
   if (!FxUserDirExists(kSleepDir) && !FxUserMakeDir(kSleepDir)) {
     SERR_LOG(SERR_SYS_SLEEP_SAVE_FAIL, 2u);
-    return hint;
+    return 0u;
   }
   if (!FxUserWriteFile(kSleepTmp, reinterpret_cast<const uint8_t*>(&snap), sizeof(snap))) {
     SERR_LOG(SERR_SYS_SLEEP_SAVE_FAIL, 3u);
-    return hint;
+    return 0u;
   }
   if (!FxUserSync()) {
     SERR_LOG(SERR_SYS_SLEEP_SAVE_FAIL, 4u);
-    return hint;
+    return 0u;
   }
+  s_cached_valid = false;
   if (FxUserFileExists(kSleepPath)) {
     (void)FxUserRemove(kSleepPath);
   }
   if (FxUserRename(kSleepTmp, kSleepPath) != 0) {
     SERR_LOG(SERR_SYS_SLEEP_SAVE_FAIL, 5u);
-    return hint;
+    return 0u;
   }
-  (void)FxUserSync();
+  if (!FxUserSync()) {
+    SERR_LOG(SERR_SYS_SLEEP_SAVE_FAIL, 6u);
+    return 0u;
+  }
 
   s_cached_state = snap;
   s_cached_valid = true;
