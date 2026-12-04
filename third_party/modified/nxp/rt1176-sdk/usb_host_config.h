@@ -24,6 +24,11 @@
  */
 #define USB_HOST_CONFIG_EHCI (1U)
 
+/* OP-S10-W27-T5: EHCI connect debounce (SDK patch 0011 makes it overridable).  The Edge TPU is the
+ * only device on this host port and is soldered to the board: no connector to bounce.  The SDK value
+ * of 101 ms is spent twice per bring-up (DFU device, then the runtime device). */
+#define USB_HOST_EHCI_PORT_CONNECT_DEBOUNCE_DELAY (10U)
+
 /*!
  * @brief host ohci instance count, meantime it indicates ohci enable or disable.
  *        - if 0, host ohci driver is disable.

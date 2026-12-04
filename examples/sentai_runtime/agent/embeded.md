@@ -461,11 +461,12 @@ authoritative agent doc (`agent/agent.md`) for the full chronology.
   is set unless `LPCR.GPR_Z_DIS` is set; the SRTC keeps counting through
   the power-down and is the boot stopwatch.  `ENABLE_TEMP_SENSOR` must
   stay 1 or the wake ignores the alarm.
-- **Vendor files carried as modified copies** (not patch files):
-  `third_party/modified/filex/fx_fault_tolerant_enable.c` and
-  `third_party/modified/nxp/rt1176-sdk/fsl_flexspi_nand_flash.c`, each
-  with its upstream path and pinned commit in the header.  Re-derive
-  them when the submodule moves.
+- **W27 vendor changes are patches** like the rest: SDK `0010` (SPI NAND
+  quad read) and `0011` (EHCI connect debounce overridable) under
+  `patches/coralmicro-rt1176-sdk/`, FileX `0001` (clean-volume FSINFO)
+  under `patches/filex/`; `apply_sdk_patches.sh` applies all three
+  submodules at configure.  Patch numbers are not reused (0008/0009
+  stay empty).
 - **Read this file and the repo `CLAUDE.md` before the first edit of
   a session.**  The W27 sprint did not, and section 2 / 7 / 10 violations
   reached the remote before they were found (agent.md §15, PWR-7).

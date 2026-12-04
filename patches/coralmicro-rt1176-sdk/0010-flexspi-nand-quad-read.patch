@@ -1,0 +1,54 @@
+diff --git a/components/flash/nand/flexspi/fsl_flexspi_nand_flash.c b/components/flash/nand/flexspi/fsl_flexspi_nand_flash.c
+index 144f96ba..245704c4 100644
+--- a/components/flash/nand/flexspi/fsl_flexspi_nand_flash.c
++++ b/components/flash/nand/flexspi/fsl_flexspi_nand_flash.c
+@@ -140,6 +140,19 @@ status_t flexspi_nand_unlock_all_blocks(FLEXSPI_Type *base, flexspi_port_t port)
+ }
+ 
+ /* Initialize NAND Flash device */
++/* SentAI patch 0010 (OP-S10-W27-T3 / EXP-s279, 2026-12-03) -- differences from the upstream SDK file:
++ * a second read-from-cache sequence on four data lines (0x6B, 8 dummy clocks) in LUT slot 13 and a
++ * switch between it and the upstream single-line 0x03 sequence.  The single-line read at the 24 MHz
++ * FlexSPI1 clock is 3 MB/s: 460 ms to load the 1.4 MB application at every boot.
++ * Default = upstream behaviour; libs/nxp/rt1176-sdk/board_hardware.c turns the quad read on only
++ * after reading the same page both ways and getting identical data. */
++#define NAND_CMD_LUT_SEQ_IDX_READCACHE_QUAD 13
++static uint8_t s_read_cache_seq = NAND_CMD_LUT_SEQ_IDX_READCACHE;
++void Nand_Flash_Set_Quad_Read(bool enable)
++{
++    s_read_cache_seq = enable ? NAND_CMD_LUT_SEQ_IDX_READCACHE_QUAD : NAND_CMD_LUT_SEQ_IDX_READCACHE;
++}
++
+ status_t Nand_Flash_Init(nand_config_t *config, nand_handle_t *handle)
+ {
+     assert(config);
+@@ -163,6 +176,11 @@ status_t Nand_Flash_Init(nand_config_t *config, nand_handle_t *handle)
+ 
+     /* Fill default look up table */
+     memset(memConfig->lookupTable, 0, sizeof(memConfig->lookupTable));
++    /* Read Cache 4X (SentAI): command and column address on one line, 8 dummy clocks, data on four. */
++    memConfig->lookupTable[4 * NAND_CMD_LUT_SEQ_IDX_READCACHE_QUAD] =
++        FLEXSPI_LUT_SEQ(kFLEXSPI_Command_SDR, kFLEXSPI_1PAD, 0x6B, kFLEXSPI_Command_CADDR_SDR, kFLEXSPI_1PAD, 0x10);
++    memConfig->lookupTable[4 * NAND_CMD_LUT_SEQ_IDX_READCACHE_QUAD + 1] =
++        FLEXSPI_LUT_SEQ(kFLEXSPI_Command_DUMMY_SDR, kFLEXSPI_4PAD, 0x08, kFLEXSPI_Command_READ_SDR, kFLEXSPI_4PAD, 0x80);
+     /* Read Cache 1X */
+     memConfig->lookupTable[4 * NAND_CMD_LUT_SEQ_IDX_READCACHE] =
+         FLEXSPI_LUT_SEQ(kFLEXSPI_Command_SDR, kFLEXSPI_1PAD, 0x03, kFLEXSPI_Command_CADDR_SDR, kFLEXSPI_1PAD, 0x10),
+@@ -268,7 +286,7 @@ status_t Nand_Flash_Read_Page(nand_handle_t *handle, uint32_t pageIndex, uint8_t
+     flashXfer.port          = port;
+     flashXfer.cmdType       = kFLEXSPI_Read;
+     flashXfer.SeqNumber     = 1;
+-    flashXfer.seqIndex      = NAND_CMD_LUT_SEQ_IDX_READCACHE;
++    flashXfer.seqIndex      = s_read_cache_seq;
+     flashXfer.data          = (uint32_t *)buffer;
+     flashXfer.dataSize      = length;
+ 
+@@ -330,7 +348,7 @@ status_t Nand_Flash_Read_Page_Partial(
+     flashXfer.port          = port;
+     flashXfer.cmdType       = kFLEXSPI_Read;
+     flashXfer.SeqNumber     = 1;
+-    flashXfer.seqIndex      = NAND_CMD_LUT_SEQ_IDX_READCACHE;
++    flashXfer.seqIndex      = s_read_cache_seq;
+     flashXfer.data          = (uint32_t *)buffer;
+     flashXfer.dataSize      = length;
+ 

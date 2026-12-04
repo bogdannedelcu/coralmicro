@@ -67,11 +67,10 @@ reached the system resets within 2 s; it never stays half torn down.
 
 ## 6. SOUP impact (s.6.2)
 
-Two vendor files are carried as modified copies under `third_party/modified/`, each with a header that
-names the upstream file, the pinned upstream commit and the single change:
-`filex/fx_fault_tolerant_enable.c` (eclipse-threadx/filex bb6e295) and
-`nxp/rt1176-sdk/fsl_flexspi_nand_flash.c` (rt1176-sdk c1e45c83). They are not patch files under
-`patches/`; on a submodule update they must be re-derived by hand. Residual risk, accepted for now.
+Three idempotent patches, applied at configure by `scripts/apply_sdk_patches.sh`, each documented in
+the README of its patch directory: `patches/coralmicro-rt1176-sdk/0010-flexspi-nand-quad-read.patch`,
+`0011-ehci-connect-debounce-overridable.patch`, `patches/filex/0001-fault-tolerant-enable-trust-clean-fsinfo.patch`
+(submodules pinned at rt1176-sdk c1e45c83 and filex bb6e295).  No new SOUP component.
 
 ## 7. Residual risks and what is not covered
 

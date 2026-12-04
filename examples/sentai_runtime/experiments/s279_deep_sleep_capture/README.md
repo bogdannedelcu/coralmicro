@@ -208,6 +208,31 @@ on its own in the one case it was needed (1823).
   `USB_HOST_EHCI_PORT_CONNECT_DEBOUNCE_DELAY` = 101 ms per attach (SDK `usb_host_ehci.h`).  How the
   291 ms and the 765 ms split between the TPU itself and the host stack is not measured yet.
 
+### Edge TPU bring-up: where the time is, and 1465 → 1201 ms (builds 1830–1831, OP-S10-W27-T5)
+
+Host port state (`USB_OTG2 PORTSC1.CCS`) sampled every 2 ms in the OpenDevice wait loop (the loop is
+starved while the EHCI debounce busy-waits, so "connect" and "attached" land together; the host share
+is the known 101 ms debounce + 11 ms port reset):
+
+| phase | 1830 | who |
+|---|---:|---|
+| reset released → TPU ROM on the bus | ~175 ms | Edge TPU |
+| debounce + reset + enumeration (DFU device) | ~115 ms | host stack |
+| firmware download / read-back verify | 23 / 22 ms | ours |
+| TPU detaches after DFU | 57 ms | Edge TPU |
+| TPU firmware boots and reconnects | ~590–613 ms | Edge TPU |
+| debounce + reset + enumeration (runtime device) | ~115 ms | host stack |
+
+Changes on 1831: rail on right after `GpioInit` in `main()` and reset released after the USB stacks are
+up (`sentai_early_tpu_power`, weak hook, no waiting); EHCI connect debounce 101 → 10 ms (SDK patch
+0011 + `usb_host_config.h`).  TPU usable 1465 → **1201 ms** after loader start; `tpu.load` + invoke
+(44 / 22 ms) unchanged.  The read-back verify is kept.  About 790 ms is the TPU's own boot.
+
+The two modified vendor copies became patches (rule 6.2): `patches/coralmicro-rt1176-sdk/0010` (NAND
+quad read), `0011` (debounce), `patches/filex/0001` (clean-volume FSINFO).  `apply_sdk_patches.sh`
+reports `0001-ov5640-vga-30fps-pclkperiod.patch` as "does not apply cleanly"; that patch touches a file
+none of these do, so the failure predates them.  Not investigated.
+
 ## iter1–3: SNVS deep power-down (L3) — did not stay off (cause found later, see RESULT)
 
 Same register sequence as `examples/camera_streaming_http` `shutdown_system()`: SRTC on, LPTAR = now+N,

@@ -44,11 +44,14 @@ constexpr char kKeyExecutable[] = "4";
 // the symbol address.  0 OpenDevice entered, 1 rail on + reset released, 2 DFU device attached,
 // 3 firmware download finished, 4 read-back verify finished, 5 DFU complete, 6 runtime device
 // attached, 7 USB instance published, 8 OpenDevice saw the instance, 9 driver initialised.
+// 10 / 11 / 12: host port (USB_OTG2 PORTSC1.CCS) first connect, disconnect after the DFU detach,
+// second connect -- sampled every 2 ms in the OpenDevice wait loop, so the device's own boot time can
+// be told apart from the host stack's debounce and enumeration.
 extern "C" {
-uint32_t g_tpu_boot_ticks[10];
+uint32_t g_tpu_boot_ticks[13];
 void sentai_tpu_boot_tick(int i) {
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
-  if (i >= 0 && i < 10) g_tpu_boot_ticks[i] = SNVS->LPSRTCLR;
+  if (i >= 0 && i < 13) g_tpu_boot_ticks[i] = SNVS->LPSRTCLR;
 #else
   (void)i;
 #endif
@@ -120,7 +123,18 @@ std::shared_ptr<EdgeTpuContext> EdgeTpuManager::OpenDevice(
   // number of times on nullptr (sentai_load_model).
   // Polled every 2 ms: with the old 100 ms step the TPU sat ready for 102 ms before this loop
   // noticed (EXP-s279, tpu_timeline build 1826).
+#if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
+  int port_phase = 0;   // 0 waiting for the first connect, 1 connected (DFU), 2 disconnected, 3 reconnected
+#endif
   for (int waited_ms = 0; !usb_instance_; waited_ms += 2) {
+#if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
+    {
+      const bool connected = (USB_OTG2->PORTSC1 & USBHS_PORTSC1_CCS_MASK) != 0u;
+      if (port_phase == 0 && connected)       { sentai_tpu_boot_tick(10); port_phase = 1; }
+      else if (port_phase == 1 && !connected) { sentai_tpu_boot_tick(11); port_phase = 2; }
+      else if (port_phase == 2 && connected)  { sentai_tpu_boot_tick(12); port_phase = 3; }
+    }
+#endif
     if (usb_error_) {
       printf("%s: Error encountered while bringing up the tpu\r\n", __func__);
       usb_error_ = false;  // Reset error.

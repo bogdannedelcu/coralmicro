@@ -1,0 +1,27 @@
+diff --git a/common/src/fx_fault_tolerant_enable.c b/common/src/fx_fault_tolerant_enable.c
+index 21b4d1e..c48b3e4 100644
+--- a/common/src/fx_fault_tolerant_enable.c
++++ b/common/src/fx_fault_tolerant_enable.c
+@@ -79,6 +79,13 @@
+ /*    Application Code                                                    */
+ /*                                                                        */
+ /**************************************************************************/
++/* SentAI patch filex/0001 (OP-S10-W27-T4 / EXP-s279, 2026-12-03) -- the only difference from upstream:
++   when the caller knows the volume was closed cleanly (FAT32 ClnShut bit, see libs/base/fx_user_fs.cc)
++   the FSINFO free-cluster count read by fx_media_open is trusted and the full scan of the first FAT
++   below is skipped.  On the 64 GB card that scan is 7.8 MB per mount (0.48 s with 128 KB reads,
++   1.17 s with the old 4 KB cache).  0 (default) = upstream behaviour.  */
++UINT  _fx_user_trust_fsinfo = 0;
++
+ UINT  _fx_fault_tolerant_enable(FX_MEDIA *media_ptr, VOID *memory_buffer, UINT memory_size)
+ {
+ ULONG                         start_cluster;
+@@ -126,7 +133,7 @@ ULONG                         bytes_per_cluster;
+     }
+ 
+ 
+-    if (media_ptr -> fx_media_FAT32_additional_info_sector)
++    if (media_ptr -> fx_media_FAT32_additional_info_sector && !_fx_user_trust_fsinfo)
+     {
+ 
+         /* A 32-bit FAT is present. Read directly into the logical sector

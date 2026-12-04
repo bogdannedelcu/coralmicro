@@ -2,6 +2,7 @@
 # apply_sdk_patches.sh — apply the sentai patches sitting in
 #   patches/coralmicro-rt1176-sdk/   onto   third_party/nxp/rt1176-sdk/
 #   patches/micropython/             onto   third_party/micropython/
+#   patches/filex/                   onto   third_party/eclipse-threadx/filex/
 #
 # Idempotent: uses `git apply --check` before applying; skips patches
 # that are already present.  Fails loud if a patch fails to apply
@@ -27,6 +28,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TARGETS=(
     "coralmicro-rt1176-sdk:third_party/nxp/rt1176-sdk"
     "micropython:third_party/micropython"
+    "filex:third_party/eclipse-threadx/filex"
 )
 
 shopt -s nullglob

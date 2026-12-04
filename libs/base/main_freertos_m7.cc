@@ -337,6 +337,10 @@ extern "C" void sentai_storage_boot_succeeded(void) {
 extern "C" __attribute__((weak)) void sentai_boot_stamp(int i);
 extern "C" __attribute__((weak)) void sentai_boot_stamp_at(int i, uint32_t srtc_tick);
 #define SENTAI_BOOT_STAMP(i) do { if (sentai_boot_stamp) sentai_boot_stamp(i); } while (0)
+// OP-S10-W27-T5: early Edge TPU power.  Stage 0 right after GpioInit (rail on), stage 1 after the
+// USB stacks are up (reset released if the rail is good).  Weak: applications that do not define it
+// keep the TPU off until they open it.  Must not block and must not use RTOS calls (pre-scheduler).
+extern "C" __attribute__((weak)) void sentai_early_tpu_power(int stage);
 
 extern "C" int real_main(int argc, char** argv, bool init_console_tx,
                          bool init_console_rx) {
@@ -354,6 +358,7 @@ extern "C" int real_main(int argc, char** argv, bool init_console_tx,
   coralmicro::ResetStoreStats();
   coralmicro::TimerInit();
   coralmicro::GpioInit();
+  if (sentai_early_tpu_power) sentai_early_tpu_power(0);
   coralmicro::IpcM7::GetSingleton()->Init();
   #if ENABLE_RANDOM
     coralmicro::RandomInit();
@@ -488,6 +493,7 @@ extern "C" int real_main(int argc, char** argv, bool init_console_tx,
     coralmicro::EdgeTpuDfuTask::GetSingleton()->Init();
   #endif
   SENTAI_BOOT_STAMP(12);   // USB device + host initialised
+  if (sentai_early_tpu_power) sentai_early_tpu_power(1);
   coralmicro::EdgeTpuTask::GetSingleton()->Init();
   SENTAI_BOOT_STAMP(13);   // EdgeTpuTask initialised
   #if ENABLE_TEMP_SENSOR

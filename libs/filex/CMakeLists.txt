@@ -17,10 +17,8 @@ file(GLOB FILEX_SOURCES
 list(FILTER FILEX_SOURCES EXCLUDE REGEX ".*fx_nand_flash_simulated_driver\\.c$")
 list(FILTER FILEX_SOURCES EXCLUDE REGEX ".*fx_nor_flash_simulator_driver\\.c$")
 
-# EXP-s279: fx_fault_tolerant_enable.c comes from third_party/modified/filex (one condition added:
-# skip the full FAT recount when the volume was closed cleanly).  See the comment in that file.
-list(FILTER FILEX_SOURCES EXCLUDE REGEX ".*/eclipse-threadx/.*fx_fault_tolerant_enable\\.c$")
-list(APPEND FILEX_SOURCES ${PROJECT_SOURCE_DIR}/third_party/modified/filex/fx_fault_tolerant_enable.c)
+# fx_fault_tolerant_enable.c carries SentAI patch patches/filex/0001 (applied at configure by
+# scripts/apply_sdk_patches.sh): the FAT recount is skipped when the volume was closed cleanly.
 
 add_library_m7(libs_filex STATIC
     ${FILEX_SOURCES}

@@ -133,3 +133,29 @@ s261, s263 and s264 logs of those builds use the old keys.
 4. Add a section in this README explaining the patch.
 5. Re-run `scripts/apply_sdk_patches.sh` to confirm it applies cleanly
    on a fresh submodule checkout.
+
+### `0010-flexspi-nand-quad-read.patch`
+
+(Numbers 0008 and 0009 are not used: an earlier 0008 was dropped on 2026-11-01 and patch numbers are
+not reused.)
+
+**Why (OP-S10-W27-T3, 2026-12-03, EXP-s279):** the SDK driver reads the SPI NAND page cache with
+command 0x03 on one data line.  At the 24 MHz FlexSPI1 root clock that is 3 MB/s: the boot loader
+needed 460 ms to load the 1.4 MB application at every boot.  The board has all four data lines wired
+(the ROM boots it as QSPI NAND).
+
+**What:** a second read-from-cache sequence in LUT slot 13 (0x6B, column address on one line, 8 dummy
+clocks, data on four lines) and `Nand_Flash_Set_Quad_Read(bool)` to select it.  The default stays the
+upstream single-line read.  `libs/nxp/rt1176-sdk/board_hardware.c:BOARD_NandSelectReadMode()` turns
+the quad read on only after reading page 0 both ways and getting identical, non-blank data.
+
+**Measured:** ELF read 460 → 157 ms (58eb, build 1819).
+
+### `0011-ehci-connect-debounce-overridable.patch`
+
+**Why (OP-S10-W27-T5, 2026-12-04, EXP-s279):** `USB_HOST_EHCI_PORT_CONNECT_DEBOUNCE_DELAY` is a fixed
+101 ms in `usb_host_ehci.h`.  The only device on the host port is the Edge TPU, soldered to the board,
+and it attaches twice per bring-up (DFU device, then the runtime device).
+
+**What:** an `#ifndef` around the define, nothing else.  The value used by SentAI is set in
+`third_party/modified/nxp/rt1176-sdk/usb_host_config.h`.

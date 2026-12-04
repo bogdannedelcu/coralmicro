@@ -18,6 +18,7 @@
 #include <cstdio>
 
 #include "examples/sentai_runtime/sentai_error.h"
+#include "libs/base/gpio.h"
 
 // Wake sources (modsentai_hal.cc): 0 = armed.
 extern "C" int sentai_power_arm_motion(int mg);
@@ -229,4 +230,21 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
   }
   NVIC_SystemReset();
   return kPwrStillOn;                                       // not reached
+}
+
+// OP-S10-W27-T5: the Edge TPU needs ~175 ms to boot its ROM after reset and ~590 ms more to boot the
+// firmware it gets over DFU (tpu_timeline, build 1830).  SentAI opens it at every boot anyway, so the
+// rail goes on as early as main() allows and that time overlaps the rest of the boot.
+//   stage 0 (after GpioInit): rail on.
+//   stage 1 (after the USB stacks, ~25 ms later): release reset if the rail reports power good.
+// Called from main() before the scheduler: GPIO writes only, no waiting.  If PGOOD is not up yet the
+// reset stays asserted and EdgeTpuTask::HandleSetPowerRequest does the sequence later, as before.
+extern "C" void sentai_tpu_boot_tick(int i);   // libs/tpu/edgetpu_manager.cc
+extern "C" void sentai_early_tpu_power(int stage) {
+  if (stage == 0) {
+    coralmicro::GpioSet(coralmicro::Gpio::kEdgeTpuPmic, true);
+  } else if (coralmicro::GpioGet(coralmicro::Gpio::kEdgeTpuPgood)) {
+    coralmicro::GpioSet(coralmicro::Gpio::kEdgeTpuReset, true);
+    sentai_tpu_boot_tick(1);   // "rail on, reset released" of the TPU timeline
+  }
 }
