@@ -193,6 +193,14 @@ typedef struct {
 static sentai_markers_backend_t s_backend = SENTAI_MARKERS_BACKEND_NONE;
 static SentaiMarkersPose        s_cache[SENTAI_MARKERS_MAX_DETS];
 static SentaiMarkersDetection   s_det_cache[SENTAI_MARKERS_MAX_DETS];
+#ifdef __arm__
+#define SENTAI_MARKERS_SDRAM_BSS __attribute__((section(".sdram_bss,\"aw\",%nobits @"), aligned(4)))
+#else
+#define SENTAI_MARKERS_SDRAM_BSS
+#endif
+// Static scratch arrays keep ~1.2 KiB per detect call off SafetyTask stack (SAF-C1).
+static sentai_aruco_marker_t           s_aruco_scratch[SENTAI_MARKERS_MAX_DETS] SENTAI_MARKERS_SDRAM_BSS;
+static sentai_whycon_marker_internal_t s_whycon_scratch[SENTAI_MARKERS_MAX_DETS] SENTAI_MARKERS_SDRAM_BSS;
 static int                      s_cache_n = 0;
 static SentaiMarkersStats       s_stats   = {};
 static uint32_t                 s_last_frame_seq = 0;
@@ -293,11 +301,10 @@ static void whycon_to_unified_(const sentai_whycon_marker_internal_t* in,
 }
 
 static void cache_from_whycon_(int n) {
-    sentai_whycon_marker_internal_t arr[SENTAI_MARKERS_MAX_DETS];
-    const int got = sentai_whycon_get_markers(arr, SENTAI_MARKERS_MAX_DETS);
+    const int got = sentai_whycon_get_markers(s_whycon_scratch, SENTAI_MARKERS_MAX_DETS);
     const int m = (got < n) ? got : n;
     for (int i = 0; i < m && i < SENTAI_MARKERS_MAX_DETS; ++i) {
-        whycon_to_unified_(&arr[i], i, &s_cache[i], &s_det_cache[i]);
+        whycon_to_unified_(&s_whycon_scratch[i], i, &s_cache[i], &s_det_cache[i]);
     }
     s_cache_n = (m > SENTAI_MARKERS_MAX_DETS) ? SENTAI_MARKERS_MAX_DETS : m;
 }
@@ -379,12 +386,11 @@ extern "C" int sentai_markers_detect_frame(const uint8_t* gray, int w, int h,
     memset(s_cache, 0, sizeof(s_cache));
     memset(s_det_cache, 0, sizeof(s_det_cache));
     if (s_backend == SENTAI_MARKERS_BACKEND_ARUCO) {
-        sentai_aruco_marker_t arr[SENTAI_MARKERS_MAX_DETS];
         const int n = sentai_aruco_detect(gray, w, h, frame_seq, src_ts_ms,
-                                            arr, SENTAI_MARKERS_MAX_DETS);
+                                            s_aruco_scratch, SENTAI_MARKERS_MAX_DETS);
         if (n < 0) return n;
         for (int i = 0; i < n && i < SENTAI_MARKERS_MAX_DETS; ++i) {
-            aruco_to_unified_(&arr[i], &s_cache[i], &s_det_cache[i]);
+            aruco_to_unified_(&s_aruco_scratch[i], &s_cache[i], &s_det_cache[i]);
         }
         s_cache_n = (n > SENTAI_MARKERS_MAX_DETS)
                       ? SENTAI_MARKERS_MAX_DETS : n;

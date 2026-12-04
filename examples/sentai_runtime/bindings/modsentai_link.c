@@ -10,11 +10,19 @@ static mp_obj_t mod_sentai_link_init(size_t n_args, const mp_obj_t *args) {
         mp_raise_msg(&mp_type_OSError,
             MP_ERROR_TEXT("REPL must be on USB: call sentai.console('usb')"));
     }
-    if (sentai_mesh_is_running()) {
-        mp_raise_msg(&mp_type_OSError,
-            MP_ERROR_TEXT("mesh is running: call sentai.mesh.stop() first"));
+    int cur = sentai_uart_owner();
+    if (cur != 0 && cur != 2) {
+        mp_raise_msg_varg(&mp_type_OSError,
+            MP_ERROR_TEXT("LPUART6 owned by %s: stop it first"),
+            sentai_uart_owner_name(cur));
     }
-    return mp_obj_new_int(sentai_link_init(baudrate, sysid, compid));
+    int rc = sentai_link_init(baudrate, sysid, compid);
+    if (rc == -4) {
+        mp_raise_msg_varg(&mp_type_OSError,
+            MP_ERROR_TEXT("LPUART6 owned by %s: stop it first"),
+            sentai_uart_owner_name(sentai_uart_owner()));
+    }
+    return mp_obj_new_int(rc);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_link_init_obj, 0, 3, mod_sentai_link_init);
 
@@ -312,6 +320,54 @@ static mp_obj_t mod_sentai_link_obstacles_from_points(size_t n_args, const mp_ob
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_link_obstacles_from_points_obj, 1, 8,
                                            mod_sentai_link_obstacles_from_points);
 
+// sentai.link.set_position_target(x, y, z, vx=0.0, vy=0.0, vz=0.0,
+//                                 yaw=0.0, yaw_rate=0.0, type_mask=0x0DF8,
+//                                 coord_frame=1, target_sys=1, target_comp=1) -> int
+static mp_obj_t mod_sentai_link_set_position_target(size_t n_args,
+                                                    const mp_obj_t *pos,
+                                                    mp_map_t *kw) {
+    float x = mp_obj_get_float(pos[0]);
+    float y = mp_obj_get_float(pos[1]);
+    float z = mp_obj_get_float(pos[2]);
+    float vx = (n_args > 3) ? mp_obj_get_float(pos[3]) : 0.0f;
+    float vy = (n_args > 4) ? mp_obj_get_float(pos[4]) : 0.0f;
+    float vz = (n_args > 5) ? mp_obj_get_float(pos[5]) : 0.0f;
+    float yaw = (n_args > 6) ? mp_obj_get_float(pos[6]) : 0.0f;
+    float yaw_rate = (n_args > 7) ? mp_obj_get_float(pos[7]) : 0.0f;
+    uint16_t type_mask = (n_args > 8) ? (uint16_t)mp_obj_get_int(pos[8]) : 0x0DF8u;
+    uint8_t coord_frame = (n_args > 9) ? (uint8_t)mp_obj_get_int(pos[9]) : 1u;
+    uint8_t target_sys = (n_args > 10) ? (uint8_t)mp_obj_get_int(pos[10]) : 1u;
+    uint8_t target_comp = (n_args > 11) ? (uint8_t)mp_obj_get_int(pos[11]) : 1u;
+
+    if (kw) {
+        mp_map_elem_t *e;
+        e = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_vx), MP_MAP_LOOKUP);
+        if (e) vx = mp_obj_get_float(e->value);
+        e = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_vy), MP_MAP_LOOKUP);
+        if (e) vy = mp_obj_get_float(e->value);
+        e = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_vz), MP_MAP_LOOKUP);
+        if (e) vz = mp_obj_get_float(e->value);
+        e = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_yaw), MP_MAP_LOOKUP);
+        if (e) yaw = mp_obj_get_float(e->value);
+        e = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_yaw_rate), MP_MAP_LOOKUP);
+        if (e) yaw_rate = mp_obj_get_float(e->value);
+        e = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_type_mask), MP_MAP_LOOKUP);
+        if (e) type_mask = (uint16_t)mp_obj_get_int(e->value);
+        e = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_coord_frame), MP_MAP_LOOKUP);
+        if (e) coord_frame = (uint8_t)mp_obj_get_int(e->value);
+        e = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_target_sys), MP_MAP_LOOKUP);
+        if (e) target_sys = (uint8_t)mp_obj_get_int(e->value);
+        e = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_target_comp), MP_MAP_LOOKUP);
+        if (e) target_comp = (uint8_t)mp_obj_get_int(e->value);
+    }
+
+    return mp_obj_new_int(sentai_link_send_position_target_local_ned(
+        target_sys, target_comp, coord_frame, type_mask,
+        x, y, z, vx, vy, vz, yaw, yaw_rate));
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(mod_sentai_link_set_position_target_obj, 3,
+                                  mod_sentai_link_set_position_target);
+
 // sentai.link.available() -> int
 static mp_obj_t mod_sentai_link_available(void) {
     return mp_obj_new_int(sentai_link_available());
@@ -320,10 +376,14 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_link_available_obj, mod_sentai_link_
 
 // sentai.link.receive(timeout_ms=0) -> dict or None
 // Returns dict: {msgid, sysid, compid, seq, len, ...}
-// For msgid 32 (LOCAL_POSITION_NED): + time, x, y, z, vx, vy, vz (mm / mm/s)
+// For msgid 30 (ATTITUDE): + time, roll, pitch, yaw, rollspeed, pitchspeed, yawspeed
+// For msgid 32 (LOCAL_POSITION_NED): + time, x, y, z, vx, vy, vz (m / m/s)
 // For msgid 33 (GLOBAL_POSITION_INT): + time, lat, lon, alt, rel_alt, vx, vy, vz, hdg
+// For msgid 76 (COMMAND_LONG): + target_sys, target_comp, command, confirmation, p1..p7
+// For msgid 253 (STATUSTEXT): + severity, text, id, chunk_seq
 static mp_obj_t mod_sentai_link_receive(size_t n_args, const mp_obj_t *args) {
     int timeout_ms = (n_args > 0) ? mp_obj_get_int(args[0]) : 0;
+    if (timeout_ms < 0) timeout_ms = 0;
     link_rx_msg_t rx;
     int got;
     if (timeout_ms == 0)
@@ -338,7 +398,18 @@ static mp_obj_t mod_sentai_link_receive(size_t n_args, const mp_obj_t *args) {
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_compid), mp_obj_new_int(sentai_link_rx_compid(&rx)));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_seq), mp_obj_new_int(sentai_link_rx_seq(&rx)));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_len), mp_obj_new_int(sentai_link_rx_len(&rx)));
-    if (mid == 32) {
+    if (mid == 30) {
+        // ATTITUDE — time (ms), roll/pitch/yaw (rad), rollspeed/pitchspeed/yawspeed (rad/s)
+        uint32_t t; float roll, pitch, yaw, rspd, pspd, yspd;
+        sentai_link_rx_attitude(&rx, &t, &roll, &pitch, &yaw, &rspd, &pspd, &yspd);
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_time), mp_obj_new_int_from_uint(t));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_roll), mp_obj_new_float(roll));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_pitch), mp_obj_new_float(pitch));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_yaw), mp_obj_new_float(yaw));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_rollspeed), mp_obj_new_float(rspd));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_pitchspeed), mp_obj_new_float(pspd));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_yawspeed), mp_obj_new_float(yspd));
+    } else if (mid == 32) {
         // LOCAL_POSITION_NED — native floats (metres, m/s)
         uint32_t t; float x, y, z, vx, vy, vz;
         sentai_link_rx_local_pos(&rx, &t, &x, &y, &z, &vx, &vy, &vz);
@@ -364,6 +435,33 @@ static mp_obj_t mod_sentai_link_receive(size_t n_args, const mp_obj_t *args) {
         mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_vy), mp_obj_new_int(vy));
         mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_vz), mp_obj_new_int(vz));
         mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_hdg), mp_obj_new_int(hdg));
+    } else if (mid == 76) {
+        // COMMAND_LONG
+        uint8_t tsys, tcomp, conf; uint16_t cmd;
+        float p1, p2, p3, p4, p5, p6, p7;
+        sentai_link_rx_command_long(&rx, &tsys, &tcomp, &cmd, &conf,
+                                    &p1, &p2, &p3, &p4, &p5, &p6, &p7);
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_target_sys), mp_obj_new_int(tsys));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_target_comp), mp_obj_new_int(tcomp));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_command), mp_obj_new_int_from_uint(cmd));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_confirmation), mp_obj_new_int(conf));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_p1), mp_obj_new_float(p1));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_p2), mp_obj_new_float(p2));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_p3), mp_obj_new_float(p3));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_p4), mp_obj_new_float(p4));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_p5), mp_obj_new_float(p5));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_p6), mp_obj_new_float(p6));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_p7), mp_obj_new_float(p7));
+    } else if (mid == 253) {
+        // STATUSTEXT
+        uint8_t severity, chunk_seq; uint16_t id;
+        char text[51];
+        sentai_link_rx_statustext(&rx, &severity, text, &id, &chunk_seq);
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_severity), mp_obj_new_int(severity));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_text),
+                          mp_obj_new_str(text, strlen(text)));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_id), mp_obj_new_int_from_uint(id));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_chunk_seq), mp_obj_new_int(chunk_seq));
     }
     return MP_OBJ_FROM_PTR(d);
 }
@@ -466,6 +564,7 @@ static const mp_rom_map_elem_t sentai_link_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_obstacle_distance), MP_ROM_PTR(&mod_sentai_link_obstacle_distance_obj) },
     { MP_ROM_QSTR(MP_QSTR_obstacles_from_tracker), MP_ROM_PTR(&mod_sentai_link_obstacles_from_tracker_obj) },
     { MP_ROM_QSTR(MP_QSTR_obstacles_from_points), MP_ROM_PTR(&mod_sentai_link_obstacles_from_points_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_position_target), MP_ROM_PTR(&mod_sentai_link_set_position_target_obj) },
     { MP_ROM_QSTR(MP_QSTR_available),         MP_ROM_PTR(&mod_sentai_link_available_obj) },
     { MP_ROM_QSTR(MP_QSTR_receive),           MP_ROM_PTR(&mod_sentai_link_receive_obj) },
     { MP_ROM_QSTR(MP_QSTR_stats),             MP_ROM_PTR(&mod_sentai_link_stats_obj) },

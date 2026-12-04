@@ -8,7 +8,19 @@ static mp_obj_t mod_sentai_mesh_init(size_t n_args, const mp_obj_t *args) {
         mp_raise_msg(&mp_type_OSError,
             MP_ERROR_TEXT("REPL must be on USB: call sentai.console('usb')"));
     }
-    return mp_obj_new_int(sentai_mesh_init(baudrate));
+    int cur = sentai_uart_owner();
+    if (cur != 0 && cur != 3) {
+        mp_raise_msg_varg(&mp_type_OSError,
+            MP_ERROR_TEXT("LPUART6 owned by %s: stop it first"),
+            sentai_uart_owner_name(cur));
+    }
+    int rc = sentai_mesh_init(baudrate);
+    if (rc == -4) {
+        mp_raise_msg_varg(&mp_type_OSError,
+            MP_ERROR_TEXT("LPUART6 owned by %s: stop it first"),
+            sentai_uart_owner_name(sentai_uart_owner()));
+    }
+    return mp_obj_new_int(rc);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_mesh_init_obj, 0, 1, mod_sentai_mesh_init);
 
@@ -124,6 +136,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_mesh_send_delete_obj, 8, 1
 // Returns dict with: from, to, text, id, rssi, snr, channel, hop_limit
 static mp_obj_t mod_sentai_mesh_receive(size_t n_args, const mp_obj_t *args) {
     int timeout_ms = (n_args > 0) ? mp_obj_get_int(args[0]) : 0;
+    if (timeout_ms < 0) timeout_ms = 0;
     mesh_rx_msg_t msg;
     int got;
     if (timeout_ms == 0)

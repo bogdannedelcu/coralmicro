@@ -137,6 +137,10 @@ extern int sentai_console_get_target(void);
 extern void sentai_console_write(const char* buf, int size);
 
 // UART serial bridge — modsentai_hal.cc
+extern int  sentai_uart_claim(int owner);
+extern void sentai_uart_release(int owner);
+extern int  sentai_uart_owner(void);
+extern const char* sentai_uart_owner_name(int owner);
 extern int sentai_uart_serial_open(void);
 extern void sentai_uart_serial_close(void);
 extern int sentai_uart_serial_is_open(void);
@@ -272,6 +276,29 @@ extern void sentai_link_rx_global_pos(
     uint32_t* time_boot_ms,
     int32_t* lat, int32_t* lon, int32_t* alt, int32_t* relative_alt,
     int16_t* vx, int16_t* vy, int16_t* vz, uint16_t* hdg);
+extern void sentai_link_rx_statustext(
+    const link_rx_msg_t* m,
+    uint8_t* severity,
+    char text_out[51],
+    uint16_t* id,
+    uint8_t* chunk_seq);
+extern void sentai_link_rx_command_long(
+    const link_rx_msg_t* m,
+    uint8_t* target_sys, uint8_t* target_comp,
+    uint16_t* command, uint8_t* confirmation,
+    float* p1, float* p2, float* p3, float* p4,
+    float* p5, float* p6, float* p7);
+extern void sentai_link_rx_attitude(
+    const link_rx_msg_t* m,
+    uint32_t* time_boot_ms,
+    float* roll, float* pitch, float* yaw,
+    float* rollspeed, float* pitchspeed, float* yawspeed);
+extern int sentai_link_send_position_target_local_ned(
+    uint8_t target_sys, uint8_t target_comp,
+    uint8_t coord_frame, uint16_t type_mask,
+    float x, float y, float z,
+    float vx, float vy, float vz,
+    float yaw, float yaw_rate);
 extern void sentai_link_set_debug(int level);
 
 // CrazyFlie autopilot bridge — sentai_crazy.cc

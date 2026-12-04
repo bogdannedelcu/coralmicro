@@ -61,7 +61,7 @@ int sentai_link_available(void);
 // Receive the next MAVLink message (non-blocking). Returns 1 if got one.
 int sentai_link_receive(link_rx_msg_t* msg);
 
-// Receive with timeout (ms). 0=poll, -1=forever.
+// Receive with timeout (ms). <=0=poll (non-blocking), >0=wait up to N ms (clamped to 60s).
 int sentai_link_receive_wait(link_rx_msg_t* msg, int timeout_ms);
 
 // Send a HEARTBEAT message.
@@ -150,6 +150,36 @@ int sentai_link_send_obstacles_from_points(
     float angle_offset_deg,
     uint8_t sensor_type,
     uint8_t frame);
+
+// Send MAVLink SET_POSITION_TARGET_LOCAL_NED (msgid 84).
+// time_boot_ms is populated from GPT1 ms; afx=afy=afz=0.0f.
+int sentai_link_send_position_target_local_ned(
+    uint8_t target_sys, uint8_t target_comp,
+    uint8_t coord_frame, uint16_t type_mask,
+    float x, float y, float z,
+    float vx, float vy, float vz,
+    float yaw, float yaw_rate);
+
+// Decode helpers for opaque link_rx_msg_t
+void sentai_link_rx_statustext(
+    const link_rx_msg_t* m,
+    uint8_t* severity,
+    char text_out[51],
+    uint16_t* id,
+    uint8_t* chunk_seq);
+
+void sentai_link_rx_command_long(
+    const link_rx_msg_t* m,
+    uint8_t* target_sys, uint8_t* target_comp,
+    uint16_t* command, uint8_t* confirmation,
+    float* p1, float* p2, float* p3, float* p4,
+    float* p5, float* p6, float* p7);
+
+void sentai_link_rx_attitude(
+    const link_rx_msg_t* m,
+    uint32_t* time_boot_ms,
+    float* roll, float* pitch, float* yaw,
+    float* rollspeed, float* pitchspeed, float* yawspeed);
 
 #ifdef __cplusplus
 }

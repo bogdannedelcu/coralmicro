@@ -19,15 +19,19 @@ static mp_obj_t mod_sentai_crazy_init(size_t n_args, const mp_obj_t *args) {
         mp_raise_msg(&mp_type_OSError,
             MP_ERROR_TEXT("REPL must be on USB: call sentai.console('usb')"));
     }
-    if (sentai_mesh_is_running()) {
-        mp_raise_msg(&mp_type_OSError,
-            MP_ERROR_TEXT("mesh is running: call sentai.mesh.stop() first"));
+    int cur = sentai_uart_owner();
+    if (cur != 0 && cur != 4) {
+        mp_raise_msg_varg(&mp_type_OSError,
+            MP_ERROR_TEXT("LPUART6 owned by %s: stop it first"),
+            sentai_uart_owner_name(cur));
     }
-    if (sentai_link_is_running()) {
-        mp_raise_msg(&mp_type_OSError,
-            MP_ERROR_TEXT("link is running: call sentai.link.stop() first"));
+    int rc = sentai_crazy_init(baudrate);
+    if (rc == -4) {
+        mp_raise_msg_varg(&mp_type_OSError,
+            MP_ERROR_TEXT("LPUART6 owned by %s: stop it first"),
+            sentai_uart_owner_name(sentai_uart_owner()));
     }
-    return mp_obj_new_int(sentai_crazy_init(baudrate));
+    return mp_obj_new_int(rc);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_crazy_init_obj, 0, 1, mod_sentai_crazy_init);
 

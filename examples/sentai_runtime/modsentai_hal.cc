@@ -249,6 +249,52 @@ int sentai_console_get_target(void) {
 }
 
 // ===================== UART Serial bridge =====================
+// Centralized LPUART6 ownership arbitration (COM-C1):
+//   0 = NONE
+//   1 = UART  (raw sentai.uart)
+//   2 = LINK  (sentai.link MAVLink)
+//   3 = MESH  (sentai.mesh Meshtastic)
+//   4 = CRAZY (sentai.crazy Crazyflie)
+static volatile int g_sentai_uart_owner = 0;
+
+int sentai_uart_claim(int owner) {
+    if (owner < 1 || owner > 4) return -2;
+    int rc = -1;
+    taskENTER_CRITICAL();
+    if (g_sentai_uart_owner == 0 || g_sentai_uart_owner == owner) {
+        g_sentai_uart_owner = owner;
+        rc = 0;
+    }
+    taskEXIT_CRITICAL();
+    return rc;
+}
+
+void sentai_uart_release(int owner) {
+    taskENTER_CRITICAL();
+    if (g_sentai_uart_owner == owner) {
+        g_sentai_uart_owner = 0;
+    }
+    taskEXIT_CRITICAL();
+}
+
+int sentai_uart_owner(void) {
+    int owner;
+    taskENTER_CRITICAL();
+    owner = g_sentai_uart_owner;
+    taskEXIT_CRITICAL();
+    return owner;
+}
+
+const char* sentai_uart_owner_name(int owner) {
+    switch (owner) {
+        case 0:  return "none";
+        case 1:  return "uart";
+        case 2:  return "link";
+        case 3:  return "mesh";
+        case 4:  return "crazy";
+        default: return "unknown";
+    }
+}
 
 int sentai_uart_serial_open(void) {
     return coralmicro::ConsoleM7::GetSingleton()->UartSerialOpen() ? 1 : 0;
@@ -267,6 +313,9 @@ int sentai_uart_serial_write(const uint8_t* buf, int size) {
 }
 
 int sentai_uart_serial_read(uint8_t* buf, int max_size, int timeout_ms) {
+    // Guard against negative timeout_ms triggering portMAX_DELAY in ConsoleM7::UartRead.
+    if (timeout_ms < 0) timeout_ms = 0;
+    if (timeout_ms > 60000) timeout_ms = 60000;
     return coralmicro::ConsoleM7::GetSingleton()->UartRead(buf, max_size, timeout_ms);
 }
 

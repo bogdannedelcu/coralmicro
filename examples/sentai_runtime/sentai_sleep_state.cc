@@ -67,7 +67,10 @@ int      sentai_mesh_init(uint32_t baudrate);
 int      sentai_uart_serial_is_open(void);
 uint32_t sentai_uart_get_baudrate(void);
 void     sentai_uart_set_baudrate(uint32_t baudrate);
+void     sentai_uart_restore_baudrate(void);
 int      sentai_uart_serial_open(void);
+int      sentai_uart_claim(int owner);
+void     sentai_uart_release(int owner);
 int      sentai_console_get_target(void);
 
 // IMU / USB HTTP / LED / Verbose.
@@ -288,10 +291,19 @@ void restore_uart_owner(const sentai_sleep_state_t* st) {
     }
     case SENTAI_UART_OWNER_RAW: {
       if (sentai_console_get_target() == 0) {
-        const uint32_t baud = st->uart_baudrate ? st->uart_baudrate : 38400u;
-        if (baud != 115200u) sentai_uart_set_baudrate(baud);
-        rc = sentai_uart_serial_open() ? 0 : -1;
-        if (rc == 0) s_restored.uart_owner = SENTAI_UART_OWNER_RAW;
+        if (sentai_uart_claim(1) == 0) {
+          const uint32_t baud = st->uart_baudrate ? st->uart_baudrate : 38400u;
+          if (baud != 115200u) sentai_uart_set_baudrate(baud);
+          rc = sentai_uart_serial_open() ? 0 : -1;
+          if (rc == 0) {
+            s_restored.uart_owner = SENTAI_UART_OWNER_RAW;
+          } else {
+            sentai_uart_restore_baudrate();
+            sentai_uart_release(1);
+          }
+        } else {
+          rc = -16;
+        }
       } else {
         rc = -9;
       }

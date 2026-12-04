@@ -7,6 +7,7 @@
 #include "sentai_tracker.h"
 #include "sentai_vision_common.h"
 #include "sentai_error.h"
+#include "libs/base/timer.h"
 // #include "sentai_health.h"  // DISABLED: causing issues
 
 #include <cstdio>
@@ -26,6 +27,9 @@
 
 // Existing UART bridge functions (from modsentai_hal.cc)
 extern "C" {
+extern int  sentai_uart_claim(int owner);
+extern void sentai_uart_release(int owner);
+extern int  sentai_uart_owner(void);
 extern int  sentai_uart_serial_open(void);
 extern void sentai_uart_serial_close(void);
 extern int  sentai_uart_serial_is_open(void);
@@ -36,6 +40,8 @@ extern void sentai_uart_set_baudrate(uint32_t baudrate);
 extern void sentai_uart_restore_baudrate(void);
 }
 
+static constexpr int kUartOwnerMesh = 3;
+
 // ===================== Meshtastic framing constants =====================
 static const uint8_t MESH_START1 = 0x94;
 static const uint8_t MESH_START2 = 0xC3;
@@ -43,11 +49,35 @@ static const int     MESH_MAX_PAYLOAD = 512;
 
 // ===================== Module state =====================
 static volatile int  g_mesh_running = 0;
+static volatile int  g_mesh_task_active = 0;
 static TaskHandle_t  g_mesh_rx_task = nullptr;
-static QueueHandle_t g_mesh_text_queue = nullptr;
+// Persistent static RTOS primitives (COM-C2: never deleted, zero UAF)
+static StaticQueue_t     s_mesh_text_queue_buf;
+static uint8_t           s_mesh_text_queue_storage[MESH_RX_QUEUE_DEPTH * sizeof(mesh_rx_msg_t)]
+    __attribute__((section(".sdram_bss,\"aw\",%nobits @"), aligned(4)));
+static QueueHandle_t     g_mesh_text_queue = nullptr;
+static StaticSemaphore_t s_mesh_tx_mutex_buf;
 static SemaphoreHandle_t g_mesh_tx_mutex = nullptr;
+static StaticSemaphore_t s_mesh_exit_sem_buf;
+static SemaphoreHandle_t g_mesh_exit_sem = nullptr;
 static uint32_t      g_mesh_my_node_num = 0;
 static uint32_t      g_mesh_packet_id = 1;
+
+static void mesh_ensure_primitives(void) {
+    taskENTER_CRITICAL();
+    if (!g_mesh_text_queue) {
+        g_mesh_text_queue = xQueueCreateStatic(
+            MESH_RX_QUEUE_DEPTH, sizeof(mesh_rx_msg_t),
+            s_mesh_text_queue_storage, &s_mesh_text_queue_buf);
+    }
+    if (!g_mesh_tx_mutex) {
+        g_mesh_tx_mutex = xSemaphoreCreateMutexStatic(&s_mesh_tx_mutex_buf);
+    }
+    if (!g_mesh_exit_sem) {
+        g_mesh_exit_sem = xSemaphoreCreateBinaryStatic(&s_mesh_exit_sem_buf);
+    }
+    taskEXIT_CRITICAL();
+}
 
 // ===================== Health counters (P0 robustness) =====================
 static volatile uint32_t g_mesh_tx_ok = 0;       // successful TX
@@ -158,13 +188,24 @@ static int mesh_encode_and_send(const visionmesh_VisionMessage* vision,
 
 // ===================== RX task: read frames, decode FromRadio =====================
 
-// Read exactly `count` bytes from UART with timeout per byte.
+// Read exactly `count` bytes from UART under a single total deadline (COM-C2).
 // Returns number of bytes actually read.
 static int uart_read_exact(uint8_t* buf, int count, int timeout_ms) {
+    if (count <= 0) return 0;
+    if (timeout_ms < 0) timeout_ms = 0;
+    const uint64_t deadline_ms = coralmicro::TimerMillis() + (uint64_t)timeout_ms;
     int total = 0;
-    while (total < count) {
-        int n = sentai_uart_serial_read(buf + total, count - total, timeout_ms);
-        if (n <= 0) break;
+    while (total < count && g_mesh_running) {
+        const uint64_t now_ms = coralmicro::TimerMillis();
+        if (now_ms >= deadline_ms) break;
+        int rem_ms = (int)(deadline_ms - now_ms);
+        if (rem_ms > 50) rem_ms = 50;
+        int n = sentai_uart_serial_read(buf + total, count - total, rem_ms);
+        if (n < 0) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            break;
+        }
+        if (n == 0) continue;
         total += n;
     }
     return total;
@@ -216,12 +257,20 @@ static void mesh_rx_task(void* param) {
     while (g_mesh_running) {
         // Sync: find frame header 0x94 0xC3
         uint8_t b;
-        int n = sentai_uart_serial_read(&b, 1, 100);
-        if (n <= 0) continue;
+        int n = sentai_uart_serial_read(&b, 1, 50);
+        if (n < 0) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        if (n == 0) continue;
         if (b != MESH_START1) continue;
 
         n = sentai_uart_serial_read(&b, 1, 50);
-        if (n <= 0) continue;
+        if (n < 0) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        if (n == 0) continue;
         if (b != MESH_START2) continue;
 
         // Read 2-byte length
@@ -275,6 +324,8 @@ static void mesh_rx_task(void* param) {
     }
 
     printf("[mesh] RX task stopped\r\n");
+    g_mesh_task_active = 0;
+    if (g_mesh_exit_sem) xSemaphoreGive(g_mesh_exit_sem);
     vTaskDelete(nullptr);
 }
 
@@ -288,6 +339,16 @@ extern "C" uint32_t sentai_mesh_get_baudrate(void) {
 
 extern "C" int sentai_mesh_init(uint32_t baudrate) {
     if (g_mesh_running) return 0;  // already running
+    if (g_mesh_task_active) {
+        printf("[mesh] previous RX task still active\r\n");
+        return -5;
+    }
+
+    // Claim centralized LPUART6 ownership before touching baudrate/UART (COM-C1).
+    if (sentai_uart_claim(kUartOwnerMesh) != 0) {
+        printf("[mesh] UART busy (owner=%d)\r\n", sentai_uart_owner());
+        return -4;
+    }
 
     g_mesh_baudrate = (baudrate > 0) ? baudrate : 115200u;
 
@@ -299,20 +360,26 @@ extern "C" int sentai_mesh_init(uint32_t baudrate) {
     // Open UART
     if (!sentai_uart_serial_open()) {
         printf("[mesh] UART open failed\r\n");
+        sentai_uart_restore_baudrate();
+        sentai_uart_release(kUartOwnerMesh);
         return -1;
     }
 
-    // Create queues and mutex
-    g_mesh_text_queue = xQueueCreate(MESH_RX_QUEUE_DEPTH, sizeof(mesh_rx_msg_t));
-    g_mesh_tx_mutex = xSemaphoreCreateMutex();
-
-    if (!g_mesh_text_queue || !g_mesh_tx_mutex) {
+    // Persistent static queue, mutex, and exit semaphore (COM-C2).
+    mesh_ensure_primitives();
+    if (!g_mesh_text_queue || !g_mesh_tx_mutex || !g_mesh_exit_sem) {
         printf("[mesh] queue/mutex create failed\r\n");
+        sentai_uart_restore_baudrate();
         sentai_uart_serial_close();
+        sentai_uart_release(kUartOwnerMesh);
         return -2;
     }
 
+    xQueueReset(g_mesh_text_queue);
+    while (xSemaphoreTake(g_mesh_exit_sem, 0) == pdTRUE) {}
+
     g_mesh_running = 1;
+    g_mesh_task_active = 1;
     g_mesh_packet_id = (uint32_t)(xTaskGetTickCount() & 0xFFFF) | 0x10000;
 
     // Create RX task (priority just above idle, 4 KB stack)
@@ -321,7 +388,10 @@ extern "C" int sentai_mesh_init(uint32_t baudrate) {
     if (rc != pdPASS) {
         printf("[mesh] task create failed\r\n");
         g_mesh_running = 0;
+        g_mesh_task_active = 0;
+        sentai_uart_restore_baudrate();
         sentai_uart_serial_close();
+        sentai_uart_release(kUartOwnerMesh);
         return -3;
     }
 
@@ -330,17 +400,32 @@ extern "C" int sentai_mesh_init(uint32_t baudrate) {
 }
 
 extern "C" int sentai_mesh_stop(void) {
-    if (!g_mesh_running) return 0;
+    if (!g_mesh_running && !g_mesh_task_active) {
+        if (sentai_uart_owner() == kUartOwnerMesh) {
+            sentai_uart_restore_baudrate();
+            sentai_uart_serial_close();
+            sentai_uart_release(kUartOwnerMesh);
+        }
+        return 0;
+    }
 
     g_mesh_running = 0;
-    // Wait for RX task to exit
-    vTaskDelay(pdMS_TO_TICKS(300));
+    // Bounded join via persistent static binary semaphore (COM-C2).
+    if (g_mesh_task_active && g_mesh_exit_sem) {
+        if (xSemaphoreTake(g_mesh_exit_sem, pdMS_TO_TICKS(1000)) != pdTRUE &&
+            g_mesh_task_active) {
+            printf("[mesh] RX task join timeout\r\n");
+            return -1;
+        }
+    }
+    vTaskDelay(pdMS_TO_TICKS(2));
+    g_mesh_rx_task = nullptr;
 
-    if (g_mesh_text_queue) { vQueueDelete(g_mesh_text_queue); g_mesh_text_queue = nullptr; }
-    if (g_mesh_tx_mutex) { vSemaphoreDelete(g_mesh_tx_mutex); g_mesh_tx_mutex = nullptr; }
+    if (g_mesh_text_queue) xQueueReset(g_mesh_text_queue);
 
     sentai_uart_restore_baudrate();
     sentai_uart_serial_close();
+    sentai_uart_release(kUartOwnerMesh);
 
     printf("[mesh] stopped\r\n");
     return 0;
@@ -427,10 +512,12 @@ extern "C" int sentai_mesh_receive_text(mesh_rx_msg_t* msg) {
 
 extern "C" int sentai_mesh_receive_text_wait(mesh_rx_msg_t* msg, int timeout_ms) {
     if (!g_mesh_text_queue || !msg) return 0;
-    TickType_t ticks;
-    if (timeout_ms < 0)      ticks = portMAX_DELAY;
-    else if (timeout_ms == 0) ticks = 0;
-    else                      ticks = pdMS_TO_TICKS(timeout_ms);
+    // Guard against negative timeout_ms causing unintentional portMAX_DELAY (COM-H1(c)).
+    if (timeout_ms <= 0) {
+        return (xQueueReceive(g_mesh_text_queue, msg, 0) == pdTRUE) ? 1 : 0;
+    }
+    if (timeout_ms > 60000) timeout_ms = 60000;
+    TickType_t ticks = pdMS_TO_TICKS(timeout_ms);
     return (xQueueReceive(g_mesh_text_queue, msg, ticks) == pdTRUE) ? 1 : 0;
 }
 

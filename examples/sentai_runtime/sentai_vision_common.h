@@ -26,14 +26,23 @@
 // ===================== Model name (set by load_model) =====================
 
 // Global model name — set by sentai_load_model(), read by attach logic.
-// Protected: written only from Python thread (load_model), read from TX path.
-static char  g_vision_model_name[VISION_MODEL_NAME_MAX + 1] = {0};
-static bool  g_vision_model_dirty = false;  // true after load_model
+// Defined once in sentai_link.cc so sentai_link and sentai_mesh share it
+// across translation units (COM-H1(e)).
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern char     g_vision_model_name[VISION_MODEL_NAME_MAX + 1];
+extern bool     g_vision_model_dirty;
+extern uint32_t g_vision_model_gen;
+#ifdef __cplusplus
+}
+#endif
 
 // Called by sentai_load_model() after successful load.
 static inline void vision_set_model_name(const char* path) {
+    if (!path) return;
     // Extract filename without path and extension:
-    //   "/models/yolov8n_coco.tflite" → "yolov8n_coco"
+    //   "/models/yolov8n_coco.tflite" -> "yolov8n_coco"
     const char* base = path;
     for (const char* p = path; *p; p++) {
         if (*p == '/') base = p + 1;
@@ -45,6 +54,7 @@ static inline void vision_set_model_name(const char* path) {
     }
     g_vision_model_name[len] = '\0';
     g_vision_model_dirty = true;
+    g_vision_model_gen++;
 }
 
 // Returns current model name (empty string if no model loaded).
@@ -99,13 +109,13 @@ typedef struct {
     visionmesh_SensorConfig last_sent_config;
     bool     pose_ever_sent;
     bool     config_ever_sent;
-    bool     model_sent;       // true after model_name was sent on this transport
+    uint32_t model_sent_gen;   // last g_vision_model_gen sent on this transport
 } VisionTxState;
 
 #define VISION_TX_STATE_INIT { \
     visionmesh_SensorPose_init_zero, \
     visionmesh_SensorConfig_init_zero, \
-    false, false, false }
+    false, false, 0u }
 
 // ===================== Attach metadata (pose + config + model) =====================
 
@@ -136,10 +146,12 @@ static inline void vision_attach_metadata(visionmesh_VisionMessage* vision,
         state->config_ever_sent = true;
     }
 
-    // Model name: send once after load_model, then clear dirty
-    if (g_vision_model_dirty && !state->model_sent && g_vision_model_name[0]) {
+    // Model name: send once per model load generation on this transport
+    if (g_vision_model_dirty && state->model_sent_gen != g_vision_model_gen &&
+        g_vision_model_name[0]) {
         strncpy(vision->model_name, g_vision_model_name, sizeof(vision->model_name) - 1);
-        state->model_sent = true;
+        vision->model_name[sizeof(vision->model_name) - 1] = '\0';
+        state->model_sent_gen = g_vision_model_gen;
     }
 }
 

@@ -27,6 +27,7 @@
 #include "sentai_crazy.h"   // sentai_crazy_send_crtp
 
 #if defined(SENTAI_PLATFORM_SIM) || !defined(__arm__)
+  #include <pthread.h>
   #include <time.h>
   static inline uint32_t cl_now_ms(void) {
       struct timespec ts;
@@ -39,16 +40,36 @@
       ts.tv_nsec = (long)(ms % 1000) * 1000000L;
       nanosleep(&ts, NULL);
   }
+  static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
+  static inline bool cl_lock(void)   { return pthread_mutex_lock(&g_log_mu) == 0; }
+  static inline void cl_unlock(void) { pthread_mutex_unlock(&g_log_mu); }
   #define SENTAI_CL_SDRAM_BSS  /* nothing */
   #define SENTAI_CL_SDRAM_TEXT /* nothing */
 #else
+  #include "libs/base/timer.h"
   #include "third_party/freertos_kernel/include/FreeRTOS.h"
+  #include "third_party/freertos_kernel/include/semphr.h"
   #include "third_party/freertos_kernel/include/task.h"
   static inline uint32_t cl_now_ms(void) {
-      return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+      return (uint32_t)coralmicro::TimerMillis();
   }
   static inline void cl_sleep_ms(uint32_t ms) {
       vTaskDelay(pdMS_TO_TICKS(ms));
+  }
+  static StaticSemaphore_t g_log_mu_buf;
+  static SemaphoreHandle_t g_log_mu = nullptr;
+  static inline bool cl_lock(void) {
+      if (g_log_mu == nullptr) {
+          taskENTER_CRITICAL();
+          if (g_log_mu == nullptr) {
+              g_log_mu = xSemaphoreCreateMutexStatic(&g_log_mu_buf);
+          }
+          taskEXIT_CRITICAL();
+      }
+      return g_log_mu && (xSemaphoreTake(g_log_mu, pdMS_TO_TICKS(200)) == pdTRUE);
+  }
+  static inline void cl_unlock(void) {
+      if (g_log_mu) xSemaphoreGive(g_log_mu);
   }
   #define SENTAI_CL_SDRAM_BSS   __attribute__((section(".sdram_bss"), aligned(4)))
   #define SENTAI_CL_SDRAM_TEXT  __attribute__((section(".sdram_text"), noinline))
@@ -96,7 +117,8 @@ extern "C" __attribute__((weak)) int sentai_crazy_recv_pop(
 
 #define LOG_T_FLOAT            0x07   // we only subscribe to 4 floats
 
-#define POSE_BLOCK_ID          1      // arbitrary; mission code never sees it
+// Block ID 2 avoids colliding with sentai_crazy.cc's LOG_ALTITUDE_BLOCK_ID (1) (COM-H1(d)).
+#define POSE_BLOCK_ID          2
 #define POSE_VARS_N            4
 
 // ===== Bounded constants ==================================================
@@ -149,22 +171,24 @@ static SENTAI_CL_SDRAM_TEXT int cl_drain_for_reply(
         if (sentai_crazy_recv_pop(&port, &ch, buf, sizeof(buf), &n) == 1) {
             if (port == CRTP_PORT_LOG && ch == CH_LOGDATA) {
                 // Side-effect: route into pose cache if this matches our block.
-                if (n >= 4 && buf[0] == g_log.block_id && g_log.subscribed) {
-                    // Payload after [block, ts0, ts1, ts2]: 4 little-endian floats.
-                    if (n >= 4 + 4*4) {
-                        float vx, vy, vz, vyaw;
-                        memcpy(&vx,   buf + 4 + 0,  4);
-                        memcpy(&vy,   buf + 4 + 4,  4);
-                        memcpy(&vz,   buf + 4 + 8,  4);
-                        memcpy(&vyaw, buf + 4 + 12, 4);
-                        if (isfinite(vx) && isfinite(vy) &&
-                            isfinite(vz) && isfinite(vyaw)) {
-                            g_log.x   = vx;
-                            g_log.y   = vy;
-                            g_log.z   = vz;
-                            g_log.yaw = vyaw;
-                            g_log.ready = 1;
-                            g_log.data_frames++;
+                if (n >= 4 + 4*4) {
+                    float vx, vy, vz, vyaw;
+                    memcpy(&vx,   buf + 4 + 0,  4);
+                    memcpy(&vy,   buf + 4 + 4,  4);
+                    memcpy(&vz,   buf + 4 + 8,  4);
+                    memcpy(&vyaw, buf + 4 + 12, 4);
+                    if (isfinite(vx) && isfinite(vy) &&
+                        isfinite(vz) && isfinite(vyaw)) {
+                        if (cl_lock()) {
+                            if (g_log.subscribed && buf[0] == g_log.block_id) {
+                                g_log.x   = vx;
+                                g_log.y   = vy;
+                                g_log.z   = vz;
+                                g_log.yaw = vyaw;
+                                g_log.ready = 1;
+                                g_log.data_frames++;
+                            }
+                            cl_unlock();
                         }
                     }
                 }
@@ -282,10 +306,13 @@ extern "C" SENTAI_CL_SDRAM_TEXT int sentai_crazy_pose_subscribe(int period_ms) {
     if (!sentai_crazy_is_running()) return -1;
 
     // Clear any prior subscription state (idempotent re-subscribe).
-    g_log.subscribed = 0;
-    g_log.ready      = 0;
-    g_log.block_id   = POSE_BLOCK_ID;
+    if (!cl_lock()) return -1;
+    g_log.subscribed  = 0;
+    g_log.ready       = 0;
+    g_log.block_id    = POSE_BLOCK_ID;
+    g_log.x = g_log.y = g_log.z = g_log.yaw = 0.0f;
     g_log.data_frames = 0;
+    cl_unlock();
 
     // Best-effort wipe on the cf2 side — keeps subscribe deterministic
     // when missions are re-run without restarting cf2 SITL.
@@ -295,15 +322,22 @@ extern "C" SENTAI_CL_SDRAM_TEXT int sentai_crazy_pose_subscribe(int period_ms) {
     if (rc != 0) return rc;   // -2 timeout / -3 missing var
 
     // Build CREATE_BLOCK_V2 packet:
-    //   [cmd, block_id, fetch_byte, id_lo, id_hi, ... × N vars]
-    // fetch_byte = (t & 0x0F) | ((t & 0x0F) << 4); both fetch_as and
-    // stored_as equal LOG_T_FLOAT.
+    //   [cmd, block_id, fetch_byte, id_lo, id_hi, ... x N vars]
     uint8_t pkt[2 + POSE_VARS_N * 3];
+    uint8_t block_id = POSE_BLOCK_ID;
+    uint16_t ids[POSE_VARS_N];
+    if (!cl_lock()) return -4;
+    block_id = g_log.block_id;
+    ids[0] = g_log.id_x;
+    ids[1] = g_log.id_y;
+    ids[2] = g_log.id_z;
+    ids[3] = g_log.id_yaw;
+    cl_unlock();
+
     pkt[0] = CMD_CREATE_BLOCK_V2;
-    pkt[1] = g_log.block_id;
+    pkt[1] = block_id;
     int o = 2;
-    const uint16_t ids[POSE_VARS_N] = { g_log.id_x, g_log.id_y, g_log.id_z, g_log.id_yaw };
-    const uint8_t  fetch_byte       = (LOG_T_FLOAT & 0x0F) | ((LOG_T_FLOAT & 0x0F) << 4);
+    const uint8_t fetch_byte = (LOG_T_FLOAT & 0x0F) | ((LOG_T_FLOAT & 0x0F) << 4);
     for (int i = 0; i < POSE_VARS_N; i++) {
         pkt[o++] = fetch_byte;
         cl_pack_le16(pkt + o, ids[i]);
@@ -317,7 +351,7 @@ extern "C" SENTAI_CL_SDRAM_TEXT int sentai_crazy_pose_subscribe(int period_ms) {
         return -4;
     }
     // reply = [block_id, err]; err==0 ok, err==17 (EEXIST) recoverable.
-    if (reply_n >= 2 && reply[0] == g_log.block_id) {
+    if (reply_n >= 2 && reply[0] == block_id) {
         if (reply[1] != 0 && reply[1] != 17) return -4;
     }
 
@@ -326,29 +360,47 @@ extern "C" SENTAI_CL_SDRAM_TEXT int sentai_crazy_pose_subscribe(int period_ms) {
     if (period_10ms < 1)   period_10ms = 1;
     if (period_10ms > 255) period_10ms = 255;
     uint8_t start_pkt[3] = { CMD_START_LOGGING,
-                              (uint8_t)g_log.block_id,
+                              block_id,
                               (uint8_t)period_10ms };
     if (sentai_crazy_send_crtp(CRTP_PORT_LOG, CH_SETTINGS, start_pkt, 3) < 0) return -5;
     if (cl_drain_for_reply(CH_SETTINGS, CMD_START_LOGGING,
                             reply, sizeof(reply), &reply_n, 500) < 0) {
         return -5;
     }
-    if (reply_n < 2 || reply[0] != g_log.block_id || reply[1] != 0) return -5;
+    if (reply_n < 2 || reply[0] != block_id || reply[1] != 0) return -5;
 
+    if (!cl_lock()) return -5;
     g_log.subscribed = 1;
+    cl_unlock();
     return 0;
 }
 
 extern "C" SENTAI_CL_SDRAM_TEXT int sentai_crazy_pose(float* out_x, float* out_y, float* out_z, float* out_yaw) {
-    if (!g_log.subscribed) return -1;
+    if (!sentai_crazy_is_running()) {
+        // Never return a frozen pose after transport stop (COM-H1(d)).
+        if (cl_lock()) {
+            g_log.subscribed = 0;
+            g_log.ready = 0;
+            g_log.x = g_log.y = g_log.z = g_log.yaw = 0.0f;
+            cl_unlock();
+        }
+        return -1;
+    }
 
-    // Drain ≤ LOG_DRAIN_MAX_PKTS — bounded per call.
+    uint8_t block_id = 0;
+    if (!cl_lock()) return -1;
+    uint8_t sub = g_log.subscribed;
+    block_id = g_log.block_id;
+    cl_unlock();
+    if (!sub) return -1;
+
+    // Drain <= LOG_DRAIN_MAX_PKTS — bounded per call.
     for (int i = 0; i < LOG_DRAIN_MAX_PKTS; i++) {
         uint8_t port=0, ch=0, buf[30];
         int     n=0;
         if (sentai_crazy_recv_pop(&port, &ch, buf, sizeof(buf), &n) != 1) break;
         if (port == CRTP_PORT_LOG && ch == CH_LOGDATA &&
-            n >= 4 + 4*4 && buf[0] == g_log.block_id) {
+            n >= 4 + 4*4 && buf[0] == block_id) {
             float vx, vy, vz, vyaw;
             memcpy(&vx,   buf + 4 + 0,  4);
             memcpy(&vy,   buf + 4 + 4,  4);
@@ -356,46 +408,73 @@ extern "C" SENTAI_CL_SDRAM_TEXT int sentai_crazy_pose(float* out_x, float* out_y
             memcpy(&vyaw, buf + 4 + 12, 4);
             if (isfinite(vx) && isfinite(vy) &&
                 isfinite(vz) && isfinite(vyaw)) {
-                g_log.x = vx; g_log.y = vy; g_log.z = vz; g_log.yaw = vyaw;
-                g_log.ready = 1;
-                g_log.data_frames++;
+                if (cl_lock()) {
+                    if (g_log.subscribed && g_log.block_id == block_id) {
+                        g_log.x = vx; g_log.y = vy; g_log.z = vz; g_log.yaw = vyaw;
+                        g_log.ready = 1;
+                        g_log.data_frames++;
+                    }
+                    cl_unlock();
+                }
             }
         }
-        // Else: not our block / wrong port — drop silently (we own the RX queue
-        // for the duration of pose() but mission code shouldn't be using
-        // recv_crtp directly while subscribed; see header concurrency note).
     }
-    if (!g_log.ready) return -2;
+
+    if (!cl_lock()) return -1;
+    if (!g_log.subscribed) { cl_unlock(); return -1; }
+    if (!g_log.ready)      { cl_unlock(); return -2; }
     if (out_x)   *out_x   = g_log.x;
     if (out_y)   *out_y   = g_log.y;
     if (out_z)   *out_z   = g_log.z;
     if (out_yaw) *out_yaw = g_log.yaw;
+    cl_unlock();
     return 0;
 }
 
 extern "C" SENTAI_CL_SDRAM_TEXT int sentai_crazy_pose_stop(void) {
-    if (!g_log.subscribed) return 0;
-    uint8_t stop_pkt[2]   = { CMD_STOP_LOGGING,  g_log.block_id };
-    uint8_t delete_pkt[2] = { CMD_DELETE_BLOCK, g_log.block_id };
-    uint8_t reply[30];
-    int     reply_n = 0;
-    (void)sentai_crazy_send_crtp(CRTP_PORT_LOG, CH_SETTINGS, stop_pkt, 2);
-    (void)cl_drain_for_reply(CH_SETTINGS, CMD_STOP_LOGGING, reply, sizeof(reply), &reply_n, 200);
-    (void)sentai_crazy_send_crtp(CRTP_PORT_LOG, CH_SETTINGS, delete_pkt, 2);
-    (void)cl_drain_for_reply(CH_SETTINGS, CMD_DELETE_BLOCK, reply, sizeof(reply), &reply_n, 200);
-    g_log.subscribed = 0;
-    g_log.ready      = 0;
+    uint8_t was_sub = 0;
+    uint8_t block_id = POSE_BLOCK_ID;
+    if (cl_lock()) {
+        was_sub = g_log.subscribed;
+        block_id = g_log.block_id;
+        // Clear pose cache immediately so concurrent readers never see stale pose.
+        g_log.subscribed = 0;
+        g_log.ready      = 0;
+        g_log.x = g_log.y = g_log.z = g_log.yaw = 0.0f;
+        cl_unlock();
+    }
+    if (was_sub && sentai_crazy_is_running()) {
+        uint8_t stop_pkt[2]   = { CMD_STOP_LOGGING,  block_id };
+        uint8_t delete_pkt[2] = { CMD_DELETE_BLOCK, block_id };
+        uint8_t reply[30];
+        int     reply_n = 0;
+        (void)sentai_crazy_send_crtp(CRTP_PORT_LOG, CH_SETTINGS, stop_pkt, 2);
+        (void)cl_drain_for_reply(CH_SETTINGS, CMD_STOP_LOGGING, reply, sizeof(reply), &reply_n, 200);
+        (void)sentai_crazy_send_crtp(CRTP_PORT_LOG, CH_SETTINGS, delete_pkt, 2);
+        (void)cl_drain_for_reply(CH_SETTINGS, CMD_DELETE_BLOCK, reply, sizeof(reply), &reply_n, 200);
+    }
     return 0;
 }
 
 extern "C" SENTAI_CL_SDRAM_TEXT int sentai_crazy_pose_ready(void) {
-    return (g_log.subscribed && g_log.ready) ? 1 : 0;
+    if (!sentai_crazy_is_running()) return 0;
+    int r = 0;
+    if (cl_lock()) {
+        r = (g_log.subscribed && g_log.ready) ? 1 : 0;
+        cl_unlock();
+    }
+    return r;
 }
 
 extern "C" SENTAI_CL_SDRAM_TEXT void sentai_crazy_log_stats(uint32_t out[4]) {
     if (!out) return;
-    out[0] = g_log.subscribed ? 1u : 0u;
-    out[1] = g_log.toc_n_items;
-    out[2] = g_log.data_frames;
-    out[3] = g_log.subscribed ? (uint32_t)g_log.block_id : 0u;
+    if (cl_lock()) {
+        out[0] = g_log.subscribed ? 1u : 0u;
+        out[1] = g_log.toc_n_items;
+        out[2] = g_log.data_frames;
+        out[3] = g_log.subscribed ? (uint32_t)g_log.block_id : 0u;
+        cl_unlock();
+    } else {
+        out[0] = out[1] = out[2] = out[3] = 0u;
+    }
 }

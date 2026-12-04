@@ -14,8 +14,10 @@
 // Functions (6-bit): SYSTEM=1, CONSOLE=2, CRTP=3
 
 #include "sentai_crazy.h"
+#include "sentai_crazy_log.h"
 #include "sentai_error.h"
 #include "sentai_health.h"
+#include "libs/base/timer.h"
 
 #include <cstdio>
 #include <cstring>
@@ -28,6 +30,9 @@
 
 // Existing UART bridge functions (from modsentai_hal.cc)
 extern "C" {
+extern int  sentai_uart_claim(int owner);
+extern void sentai_uart_release(int owner);
+extern int  sentai_uart_owner(void);
 extern int  sentai_uart_serial_open(void);
 extern void sentai_uart_serial_close(void);
 extern int  sentai_uart_serial_is_open(void);
@@ -37,6 +42,10 @@ extern int  sentai_uart_serial_read(uint8_t* buf, int max_size, int timeout_ms);
 extern void sentai_uart_set_baudrate(uint32_t baudrate);
 extern void sentai_uart_restore_baudrate(void);
 }
+
+static constexpr int kUartOwnerCrazy = 4;
+static constexpr uint16_t kCrazyMaxTocItems = 512u;
+static constexpr int kCrazyMaxTimeoutMs = 30000;
 
 // ===================== CPX Protocol Constants =====================
 #define CPX_START_BYTE   0xFF
@@ -108,12 +117,18 @@ extern void sentai_uart_restore_baudrate(void);
 
 // ===================== Module State =====================
 static volatile int      g_crazy_running = 0;
+static volatile int      g_crazy_rx_active = 0;
+static volatile int      g_crazy_cmd_active = 0;
 static volatile uint32_t g_crazy_baudrate = 0;
 static volatile int      g_crazy_debug   = 0;   // 0=off, 1=summary, 2=hex
 static TaskHandle_t      g_crazy_rx_task = nullptr;
 static SemaphoreHandle_t g_crazy_tx_mutex = nullptr;  // serializes UART writes
 static SemaphoreHandle_t g_crazy_cts = nullptr;        // CTS flow control
 static SemaphoreHandle_t g_crazy_ping_sem = nullptr;   // echo response signal
+static StaticSemaphore_t s_crazy_rx_exit_sem_buf;
+static SemaphoreHandle_t g_crazy_rx_exit_sem = nullptr;
+static StaticSemaphore_t s_crazy_cmd_exit_sem_buf;
+static SemaphoreHandle_t g_crazy_cmd_exit_sem = nullptr;
 
 // ===================== Health counters (P0 robustness) =====================
 static volatile uint32_t g_crazy_tx_ok = 0;       // successful TX
@@ -402,8 +417,8 @@ struct CrazyDispatchSlot {
 };
 
 static struct CrazyDispatchSlot g_dispatch_q[CRAZY_DISPATCH_DEPTH];
-static volatile uint8_t  g_dispatch_head = 0;
-static volatile uint8_t  g_dispatch_tail = 0;
+static uint8_t           g_dispatch_head = 0;
+static uint8_t           g_dispatch_tail = 0;
 static volatile uint32_t g_dispatch_dropped = 0;
 /* Diagnostic: dispatch_push len > CRAZY_DISPATCH_MAX_LEN clamped. Visible
  * via sentai_crazy_dispatch_truncated() so callers can detect silent
@@ -421,17 +436,20 @@ static void led_blink_kick_1s(void);
 extern "C" int sentai_crazy_dispatch_pop(uint8_t* kind, uint8_t* channel,
                                           uint8_t* buf, int max,
                                           int* out_len) {
-    uint8_t head = g_dispatch_head;
-    uint8_t tail = g_dispatch_tail;
+    // SPSC consumer with acquire/release barriers (COM-H1(f)).
+    uint8_t head = __atomic_load_n(&g_dispatch_head, __ATOMIC_RELAXED);
+    uint8_t tail = __atomic_load_n(&g_dispatch_tail, __ATOMIC_ACQUIRE);
     if (head == tail) return 0;
     struct CrazyDispatchSlot* slot = &g_dispatch_q[head];
     *kind = slot->kind;
     *channel = slot->channel;
     int n = slot->len;
     if (n > max) n = max;
-    if (n > 0) memcpy(buf, slot->data, n);
+    if (n > 0) memcpy(buf, slot->data, (size_t)n);
     *out_len = n;
-    g_dispatch_head = (head + 1u) & CRAZY_DISPATCH_MASK;
+    __atomic_store_n(&g_dispatch_head,
+                     (uint8_t)((head + 1u) & CRAZY_DISPATCH_MASK),
+                     __ATOMIC_RELEASE);
     return 1;
 }
 
@@ -453,9 +471,11 @@ static int dispatch_push(uint8_t kind, uint8_t channel,
                    len, (unsigned)CRAZY_DISPATCH_MAX_LEN);
         len = (int)CRAZY_DISPATCH_MAX_LEN;
     }
-    uint8_t tail = g_dispatch_tail;
-    uint8_t next = (tail + 1u) & CRAZY_DISPATCH_MASK;
-    if (next == g_dispatch_head) {
+    // SPSC producer with acquire/release barriers (COM-H1(f)).
+    uint8_t tail = __atomic_load_n(&g_dispatch_tail, __ATOMIC_RELAXED);
+    uint8_t next = (uint8_t)((tail + 1u) & CRAZY_DISPATCH_MASK);
+    uint8_t head = __atomic_load_n(&g_dispatch_head, __ATOMIC_ACQUIRE);
+    if (next == head) {
         g_dispatch_dropped++;
         if (g_crazy_debug >= 1)
             printf("[crazy] dispatch DROPPED (full, kind=%u ch=%u len=%d)\r\n",
@@ -467,7 +487,7 @@ static int dispatch_push(uint8_t kind, uint8_t channel,
     slot->channel = channel;
     slot->len = (uint16_t)len;
     if (len > 0) memcpy(slot->data, data, (size_t)len);
-    g_dispatch_tail = next;
+    __atomic_store_n(&g_dispatch_tail, next, __ATOMIC_RELEASE);
     /* Visual heartbeat: every accepted radio frame flashes the user LED.
      * Single chokepoint so EXEC, USER, and any future kinds all light up
      * the same way without duplicated calls. */
@@ -553,7 +573,7 @@ static void cpx_process_rx(const uint8_t* data, uint16_t len) {
         // The drone-side bridge app (sentai_bridge) instead republishes
         // host packets as CPX_F_APP — caught in the dedicated branch below.)
 
-        // Param response → copy to response slot
+        // Param response → copy to response slot under critical section (COM-C5)
         if (rport == CRTP_PORT_PARAM && g_param_resp_sem) {
             int plen = (int)len - 3;
             if (g_crazy_debug >= 1) {
@@ -563,8 +583,10 @@ static void cpx_process_rx(const uint8_t* data, uint16_t len) {
                 printf("\r\n");
             }
             if (plen > 0 && plen <= CRTP_MAX_PAYLOAD) {
-                memcpy(g_param_resp_buf, &data[3], plen);
+                taskENTER_CRITICAL();
+                memcpy(g_param_resp_buf, &data[3], (size_t)plen);
                 g_param_resp_len = plen;
+                taskEXIT_CRITICAL();
             }
             xSemaphoreGive(g_param_resp_sem);
         }
@@ -595,8 +617,10 @@ static void cpx_process_rx(const uint8_t* data, uint16_t len) {
                     printf("\r\n");
                 }
                 if (plen > 0 && plen <= CRTP_MAX_PAYLOAD) {
-                    memcpy(g_log_resp_buf, &data[3], plen);
+                    taskENTER_CRITICAL();
+                    memcpy(g_log_resp_buf, &data[3], (size_t)plen);
                     g_log_resp_len = plen;
+                    taskEXIT_CRITICAL();
                 }
                 xSemaphoreGive(g_log_resp_sem);
             }
@@ -637,7 +661,12 @@ static void crazy_rx_task(void* param) {
                 last_log_ms = now_ms;
             }
         }
-        if (n <= 0) continue;
+        if (n < 0) {
+            // Avoid 100% CPU busy-spin if UART is closed/unavailable (COM-C1).
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+        if (n == 0) continue;
         total_bytes_seen += (uint32_t)n;
         if (g_crazy_debug >= 2) {
             printf("[crazy] rx +%dB:", n);
@@ -807,6 +836,8 @@ static void crazy_rx_task(void* param) {
     }
 
     printf("[crazy] RX task stopped\r\n");
+    g_crazy_rx_active = 0;
+    if (g_crazy_rx_exit_sem) xSemaphoreGive(g_crazy_rx_exit_sem);
     vTaskDelete(nullptr);
 }
 
@@ -833,7 +864,12 @@ static void crazy_cmd_task(void* param) {
      * drop unsolicited frames after 1s rather than hang, which is the
      * correct trade for safety. */
     while (g_crazy_running) {
-        switch (g_cmd_state) {
+        int cur_state;
+        taskENTER_CRITICAL();
+        cur_state = g_cmd_state;
+        taskEXIT_CRITICAL();
+
+        switch (cur_state) {
         case CMD_IDLE:
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
             last_wake = xTaskGetTickCount();
@@ -843,35 +879,76 @@ static void crazy_cmd_task(void* param) {
             if (g_crazy_debug >= 1)
                 printf("[crazy] CMD: arming...\r\n");
 
+            // Check abort before ARM (COM-C4)
+            taskENTER_CRITICAL();
+            cur_state = g_cmd_state;
+            taskEXIT_CRITICAL();
+            if (cur_state != CMD_STARTING || !g_crazy_running) break;
+
             // Arm the drone (port 0x09, ch 1)
             uint8_t arm_data[2] = {SUPERVISOR_CMD_ARM, 0x01};
             int rc = crtp_send(CRTP_PORT_SUPERVISOR, SUPERVISOR_CH_COMMAND,
                                arm_data, 2);
             if (rc != 0) {
                 SERR_LOG(SERR_CRAZY_ARM_FAIL, rc);
-                g_cmd_state = CMD_IDLE;
+                taskENTER_CRITICAL();
+                if (g_cmd_state == CMD_STARTING) g_cmd_state = CMD_IDLE;
+                taskEXIT_CRITICAL();
                 break;
             }
-            vTaskDelay(pdMS_TO_TICKS(200));
 
-            // Unlock RPYT: send thrust=0 packets
+            // Abortable post-ARM wait (10 x 20ms = 200ms)
+            bool aborted = false;
+            for (int w = 0; w < 10; w++) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                taskENTER_CRITICAL();
+                cur_state = g_cmd_state;
+                taskEXIT_CRITICAL();
+                if (cur_state != CMD_STARTING || !g_crazy_running) {
+                    aborted = true;
+                    break;
+                }
+            }
+            if (aborted) break;
+
+            // Unlock RPYT: send thrust=0 packets, checking for emergency stop on every step
             int unlock_ok = 0;
             for (int i = 0; i < CMD_UNLOCK_PKTS; i++) {
+                taskENTER_CRITICAL();
+                cur_state = g_cmd_state;
+                taskEXIT_CRITICAL();
+                if (cur_state != CMD_STARTING || !g_crazy_running) {
+                    aborted = true;
+                    break;
+                }
                 if (commander_send_setpoint(0, 0, 0, 0) == 0) unlock_ok++;
                 vTaskDelay(pdMS_TO_TICKS(CMD_PERIOD_MS));
             }
+            if (aborted) break;
+
             if (unlock_ok == 0) {
                 SERR_LOG(SERR_CRAZY_UNLOCK_FAIL, CMD_UNLOCK_PKTS);
                 // Try to disarm
                 uint8_t disarm[2] = {SUPERVISOR_CMD_ARM, 0x00};
                 crtp_send(CRTP_PORT_SUPERVISOR, SUPERVISOR_CH_COMMAND,
                           disarm, 2);
-                g_cmd_state = CMD_IDLE;
+                taskENTER_CRITICAL();
+                if (g_cmd_state == CMD_STARTING) g_cmd_state = CMD_IDLE;
+                taskEXIT_CRITICAL();
                 break;
             }
 
-            g_cmd_cts_fails = 0;
-            g_cmd_state = CMD_FLYING;
+            // Atomically transition CMD_STARTING -> CMD_FLYING only if not stopped (COM-C4)
+            bool entered_flying = false;
+            taskENTER_CRITICAL();
+            if (g_cmd_state == CMD_STARTING && g_crazy_running) {
+                g_cmd_cts_fails = 0;
+                g_cmd_state = CMD_FLYING;
+                entered_flying = true;
+            }
+            taskEXIT_CRITICAL();
+            if (!entered_flying) break;
+
             last_wake = xTaskGetTickCount();
 
             if (g_crazy_debug >= 1)
@@ -881,17 +958,23 @@ static void crazy_cmd_task(void* param) {
         }
 
         case CMD_FLYING: {
-            float roll = g_cmd_roll;
-            float pitch = g_cmd_pitch;
-            float yawrate = g_cmd_yawrate;
-            uint16_t thrust = g_cmd_thrust;
+            float roll, pitch, yawrate;
+            uint16_t thrust;
+            taskENTER_CRITICAL();
+            roll = g_cmd_roll;
+            pitch = g_cmd_pitch;
+            yawrate = g_cmd_yawrate;
+            thrust = g_cmd_thrust;
+            taskEXIT_CRITICAL();
 
             int rc = commander_send_setpoint(roll, pitch, yawrate, thrust);
             if (rc != 0) {
                 g_cmd_cts_fails++;
                 if (g_cmd_cts_fails >= CMD_CTS_FAIL_MAX) {
                     SERR_LOG(SERR_CRAZY_CTS_ABORT, g_cmd_cts_fails);
-                    g_cmd_state = CMD_STOPPING;
+                    taskENTER_CRITICAL();
+                    if (g_cmd_state == CMD_FLYING) g_cmd_state = CMD_STOPPING;
+                    taskEXIT_CRITICAL();
                     break;
                 }
             } else {
@@ -918,10 +1001,12 @@ static void crazy_cmd_task(void* param) {
                           disarm_data, 2);
             }
 
+            taskENTER_CRITICAL();
             g_cmd_thrust = 0;
             g_cmd_roll = g_cmd_pitch = g_cmd_yawrate = 0;
             g_cmd_cts_fails = 0;
             g_cmd_state = CMD_IDLE;
+            taskEXIT_CRITICAL();
 
             if (g_cmd_done_sem) xSemaphoreGive(g_cmd_done_sem);
 
@@ -932,23 +1017,40 @@ static void crazy_cmd_task(void* param) {
     }
 
     printf("[crazy] CMD task stopped\r\n");
+    g_crazy_cmd_active = 0;
+    if (g_crazy_cmd_exit_sem) xSemaphoreGive(g_crazy_cmd_exit_sem);
     vTaskDelete(nullptr);
 }
 
 // ===================== CRTP Log Helpers =====================
 // Send a CRTP LOG packet and wait for response (TOC or control channel).
 static int log_send_and_wait(uint8_t ch, const uint8_t* data, int len,
-                             uint8_t* resp, int* resp_len, int timeout_ms) {
+                             uint8_t* resp, int resp_max, int* resp_len,
+                             int timeout_ms) {
+    if (!g_crazy_running || !g_log_resp_sem) return -1;
+    if (timeout_ms < 0) return -2;
+    if (timeout_ms > kCrazyMaxTimeoutMs) timeout_ms = kCrazyMaxTimeoutMs;
+
     xSemaphoreTake(g_log_resp_sem, 0);  // drain stale
+    taskENTER_CRITICAL();
     g_log_resp_len = 0;
+    taskEXIT_CRITICAL();
 
     int rc = crtp_send(CRTP_PORT_LOG, ch, data, len);
     if (rc != 0) return -1;
 
     if (xSemaphoreTake(g_log_resp_sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
-        if (resp && resp_len) {
-            memcpy(resp, g_log_resp_buf, g_log_resp_len);
-            *resp_len = g_log_resp_len;
+        if (resp && resp_len && resp_max > 0) {
+            taskENTER_CRITICAL();
+            int n = g_log_resp_len;
+            if (n < 0) n = 0;
+            if (n > CRTP_MAX_PAYLOAD) n = CRTP_MAX_PAYLOAD;
+            if (n > resp_max) n = resp_max;
+            if (n > 0) memcpy(resp, g_log_resp_buf, (size_t)n);
+            taskEXIT_CRITICAL();
+            *resp_len = n;
+        } else if (resp_len) {
+            *resp_len = 0;
         }
         return 0;
     }
@@ -963,30 +1065,39 @@ static int log_discover_altitude(void) {
     uint8_t resp[32];
     int rlen = 0;
 
-    int rc = log_send_and_wait(LOG_TOC_CH, &cmd, 1, resp, &rlen, 1000);
+    int rc = log_send_and_wait(LOG_TOC_CH, &cmd, 1, resp, (int)sizeof(resp), &rlen, 1000);
     if (rc != 0) {
         SERR_LOG(SERR_CRAZY_LOG_TOC, rc);
         return -1;
     }
     if (rlen < 3 || resp[0] != LOG_TOC_GET_INFO_V2) return -2;
 
-    uint16_t count = resp[1] | (resp[2] << 8);
+    uint16_t count = (uint16_t)(resp[1] | (resp[2] << 8));
+    if (count > kCrazyMaxTocItems) count = kCrazyMaxTocItems;
     printf("[crazy] log TOC: %u vars, scanning for stateEstimate.z...\r\n", count);
 
+    int consec_fails = 0;
     for (uint16_t id = 0; id < count; id++) {
         uint8_t req[3] = {LOG_TOC_GET_ITEM_V2,
                           (uint8_t)(id & 0xFF), (uint8_t)(id >> 8)};
         rlen = 0;
-        if (log_send_and_wait(LOG_TOC_CH, req, 3, resp, &rlen, 500) != 0)
+        if (log_send_and_wait(LOG_TOC_CH, req, 3, resp, (int)sizeof(resp), &rlen, 500) != 0) {
+            if (++consec_fails >= 8) break;
             continue;
+        }
+        consec_fails = 0;
 
         // Response: [cmd, id_lo, id_hi, type, group\0name\0]
         if (rlen < 6) continue;
 
+        // Bounded NUL search on wire strings (COM-H1(a))
         const char* group = (const char*)&resp[4];
-        int glen = (int)strlen(group);
-        if (4 + glen + 1 >= rlen) continue;
+        size_t glen = strnlen(group, (size_t)(rlen - 4));
+        if (glen == 0 || 4 + (int)glen + 1 >= rlen) continue;
         const char* name = group + glen + 1;
+        size_t name_rem = (size_t)(rlen - (4 + (int)glen + 1));
+        size_t nlen = strnlen(name, name_rem);
+        if (nlen == 0 || nlen >= name_rem) continue;  // missing NUL terminator
 
         if (strcmp(group, "stateEstimate") == 0 && strcmp(name, "z") == 0) {
             g_log_state_z_id = (int16_t)id;
@@ -1009,7 +1120,7 @@ static int log_start_altitude(void) {
 
     // Reset all log blocks first (clean state)
     uint8_t reset_cmd = LOG_CTRL_RESET;
-    log_send_and_wait(LOG_CONTROL_CH, &reset_cmd, 1, resp, &rlen, 500);
+    log_send_and_wait(LOG_CONTROL_CH, &reset_cmd, 1, resp, (int)sizeof(resp), &rlen, 500);
 
     // Create block: [cmd, block_id, type, id_lo, id_hi]
     uint8_t create[5] = {
@@ -1020,7 +1131,7 @@ static int log_start_altitude(void) {
         (uint8_t)(g_log_state_z_id >> 8),
     };
     rlen = 0;
-    int rc = log_send_and_wait(LOG_CONTROL_CH, create, 5, resp, &rlen, 500);
+    int rc = log_send_and_wait(LOG_CONTROL_CH, create, 5, resp, (int)sizeof(resp), &rlen, 500);
     if (rc != 0) {
         SERR_LOG(SERR_CRAZY_LOG_CREATE, rc);
         return -2;
@@ -1037,7 +1148,7 @@ static int log_start_altitude(void) {
         LOG_ALTITUDE_PERIOD,
     };
     rlen = 0;
-    rc = log_send_and_wait(LOG_CONTROL_CH, start, 3, resp, &rlen, 500);
+    rc = log_send_and_wait(LOG_CONTROL_CH, start, 3, resp, (int)sizeof(resp), &rlen, 500);
     if (rc != 0) {
         SERR_LOG(SERR_CRAZY_LOG_START, rc);
         return -4;
@@ -1060,10 +1171,10 @@ static void log_stop_altitude(void) {
     int rlen = 0;
 
     uint8_t stop_cmd[2] = {LOG_CTRL_STOP_BLOCK, LOG_ALTITUDE_BLOCK_ID};
-    log_send_and_wait(LOG_CONTROL_CH, stop_cmd, 2, resp, &rlen, 300);
+    log_send_and_wait(LOG_CONTROL_CH, stop_cmd, 2, resp, (int)sizeof(resp), &rlen, 300);
 
     uint8_t del_cmd[2] = {LOG_CTRL_DELETE_BLOCK, LOG_ALTITUDE_BLOCK_ID};
-    log_send_and_wait(LOG_CONTROL_CH, del_cmd, 2, resp, &rlen, 300);
+    log_send_and_wait(LOG_CONTROL_CH, del_cmd, 2, resp, (int)sizeof(resp), &rlen, 300);
 
     g_log_block_running = false;
     g_log_altitude_valid = false;
@@ -1087,39 +1198,65 @@ extern "C" uint32_t sentai_crazy_get_baudrate(void) {
     return g_crazy_running ? g_crazy_baudrate : 0u;
 }
 
+// Bounded UART RX drain helper (COM-C6): <= max_reads and <= max_ms total,
+// run BEFORE spawning crazy_rx_task so continuous peer telemetry can never hang boot.
+static void crazy_drain_uart_bounded(int max_reads, uint32_t max_ms) {
+    uint8_t junk[64];
+    const uint64_t deadline = coralmicro::TimerMillis() + max_ms;
+    for (int i = 0; i < max_reads; ++i) {
+        if (coralmicro::TimerMillis() >= deadline) break;
+        int n = sentai_uart_serial_read(junk, sizeof(junk), 5);
+        if (n <= 0) break;
+    }
+}
+
 extern "C" int sentai_crazy_init(uint32_t baudrate) {
+    const uint32_t eff_baud = (baudrate > 0) ? baudrate : 115200u;
     // Idempotent no-op if already running at the same baudrate (OP-S10-W27).
-    if (g_crazy_running && baudrate == g_crazy_baudrate) {
+    if (g_crazy_running && eff_baud == g_crazy_baudrate) {
         return 0;
     }
     // If already running at a different baudrate, do a full stop+reinit (resync UART).
     if (g_crazy_running) {
         printf("[crazy] re-init: stopping first...\r\n");
-        sentai_crazy_stop();
-        vTaskDelay(pdMS_TO_TICKS(200));
+        if (sentai_crazy_stop() != 0) {
+            printf("[crazy] re-init: stop failed\r\n");
+            return -5;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    if (g_crazy_rx_active || g_crazy_cmd_active) {
+        printf("[crazy] previous tasks still active (rx=%d cmd=%d)\r\n",
+               g_crazy_rx_active, g_crazy_cmd_active);
+        return -5;
+    }
+
+    // Claim centralized LPUART6 ownership before touching baudrate/UART (COM-C1).
+    if (sentai_uart_claim(kUartOwnerCrazy) != 0) {
+        printf("[crazy] UART busy (owner=%d)\r\n", sentai_uart_owner());
+        return -4;
     }
 
     // Set baudrate (576000 is typical for CF deck UART)
     if (baudrate != 115200 && baudrate > 0) {
         sentai_uart_set_baudrate(baudrate);
     }
-    g_crazy_baudrate = (baudrate > 0) ? baudrate : 115200u;
+    g_crazy_baudrate = eff_baud;
 
     // Open UART
     if (!sentai_uart_serial_open()) {
         printf("[crazy] UART open failed\r\n");
+        sentai_uart_restore_baudrate();
+        sentai_uart_release(kUartOwnerCrazy);
         return -1;
     }
 
     // Synchronisation objects are created ONCE and live for the firmware's
-    // lifetime (audit 2026-10-30, M7).  They used to be re-created on every
-    // init and vSemaphoreDelete()d in stop(): a late RX/CMD task iteration,
-    // the CRTP dispatcher or a REPL caller still holding the old handle
-    // became a use-after-free, and g_telem_resp_sem was never deleted at
-    // all (one leaked semaphore per init/stop cycle).  Binary semaphores
-    // are drained here so a stale give from the previous session cannot
-    // satisfy the first wait of this one.
+    // lifetime (audit 2026-10-30, M7).  Binary semaphores are drained here so
+    // a stale give from the previous session cannot satisfy the first wait.
     if (!g_crazy_tx_mutex) g_crazy_tx_mutex = xSemaphoreCreateMutex();
+    if (!g_crazy_rx_exit_sem) g_crazy_rx_exit_sem = xSemaphoreCreateBinaryStatic(&s_crazy_rx_exit_sem_buf);
+    if (!g_crazy_cmd_exit_sem) g_crazy_cmd_exit_sem = xSemaphoreCreateBinaryStatic(&s_crazy_cmd_exit_sem_buf);
     SemaphoreHandle_t* const binaries[] = {
         &g_crazy_cts, &g_crazy_ping_sem, &g_param_resp_sem, &g_cmd_done_sem,
         &g_log_resp_sem, &g_log_data_sem, &g_telem_resp_sem};
@@ -1127,6 +1264,8 @@ extern "C" int sentai_crazy_init(uint32_t baudrate) {
         if (!*h) *h = xSemaphoreCreateBinary();
         else (void)xSemaphoreTake(*h, 0);
     }
+    while (xSemaphoreTake(g_crazy_rx_exit_sem, 0) == pdTRUE) {}
+    while (xSemaphoreTake(g_crazy_cmd_exit_sem, 0) == pdTRUE) {}
 
     /* Visual heartbeat timer — allocated once at init, reused for
      * every accepted radio frame. See led_blink_kick_1s comments. */
@@ -1134,19 +1273,36 @@ extern "C" int sentai_crazy_init(uint32_t baudrate) {
         g_led_blink_timer = xTimerCreate(
             "crzLed", pdMS_TO_TICKS(1000), pdFALSE, nullptr,
             led_blink_timer_cb);
-        /* If allocation fails the LED simply won't flash; no fault
-         * path — heartbeat is diagnostic, not mission-critical. */
     }
 
     if (!g_crazy_tx_mutex || !g_crazy_cts || !g_crazy_ping_sem ||
         !g_param_resp_sem || !g_cmd_done_sem ||
-        !g_log_resp_sem || !g_log_data_sem || !g_telem_resp_sem) {
+        !g_log_resp_sem || !g_log_data_sem || !g_telem_resp_sem ||
+        !g_crazy_rx_exit_sem || !g_crazy_cmd_exit_sem) {
         printf("[crazy] semaphore create failed\r\n");
+        sentai_uart_restore_baudrate();
         sentai_uart_serial_close();
+        sentai_uart_release(kUartOwnerCrazy);
         return -2;
     }
 
+    // --- Bounded pre-task UART sync/drain (COM-C6) ---
+    // Run BEFORE spawning crazy_rx_task to eliminate dual-reader race and
+    // guarantee bounded boot latency even on continuous peer telemetry.
+    crazy_drain_uart_bounded(16, 100);
+    {
+        uint8_t cts[2] = {CPX_START_BYTE, 0x00};
+        sentai_uart_serial_write(cts, 2);
+    }
+    vTaskDelay(pdMS_TO_TICKS(20));
+    crazy_drain_uart_bounded(16, 100);
+    {
+        uint8_t cts[2] = {CPX_START_BYTE, 0x00};
+        sentai_uart_serial_write(cts, 2);
+    }
+
     g_crazy_running = 1;
+    g_crazy_rx_active = 1;
 
     // Start RX task (parses CPX frames, handles CTS flow control)
     BaseType_t rc = xTaskCreate(crazy_rx_task, "crazy_rx",
@@ -1156,12 +1312,18 @@ extern "C" int sentai_crazy_init(uint32_t baudrate) {
     if (rc != pdPASS) {
         printf("[crazy] task create failed\r\n");
         g_crazy_running = 0;
+        g_crazy_rx_active = 0;
+        sentai_uart_restore_baudrate();
         sentai_uart_serial_close();
+        sentai_uart_release(kUartOwnerCrazy);
         return -3;
     }
 
-    // Start CMD task (sends Commander setpoints at 50 Hz)
+    // Start CMD task (sends Commander setpoints at 20 Hz)
+    taskENTER_CRITICAL();
     g_cmd_state = CMD_IDLE;
+    taskEXIT_CRITICAL();
+    g_crazy_cmd_active = 1;
     rc = xTaskCreate(crazy_cmd_task, "crazy_cmd",
                      2048 / sizeof(StackType_t),
                      nullptr, tskIDLE_PRIORITY + 2,
@@ -1169,43 +1331,24 @@ extern "C" int sentai_crazy_init(uint32_t baudrate) {
     if (rc != pdPASS) {
         printf("[crazy] cmd task create failed\r\n");
         g_crazy_running = 0;
-        vTaskDelay(pdMS_TO_TICKS(200));
-        sentai_uart_serial_close();
+        g_crazy_cmd_active = 0;
+        // Join already-spawned RX task before closing UART.
+        if (xSemaphoreTake(g_crazy_rx_exit_sem, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+            g_crazy_rx_task = nullptr;
+            sentai_uart_restore_baudrate();
+            sentai_uart_serial_close();
+            sentai_uart_release(kUartOwnerCrazy);
+        }
         return -3;
     }
 
-    // --- Sync / reconnect sequence ---
-    // Handles both fresh boot (CF sends CTS) and reconnect (CF TX blocked).
-    // 1. Flush stale RX data
-    {
-        uint8_t junk[64];
-        while (sentai_uart_serial_read(junk, sizeof(junk), 10) > 0) {}
-    }
+    vTaskDelay(pdMS_TO_TICKS(30));
 
-    // 2. Send CTS to unblock firmware TX (in case it's waiting)
-    {
-        uint8_t cts[2] = {CPX_START_BYTE, 0x00};
-        sentai_uart_serial_write(cts, 2);
-    }
-    vTaskDelay(pdMS_TO_TICKS(50));
-
-    // 3. Flush any stale response
-    {
-        uint8_t junk[64];
-        while (sentai_uart_serial_read(junk, sizeof(junk), 10) > 0) {}
-    }
-
-    // 4. Send CTS again — clean state
-    {
-        uint8_t cts[2] = {CPX_START_BYTE, 0x00};
-        sentai_uart_serial_write(cts, 2);
-    }
-    vTaskDelay(pdMS_TO_TICKS(50));
-
-    // 5. Pre-give CTS semaphore so bridge enable TX can proceed
+    // Pre-give CTS semaphore so bridge enable TX can proceed
     xSemaphoreGive(g_crazy_cts);
 
-    // 6. Enable CRTP bridge on CrazyFlie
+    // Enable CRTP bridge on CrazyFlie
     int r1 = cpx_send_system(CPX_SYS_SET_BRIDGE, 0x01);
     if (g_crazy_debug >= 1 || r1 != 0) {
         printf("[crazy] enable bridge: %s (%d)\r\n", r1 == 0 ? "ok" : "FAIL", r1);
@@ -1215,7 +1358,7 @@ extern "C" int sentai_crazy_init(uint32_t baudrate) {
     vTaskDelay(pdMS_TO_TICKS(50));
     xSemaphoreGive(g_crazy_cts);
 
-    // 7. Set client connected
+    // Set client connected
     int r2 = cpx_send_system(CPX_SYS_SET_CLIENT, 0x01);
     if (g_crazy_debug >= 1 || r2 != 0) {
         printf("[crazy] set client: %s (%d)\r\n", r2 == 0 ? "ok" : "FAIL", r2);
@@ -1227,42 +1370,79 @@ extern "C" int sentai_crazy_init(uint32_t baudrate) {
 }
 
 extern "C" int sentai_crazy_stop(void) {
-    if (!g_crazy_running) return 0;
-
-    // Abort HL fly() if active
-    if (g_hl_busy) {
-        g_hl_abort = true;
-        sentai_crazy_stop_motors(0);
-        // fly() will see abort and clean up
+    if (!g_crazy_running && !g_crazy_rx_active && !g_crazy_cmd_active) {
+        if (sentai_uart_owner() == kUartOwnerCrazy) {
+            sentai_uart_restore_baudrate();
+            sentai_uart_serial_close();
+            sentai_uart_release(kUartOwnerCrazy);
+        }
+        return 0;
     }
 
-    // Stop commander task if flying
-    if (g_cmd_state != CMD_IDLE) {
-        g_cmd_state = CMD_STOPPING;
-        // Unblock CMD task if stuck waiting for CTS
+    if (g_crazy_running) {
+        // Abort HL fly() if active
+        if (g_hl_busy) {
+            g_hl_abort = true;
+            sentai_crazy_stop_motors(0);
+        }
+
+        // Stop commander task if flying
+        bool cmd_busy = false;
+        taskENTER_CRITICAL();
+        if (g_cmd_state != CMD_IDLE) {
+            g_cmd_state = CMD_STOPPING;
+            cmd_busy = true;
+        }
+        taskEXIT_CRITICAL();
+        if (cmd_busy) {
+            if (g_cmd_task) xTaskNotifyGive(g_cmd_task);
+            if (g_crazy_cts) xSemaphoreGive(g_crazy_cts);
+            xSemaphoreTake(g_cmd_done_sem, pdMS_TO_TICKS(3000));
+        }
+
+        // Stop CRTP pose log subscription and altitude log block cleanly
+        (void)sentai_crazy_pose_stop();
+        if (g_log_block_running) {
+            if (g_crazy_cts) xSemaphoreGive(g_crazy_cts);
+            log_stop_altitude();
+        }
+
+        // Clean disconnect: disable bridge + client disconnected
         if (g_crazy_cts) xSemaphoreGive(g_crazy_cts);
-        // Wait for it to finish (generous timeout)
-        xSemaphoreTake(g_cmd_done_sem, pdMS_TO_TICKS(3000));
-    }
-
-    // Clean disconnect: disable bridge + client disconnected
-    // Stop log block first (while CRTP bridge is still active)
-    if (g_log_block_running) {
-        // Give CTS in case TX is blocked
+        cpx_send_system(CPX_SYS_SET_BRIDGE, 0x00);
+        vTaskDelay(pdMS_TO_TICKS(50));
         if (g_crazy_cts) xSemaphoreGive(g_crazy_cts);
-        log_stop_altitude();
+        cpx_send_system(CPX_SYS_SET_CLIENT, 0x00);
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
-
-    // Give CTS in case TX is blocked
-    if (g_crazy_cts) xSemaphoreGive(g_crazy_cts);
-    cpx_send_system(CPX_SYS_SET_BRIDGE, 0x00);
-    vTaskDelay(pdMS_TO_TICKS(50));
-    if (g_crazy_cts) xSemaphoreGive(g_crazy_cts);
-    cpx_send_system(CPX_SYS_SET_CLIENT, 0x00);
-    vTaskDelay(pdMS_TO_TICKS(50));
 
     g_crazy_running = 0;
-    vTaskDelay(pdMS_TO_TICKS(200));  // let RX task exit
+
+    // Wake CMD task so it sees g_crazy_running == 0 immediately
+    if (g_cmd_task) xTaskNotifyGive(g_cmd_task);
+    if (g_crazy_cts) xSemaphoreGive(g_crazy_cts);
+
+    // Bounded join of BOTH RX and CMD tasks (COM-C6)
+    bool join_ok = true;
+    if (g_crazy_rx_active && g_crazy_rx_exit_sem) {
+        if (xSemaphoreTake(g_crazy_rx_exit_sem, pdMS_TO_TICKS(1000)) != pdTRUE &&
+            g_crazy_rx_active) {
+            printf("[crazy] RX task join timeout\r\n");
+            join_ok = false;
+        }
+    }
+    if (g_crazy_cmd_active && g_crazy_cmd_exit_sem) {
+        if (xSemaphoreTake(g_crazy_cmd_exit_sem, pdMS_TO_TICKS(1000)) != pdTRUE &&
+            g_crazy_cmd_active) {
+            printf("[crazy] CMD task join timeout\r\n");
+            join_ok = false;
+        }
+    }
+    if (!join_ok) {
+        return -1;
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(2));
 
     // Semaphores are persistent (see init): never deleted, only drained so
     // the next init starts from a known-empty state.
@@ -1272,8 +1452,14 @@ extern "C" int sentai_crazy_stop(void) {
     for (SemaphoreHandle_t h : binaries) {
         if (h) (void)xSemaphoreTake(h, 0);
     }
+    g_crazy_rx_task = nullptr;
     g_cmd_task = nullptr;
+    taskENTER_CRITICAL();
     g_cmd_state = CMD_IDLE;
+    g_cmd_thrust = 0;
+    g_cmd_roll = g_cmd_pitch = g_cmd_yawrate = 0;
+    g_cmd_cts_fails = 0;
+    taskEXIT_CRITICAL();
 
     // Reset cached param IDs (will re-discover on next init)
     g_param_motor_m1 = g_param_motor_m2 = g_param_motor_m3 = g_param_motor_m4 = -1;
@@ -1284,9 +1470,11 @@ extern "C" int sentai_crazy_stop(void) {
     g_log_block_running = false;
     g_log_altitude_valid = false;
     g_log_altitude = 0.0f;
+    (void)sentai_crazy_pose_stop();
 
     sentai_uart_restore_baudrate();
     sentai_uart_serial_close();
+    sentai_uart_release(kUartOwnerCrazy);
 
     printf("[crazy] stopped\r\n");
     return 0;
@@ -1483,6 +1671,8 @@ extern "C" int sentai_crazy_send_extpose(float x, float y, float z,
 extern "C" int sentai_crazy_ping(int timeout_ms) {
     if (!g_crazy_running) return -1;
     if (!g_crazy_ping_sem) return -1;
+    if (timeout_ms < 0) return -3;
+    if (timeout_ms > kCrazyMaxTimeoutMs) timeout_ms = kCrazyMaxTimeoutMs;
 
     // Drain any stale semaphore
     xSemaphoreTake(g_crazy_ping_sem, 0);
@@ -1513,23 +1703,37 @@ extern "C" int sentai_crazy_ping(int timeout_ms) {
 
 // ===================== CRTP Param Helpers =====================
 // Send a CRTP packet and wait for response on the same port.
-// Copies response payload (after CRTP header) into resp buffer.
-// Returns 0 on success, -1 send fail, -2 timeout.
+// Copies response payload (after CRTP header) into resp buffer (clamped to resp_max).
+// Returns 0 on success, -1 not running / send fail, -2 timeout / invalid args.
 static int crtp_param_send_and_wait(uint8_t ch,
                                     const uint8_t* data, int len,
-                                    uint8_t* resp, int* resp_len,
+                                    uint8_t* resp, int resp_max, int* resp_len,
                                     int timeout_ms) {
+    if (!g_crazy_running || !g_param_resp_sem) return -1;
+    if (timeout_ms < 0) return -2;
+    if (timeout_ms > kCrazyMaxTimeoutMs) timeout_ms = kCrazyMaxTimeoutMs;
+
     // Drain stale semaphore
     xSemaphoreTake(g_param_resp_sem, 0);
+    taskENTER_CRITICAL();
     g_param_resp_len = 0;
+    taskEXIT_CRITICAL();
 
     int rc = crtp_send(CRTP_PORT_PARAM, ch, data, len);
     if (rc != 0) return -1;
 
     if (xSemaphoreTake(g_param_resp_sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) {
-        if (resp && resp_len) {
-            memcpy(resp, g_param_resp_buf, g_param_resp_len);
-            *resp_len = g_param_resp_len;
+        if (resp && resp_len && resp_max > 0) {
+            taskENTER_CRITICAL();
+            int n = g_param_resp_len;
+            if (n < 0) n = 0;
+            if (n > CRTP_MAX_PAYLOAD) n = CRTP_MAX_PAYLOAD;
+            if (n > resp_max) n = resp_max;
+            if (n > 0) memcpy(resp, g_param_resp_buf, (size_t)n);
+            taskEXIT_CRITICAL();
+            *resp_len = n;
+        } else if (resp_len) {
+            *resp_len = 0;
         }
         return 0;
     }
@@ -1539,7 +1743,7 @@ static int crtp_param_send_and_wait(uint8_t ch,
 // Write a uint8 param by ID.  Returns 0=ok, negative=error.
 static int param_write_u8(uint16_t id, uint8_t value) {
     uint8_t data[3] = {(uint8_t)(id & 0xFF), (uint8_t)(id >> 8), value};
-    return crtp_param_send_and_wait(PARAM_WRITE_CH, data, 3, nullptr, nullptr, 500);
+    return crtp_param_send_and_wait(PARAM_WRITE_CH, data, 3, nullptr, 0, nullptr, 500);
 }
 
 // Write a uint16 param by ID.  Returns 0=ok, negative=error.
@@ -1549,7 +1753,7 @@ static int param_write_u16(uint16_t id, uint16_t value) {
     data[1] = id >> 8;
     data[2] = value & 0xFF;
     data[3] = value >> 8;
-    return crtp_param_send_and_wait(PARAM_WRITE_CH, data, 4, nullptr, nullptr, 500);
+    return crtp_param_send_and_wait(PARAM_WRITE_CH, data, 4, nullptr, 0, nullptr, 500);
 }
 
 static int param_write_float(uint16_t id, float value) {
@@ -1557,37 +1761,44 @@ static int param_write_float(uint16_t id, float value) {
     data[0] = id & 0xFF;
     data[1] = id >> 8;
     memcpy(data + 2, &value, 4);
-    return crtp_param_send_and_wait(PARAM_WRITE_CH, data, 6, nullptr, nullptr, 700);
+    return crtp_param_send_and_wait(PARAM_WRITE_CH, data, 6, nullptr, 0, nullptr, 700);
 }
 
 static int param_find_by_name(const char* group_want, const char* name_want,
                               uint16_t* id_out) {
+    if (!g_crazy_running || !g_param_resp_sem) return -1;
     if (!group_want || !name_want || !id_out) return -10;
     *id_out = 0;
 
     uint8_t cmd = PARAM_TOC_GET_INFO_V2;
     uint8_t resp[32];
     int rlen = 0;
-    int rc = crtp_param_send_and_wait(PARAM_TOC_CH, &cmd, 1, resp, &rlen, 1000);
+    int rc = crtp_param_send_and_wait(PARAM_TOC_CH, &cmd, 1, resp, (int)sizeof(resp), &rlen, 1000);
     if (rc != 0) return -1;
     if (rlen < 3 || resp[0] != PARAM_TOC_GET_INFO_V2) return -2;
 
-    const uint16_t count = resp[1] | (resp[2] << 8);
+    uint16_t count = (uint16_t)(resp[1] | (resp[2] << 8));
+    if (count > kCrazyMaxTocItems) count = kCrazyMaxTocItems;
+
+    int consec_fails = 0;
     for (uint16_t id = 0; id < count; ++id) {
         uint8_t req[3] = {PARAM_TOC_GET_ITEM_V2,
                           (uint8_t)(id & 0xFF), (uint8_t)(id >> 8)};
         rlen = 0;
-        if (crtp_param_send_and_wait(PARAM_TOC_CH, req, 3, resp, &rlen, 500) != 0)
+        if (crtp_param_send_and_wait(PARAM_TOC_CH, req, 3, resp, (int)sizeof(resp), &rlen, 500) != 0) {
+            if (++consec_fails >= 8) break;
             continue;
+        }
+        consec_fails = 0;
         if (rlen < 6 || resp[0] != PARAM_TOC_GET_ITEM_V2) continue;
 
         const char* group = (const char*)&resp[4];
-        const int group_len = (int)strnlen(group, (size_t)(rlen - 4));
-        if (group_len <= 0 || 4 + group_len + 1 >= rlen) continue;
+        const size_t group_len = strnlen(group, (size_t)(rlen - 4));
+        if (group_len == 0 || 4 + (int)group_len + 1 >= rlen) continue;
         const char* name = group + group_len + 1;
-        const int name_len =
-            (int)strnlen(name, (size_t)(rlen - (4 + group_len + 1)));
-        if (name_len <= 0) continue;
+        const size_t name_rem = (size_t)(rlen - (4 + (int)group_len + 1));
+        const size_t name_len = strnlen(name, name_rem);
+        if (name_len == 0 || name_len >= name_rem) continue;  // missing NUL terminator
 
         if (strcmp(group, group_want) == 0 && strcmp(name, name_want) == 0) {
             *id_out = id;
@@ -1599,18 +1810,22 @@ static int param_find_by_name(const char* group_want, const char* name_want,
 
 extern "C" int sentai_crazy_param_find(const char* group, const char* name,
                                         uint16_t* id_out) {
+    if (!g_crazy_running || !g_param_resp_sem) return -1;
     return param_find_by_name(group, name, id_out);
 }
 
 extern "C" int sentai_crazy_param_write_u8(uint16_t id, uint8_t value) {
+    if (!g_crazy_running || !g_param_resp_sem) return -1;
     return param_write_u8(id, value);
 }
 
 extern "C" int sentai_crazy_param_write_float(uint16_t id, float value) {
+    if (!g_crazy_running || !g_param_resp_sem) return -1;
     return param_write_float(id, value);
 }
 
 extern "C" int sentai_crazy_set_extpos_stddev(float stddev_m) {
+    if (!g_crazy_running || !g_param_resp_sem) return -1;
     uint16_t id = 0;
     int rc = param_find_by_name("locSrv", "extPosStdDev", &id);
     if (rc != 0) return rc;
@@ -1618,6 +1833,7 @@ extern "C" int sentai_crazy_set_extpos_stddev(float stddev_m) {
 }
 
 extern "C" int sentai_crazy_kalman_reset_before_extpos(void) {
+    if (!g_crazy_running || !g_param_resp_sem) return -1;
     uint16_t est_id = 0;
     uint16_t reset_id = 0;
     int est_rc = param_find_by_name("stabilizer", "estimator", &est_id);
@@ -1638,12 +1854,13 @@ extern "C" int sentai_crazy_kalman_reset_before_extpos(void) {
 // Scan the CF param TOC to discover motorPowerSet.{m1,m2,m3,m4,enable} IDs.
 // Stores IDs in g_param_motor_* statics.  Returns 0 if all 5 found.
 static int param_discover_motors(void) {
+    if (!g_crazy_running || !g_param_resp_sem) return -1;
     // Step 1: Get TOC info (param count)
     uint8_t cmd = PARAM_TOC_GET_INFO_V2;
     uint8_t resp[32];
     int rlen = 0;
 
-    int src = crtp_param_send_and_wait(PARAM_TOC_CH, &cmd, 1, resp, &rlen, 1000);
+    int src = crtp_param_send_and_wait(PARAM_TOC_CH, &cmd, 1, resp, (int)sizeof(resp), &rlen, 1000);
     if (src != 0) {
         printf("[crazy] param TOC info failed (send_and_wait=%d)\r\n", src);
         return -1;
@@ -1659,27 +1876,35 @@ static int param_discover_motors(void) {
         return -2;
     }
 
-    uint16_t count = resp[1] | (resp[2] << 8);
+    uint16_t count = (uint16_t)(resp[1] | (resp[2] << 8));
+    if (count > kCrazyMaxTocItems) count = kCrazyMaxTocItems;
     if (g_crazy_debug >= 1)
         printf("[crazy] param TOC: %u params, scanning...\r\n", count);
 
     // Step 2: Scan TOC items for motorPowerSet group
     int found = 0;
+    int consec_fails = 0;
     for (uint16_t id = 0; id < count && found < 5; id++) {
         uint8_t req[3] = {PARAM_TOC_GET_ITEM_V2,
                           (uint8_t)(id & 0xFF), (uint8_t)(id >> 8)};
         rlen = 0;
 
-        if (crtp_param_send_and_wait(PARAM_TOC_CH, req, 3, resp, &rlen, 500) != 0)
+        if (crtp_param_send_and_wait(PARAM_TOC_CH, req, 3, resp, (int)sizeof(resp), &rlen, 500) != 0) {
+            if (++consec_fails >= 8) break;
             continue;
+        }
+        consec_fails = 0;
 
         // Response: [cmd, id_lo, id_hi, type, group\0name\0]
         if (rlen < 6) continue;
 
         const char* group = (const char*)&resp[4];
-        int group_len = (int)strlen(group);
-        if (4 + group_len + 1 >= rlen) continue;
+        size_t group_len = strnlen(group, (size_t)(rlen - 4));
+        if (group_len == 0 || 4 + (int)group_len + 1 >= rlen) continue;
         const char* name = group + group_len + 1;
+        size_t name_rem = (size_t)(rlen - (4 + (int)group_len + 1));
+        size_t name_len = strnlen(name, name_rem);
+        if (name_len == 0 || name_len >= name_rem) continue;  // missing NUL terminator
 
         if (strcmp(group, "motorPowerSet") == 0) {
             if      (strcmp(name, "m1") == 0)     { g_param_motor_m1 = (int16_t)id; found++; }
@@ -1689,7 +1914,7 @@ static int param_discover_motors(void) {
             else if (strcmp(name, "enable") == 0) { g_param_motor_enable = (int16_t)id; found++; }
 
             if (g_crazy_debug >= 1)
-                printf("[crazy] param %s.%s → id=%u\r\n", group, name, id);
+                printf("[crazy] param %s.%s -> id=%u\r\n", group, name, id);
         }
     }
 
@@ -1706,9 +1931,12 @@ static int param_discover_motors(void) {
 // Sets motorPowerSet.m1-m4 to power, enables motorPowerSet.enable=1,
 // waits duration_ms, then disables and zeros.  Exactly like cflib motor test.
 // power: 0-65535 (10% = 6553, 100% = 65535)
-// Returns 0 on success, negative on error.
+// Returns 0 on success, -1=not running, -2=param discovery failed,
+//         -3=invalid duration_ms, -4=motor-off failure (safety fallback issued).
 extern "C" int sentai_crazy_test_fly(uint16_t power, int duration_ms) {
     if (!g_crazy_running) return -1;
+    // Reject negative duration_ms (49-day wrap) and cap runaway bench tests (COM-C4).
+    if (duration_ms < 0 || duration_ms > 30000) return -3;
 
     // Discover motor param IDs if not already done
     if (g_param_motor_enable < 0) {
@@ -1724,40 +1952,75 @@ extern "C" int sentai_crazy_test_fly(uint16_t power, int duration_ms) {
         printf("[crazy] TEST_FLY power=%u dur=%d ms\r\n", power, duration_ms);
 
     // Set motor power
-    param_write_u16((uint16_t)g_param_motor_m1, power);
-    param_write_u16((uint16_t)g_param_motor_m2, power);
-    param_write_u16((uint16_t)g_param_motor_m3, power);
-    param_write_u16((uint16_t)g_param_motor_m4, power);
-    param_write_u8((uint16_t)g_param_motor_enable, 1);
+    int on_rc = 0;
+    on_rc |= param_write_u16((uint16_t)g_param_motor_m1, power);
+    on_rc |= param_write_u16((uint16_t)g_param_motor_m2, power);
+    on_rc |= param_write_u16((uint16_t)g_param_motor_m3, power);
+    on_rc |= param_write_u16((uint16_t)g_param_motor_m4, power);
+    int en_rc = param_write_u8((uint16_t)g_param_motor_enable, 1);
 
-    if (g_crazy_debug >= 1) printf("[crazy] motors ON\r\n");
+    if (on_rc == 0 && en_rc == 0) {
+        if (g_crazy_debug >= 1) printf("[crazy] motors ON\r\n");
 
-    // Wait
-    vTaskDelay(pdMS_TO_TICKS(duration_ms));
+        // Bounded chunked wait (abortable if crazy stops)
+        int rem = duration_ms;
+        while (rem > 0 && g_crazy_running) {
+            int chunk = (rem > 50) ? 50 : rem;
+            vTaskDelay(pdMS_TO_TICKS(chunk));
+            rem -= chunk;
+        }
+    }
 
-    // Stop
-    param_write_u8((uint16_t)g_param_motor_enable, 0);
-    param_write_u16((uint16_t)g_param_motor_m1, 0);
-    param_write_u16((uint16_t)g_param_motor_m2, 0);
-    param_write_u16((uint16_t)g_param_motor_m3, 0);
-    param_write_u16((uint16_t)g_param_motor_m4, 0);
+    // Stop motors with retry + fallback on failure (COM-C4)
+    int off_rc = -1;
+    for (int retry = 0; retry < 3; ++retry) {
+        if (retry > 0 && g_crazy_cts) xSemaphoreGive(g_crazy_cts);
+        off_rc = param_write_u8((uint16_t)g_param_motor_enable, 0);
+        if (off_rc == 0) break;
+        vTaskDelay(pdMS_TO_TICKS(30));
+    }
+    int z_rc = 0;
+    z_rc |= param_write_u16((uint16_t)g_param_motor_m1, 0);
+    z_rc |= param_write_u16((uint16_t)g_param_motor_m2, 0);
+    z_rc |= param_write_u16((uint16_t)g_param_motor_m3, 0);
+    z_rc |= param_write_u16((uint16_t)g_param_motor_m4, 0);
+
+    if (off_rc != 0 || z_rc != 0) {
+        // Safety fallback: send HL stop + supervisor disarm
+        printf("[crazy] TEST_FLY motor-off failed (en=%d zero=%d) — issuing emergency stop+disarm\r\n",
+               off_rc, z_rc);
+        if (g_crazy_cts) xSemaphoreGive(g_crazy_cts);
+        (void)sentai_crazy_stop_motors(0);
+        (void)sentai_crazy_disarm();
+        return -4;
+    }
 
     if (g_crazy_debug >= 1) printf("[crazy] motors OFF\r\n");
-    return 0;
+    return (on_rc == 0 && en_rc == 0) ? 0 : -4;
 }
 
 // ===================== Attitude-Stabilized Flight (Commander Task) =====================
 
 // fly(height_m, hold_ms, takeoff_ms, land_ms) — blocking HL Commander flight.
 // Uses Kalman estimator + barometer for altitude hold.
-// Sequence: ARM → takeoff → hold → land → DISARM.
+// Sequence: ARM -> takeoff -> hold -> land -> DISARM.
 // HL Commander generates setpoints internally (no 20Hz loop needed).
 // height_m: altitude in metres (0.5 = 50cm above takeoff point)
-// Returns 0=ok, -1=not running, -2=busy, -3=arm fail, -4=takeoff fail, -5=aborted.
+// Returns 0=ok, -1=not running, -2=busy, -3=arm fail, -4=takeoff fail,
+//         -5=aborted, -6=invalid args or land send failed (disarm skipped mid-air).
 extern "C" int sentai_crazy_fly(float height_m, int hold_ms,
                                 int takeoff_ms, int land_ms) {
     if (!g_crazy_running) return -1;
-    if (g_cmd_state != CMD_IDLE || g_hl_busy) return -2;
+    if (hold_ms < 0 || takeoff_ms <= 0 || land_ms <= 0 ||
+        height_m <= 0.0f || height_m > 5.0f) {
+        return -6;
+    }
+
+    int cur_state;
+    taskENTER_CRITICAL();
+    cur_state = g_cmd_state;
+    taskEXIT_CRITICAL();
+    if (cur_state != CMD_IDLE || g_hl_busy) return -2;
 
     g_hl_abort = false;
     g_hl_busy = true;
@@ -1776,13 +2039,20 @@ extern "C" int sentai_crazy_fly(float height_m, int hold_ms,
         g_hl_busy = false;
         return -3;
     }
-    // Wait for supervisor + Kalman estimator to converge
-    vTaskDelay(pdMS_TO_TICKS(1500));
+    // Wait for supervisor + Kalman estimator to converge — abortable on fly_stop() (COM-C4)
+    {
+        int wait_ms = 1500;
+        while (wait_ms > 0 && !g_hl_abort && g_crazy_running) {
+            int chunk = (wait_ms > 50) ? 50 : wait_ms;
+            vTaskDelay(pdMS_TO_TICKS(chunk));
+            wait_ms -= chunk;
+        }
+    }
 
     if (g_crazy_debug >= 1 && g_log_altitude_valid)
         printf("[crazy] FLY: ground alt=%.3f m\r\n", (double)g_log_altitude);
 
-    if (g_hl_abort) goto abort;
+    if (g_hl_abort || !g_crazy_running) goto abort;
 
     // 2. TAKEOFF
     rc = sentai_crazy_takeoff(height_m, takeoff_dur, 0, 1, 0);
@@ -1797,7 +2067,7 @@ extern "C" int sentai_crazy_fly(float height_m, int hold_ms,
     {
         int wait_ms = takeoff_ms + hold_ms;
         int alt_print_ms = 0;
-        while (wait_ms > 0 && !g_hl_abort) {
+        while (wait_ms > 0 && !g_hl_abort && g_crazy_running) {
             int chunk = (wait_ms > 100) ? 100 : wait_ms;
             vTaskDelay(pdMS_TO_TICKS(chunk));
             wait_ms -= chunk;
@@ -1808,22 +2078,34 @@ extern "C" int sentai_crazy_fly(float height_m, int hold_ms,
                 alt_print_ms = 0;
             }
         }
-        if (g_hl_abort) goto abort;
+        if (g_hl_abort || !g_crazy_running) goto abort;
     }
 
-    // 4. LAND
-    rc = sentai_crazy_land(0.0f, land_dur, 0, 1, 0);
-    if (rc != 0)
-        printf("[crazy] FLY: land send failed (%d)\r\n", rc);
+    // 4. LAND (retry up to 3x; do NOT blindly disarm mid-air if land fails — COM-C4)
+    rc = -1;
+    for (int retry = 0; retry < 3; ++retry) {
+        if (retry > 0) {
+            if (g_crazy_cts) xSemaphoreGive(g_crazy_cts);
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+        rc = sentai_crazy_land(0.0f, land_dur, 0, 1, 0);
+        if (rc == 0) break;
+    }
+    if (rc != 0) {
+        printf("[crazy] FLY: land send failed (%d) after retries — skipping mid-air disarm\r\n", rc);
+        g_hl_busy = false;
+        return -6;
+    }
 
     // 5. Wait for landing + 1s safety margin
     {
         int wait_ms = land_ms + 1000;
-        while (wait_ms > 0 && !g_hl_abort) {
+        while (wait_ms > 0 && !g_hl_abort && g_crazy_running) {
             int chunk = (wait_ms > 100) ? 100 : wait_ms;
             vTaskDelay(pdMS_TO_TICKS(chunk));
             wait_ms -= chunk;
         }
+        if (g_hl_abort) goto abort;
     }
 
     // 6. DISARM
@@ -1848,10 +2130,10 @@ abort:
 }
 
 // attitude(roll, pitch, yawrate, thrust) — non-blocking manual setpoint.
-// Sets the current Commander setpoint. The CMD task sends it at 50 Hz.
+// Sets the current Commander setpoint. The CMD task sends it at 20 Hz.
 // Auto-arms on first call. Use fly_stop() to land and disarm.
 // roll/pitch: degrees, yawrate: deg/s, thrust: 0-65535 raw.
-// Returns 0 on success, -1=not running, -2=auto fly in progress.
+// Returns 0 on success, -1=not running, -2=auto fly or stopping in progress.
 extern "C" int sentai_crazy_attitude(float roll, float pitch,
                                      float yawrate, uint16_t thrust) {
     if (!g_crazy_running) return -1;
@@ -1859,26 +2141,35 @@ extern "C" int sentai_crazy_attitude(float roll, float pitch,
     // Cannot override HL fly
     if (g_hl_busy) return -2;
 
-    if (g_cmd_state == CMD_IDLE) {
+    bool notify_cmd = false;
+    int rc = 0;
+    taskENTER_CRITICAL();
+    if (g_cmd_state == CMD_STOPPING) {
+        // Do not resurrect a stopping flight until stop completes (COM-C4)
+        rc = -2;
+    } else if (g_cmd_state == CMD_IDLE) {
         // Auto-start: arm + unlock, then send manual setpoints
         g_cmd_roll = roll;
         g_cmd_pitch = pitch;
         g_cmd_yawrate = yawrate;
         g_cmd_thrust = thrust;
         g_cmd_state = CMD_STARTING;
-        xTaskNotifyGive(g_cmd_task);
+        notify_cmd = true;
+    } else {
+        // Update setpoint — task picks it up next cycle
+        g_cmd_roll = roll;
+        g_cmd_pitch = pitch;
+        g_cmd_yawrate = yawrate;
+        g_cmd_thrust = thrust;
+    }
+    taskEXIT_CRITICAL();
 
+    if (notify_cmd) {
+        if (g_cmd_task) xTaskNotifyGive(g_cmd_task);
         if (g_crazy_debug >= 1)
             printf("[crazy] ATTITUDE: auto-starting\r\n");
-        return 0;
     }
-
-    // Update setpoint — task picks it up next cycle
-    g_cmd_roll = roll;
-    g_cmd_pitch = pitch;
-    g_cmd_yawrate = yawrate;
-    g_cmd_thrust = thrust;
-    return 0;
+    return rc;
 }
 
 // attitude_release_no_disarm() — stop the manual RPYT streaming loop without
@@ -1891,12 +2182,14 @@ extern "C" int sentai_crazy_attitude_release_no_disarm(void) {
     if (g_crazy_debug >= 1)
         printf("[crazy] ATTITUDE_RELEASE_NO_DISARM requested\r\n");
 
+    taskENTER_CRITICAL();
     g_cmd_state = CMD_IDLE;
     g_cmd_thrust = 0;
     g_cmd_roll = 0.0f;
     g_cmd_pitch = 0.0f;
     g_cmd_yawrate = 0.0f;
     g_cmd_cts_fails = 0;
+    taskEXIT_CRITICAL();
 
     // Match the existing s196 REPL handoff experiment: notify the commander
     // stack that setpoint ownership is changing.  Failure is non-fatal because
@@ -1938,7 +2231,16 @@ extern "C" float sentai_crazy_get_altitude(void) {
 // Returns 0 on success, -1=not running.
 extern "C" int sentai_crazy_fly_stop(void) {
     if (!g_crazy_running) return -1;
-    if (g_cmd_state == CMD_IDLE && !g_hl_busy) return 0;  // already stopped
+
+    bool was_cmd_active = false;
+    taskENTER_CRITICAL();
+    if (g_cmd_state != CMD_IDLE) {
+        g_cmd_state = CMD_STOPPING;
+        was_cmd_active = true;
+    }
+    taskEXIT_CRITICAL();
+
+    if (!was_cmd_active && !g_hl_busy) return 0;  // already stopped
 
     if (g_crazy_debug >= 1)
         printf("[crazy] FLY_STOP requested\r\n");
@@ -1949,9 +2251,9 @@ extern "C" int sentai_crazy_fly_stop(void) {
         sentai_crazy_stop_motors(0);  // immediate motor cutoff
     }
 
-    // Stop CMD task (attitude mode)
-    if (g_cmd_state != CMD_IDLE) {
-        g_cmd_state = CMD_STOPPING;
+    // Wake CMD task (attitude mode)
+    if (was_cmd_active) {
+        if (g_cmd_task) xTaskNotifyGive(g_cmd_task);
         if (g_crazy_cts) xSemaphoreGive(g_crazy_cts);
     }
     return 0;
@@ -2091,6 +2393,8 @@ extern "C" int sentai_crazy_query_telemetry(uint8_t cmd,
                                              int timeout_ms) {
     if (!g_crazy_running) return -1;
     if (out_value == nullptr) return -2;
+    if (timeout_ms < 0) return -2;
+    if (timeout_ms > kCrazyMaxTimeoutMs) timeout_ms = kCrazyMaxTimeoutMs;
     if (g_telem_resp_sem == nullptr) return -1;
 
     /* Drain any stale response so a previous-query reply that arrived
@@ -2137,6 +2441,8 @@ extern "C" int sentai_crazy_set_telem(uint8_t cmd, float value,
                                        int timeout_ms) {
     if (!g_crazy_running) return -1;
     if (out_readback == nullptr) return -2;
+    if (timeout_ms < 0) return -2;
+    if (timeout_ms > kCrazyMaxTimeoutMs) timeout_ms = kCrazyMaxTimeoutMs;
     if (g_telem_resp_sem == nullptr) return -1;
 
     xSemaphoreTake(g_telem_resp_sem, 0);

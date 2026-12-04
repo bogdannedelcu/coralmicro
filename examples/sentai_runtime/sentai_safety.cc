@@ -19,52 +19,90 @@
 #include <string.h>
 #include <math.h>
 
+#if defined(__arm__) && !defined(SENTAI_PLATFORM_SIM)
+#  include "libs/base/timer.h"
+#endif
+
 #if defined(__ARM_ARCH) || defined(SENTAI_HAVE_FREERTOS)
 #  include "FreeRTOS.h"
+#  include "task.h"
 #  include "semphr.h"
 #  define SAFETY_HAVE_FREERTOS 1
 #else
 #  include <pthread.h>
+#  include <time.h>
 #  define SAFETY_HAVE_FREERTOS 0
 #endif
 
 // ============================================================================
-// Locking primitive — FreeRTOS mutex on ARM/RTOS, pthread_mutex on POSIX SIM.
+// Locking & monotonic clock — bounded FreeRTOS mutex on ARM/RTOS, pthread on SIM.
 // ============================================================================
 namespace {
+
+inline uint32_t safety_now_ms() {
+#if defined(__arm__) && !defined(SENTAI_PLATFORM_SIM)
+    return (uint32_t)(coralmicro::TimerMicros() / 1000ULL);
+#elif SAFETY_HAVE_FREERTOS
+    return (uint32_t)(xTaskGetTickCount() * (1000U / configTICK_RATE_HZ));
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000ULL + ts.tv_nsec / 1000000ULL);
+#endif
+}
 
 #if SAFETY_HAVE_FREERTOS
 static StaticSemaphore_t s_mu_buf;
 static SemaphoreHandle_t s_mu = nullptr;
+static constexpr uint32_t kSafetyMuTimeoutMs = 100;
+
 inline void mu_init() {
-    if (s_mu == nullptr) s_mu = xSemaphoreCreateMutexStatic(&s_mu_buf);
+    if (s_mu == nullptr) {
+        taskENTER_CRITICAL();
+        if (s_mu == nullptr) {
+            s_mu = xSemaphoreCreateMutexStatic(&s_mu_buf);
+        }
+        taskEXIT_CRITICAL();
+    }
 }
-inline void mu_lock()   { if (s_mu) xSemaphoreTake(s_mu, portMAX_DELAY); }
-inline void mu_unlock() { if (s_mu) xSemaphoreGive(s_mu); }
-#else
-static pthread_mutex_t s_mu = PTHREAD_MUTEX_INITIALIZER;
-inline void mu_init()   {}
-inline void mu_lock()   { pthread_mutex_lock(&s_mu); }
-inline void mu_unlock() { pthread_mutex_unlock(&s_mu); }
-#endif
 
 struct MuGuard {
-    MuGuard()  { mu_lock(); }
-    ~MuGuard() { mu_unlock(); }
+    bool locked = false;
+    MuGuard() {
+        mu_init();
+        if (s_mu) {
+            locked = (xSemaphoreTake(s_mu, pdMS_TO_TICKS(kSafetyMuTimeoutMs)) == pdTRUE);
+        }
+    }
+    ~MuGuard() {
+        if (locked && s_mu) xSemaphoreGive(s_mu);
+    }
+    bool ok() const { return locked; }
 };
+#else
+static pthread_mutex_t s_mu = PTHREAD_MUTEX_INITIALIZER;
+inline void mu_init() {}
+struct MuGuard {
+    bool locked = false;
+    MuGuard()  { locked = (pthread_mutex_lock(&s_mu) == 0); }
+    ~MuGuard() { if (locked) pthread_mutex_unlock(&s_mu); }
+    bool ok() const { return locked; }
+};
+#endif
 
 // ============================================================================
 // Per-check state.
 // ============================================================================
 struct ArucoState {
-    bool                                enabled        = false;
-    sentai_safety_aruco_params_t        params         = {4, 1.0f};
-    uint32_t                            last_push_t_ms = 0;
-    uint32_t                            last_seq       = 0;
-    int                                 last_n_dets    = 0;
-    bool                                in_lt_streak   = false;
-    uint32_t                            streak_start_ms= 0;
-    uint32_t                            n_frames       = 0;
+    bool                                enabled          = false;
+    sentai_safety_aruco_params_t        params           = {4, 1.0f};
+    uint32_t                            last_push_t_ms   = 0;  // frame timestamp
+    uint32_t                            last_feed_wall_ms= 0;  // monotonic wall clock (SAF-H1)
+    uint32_t                            last_seq         = 0;
+    int                                 last_n_dets      = 0;
+    bool                                in_lt_streak     = false;
+    uint32_t                            streak_start_ms  = 0;
+    uint32_t                            n_frames         = 0;
     void reset() { *this = ArucoState{}; }
 };
 
@@ -105,6 +143,8 @@ struct Manager {
     uint32_t            evt_count   = 0;       // total writes (for ring math)
 };
 static Manager S;
+// Static reader copy buffer for sentai_safety_reason() (SAF-H1: copied under lock).
+static char s_reason_copy[SENTAI_SAFETY_REASON_LEN] = {0};
 
 // ── Helpers (all called WITH s_mu held unless noted) ───────────────────
 inline void log_event_(uint32_t now_ms, sentai_safety_check_t c,
@@ -156,29 +196,27 @@ inline uint8_t compute_active_mask_() {
 // ============================================================================
 
 extern "C" int sentai_safety_init(void) {
-    mu_init();
     MuGuard g;
+    if (!g.ok()) return SENTAI_SAFETY_ERR_STATE;
     S = Manager{};
     S.inited = true;
+    s_reason_copy[0] = '\0';
     return 0;
 }
 
 extern "C" int sentai_safety_clear(void) {
-    mu_init();
     MuGuard g;
+    if (!g.ok()) return SENTAI_SAFETY_ERR_STATE;
     if (!S.inited) {
         S = Manager{};
         S.inited = true;
+        s_reason_copy[0] = '\0';
         return 0;
     }
     // Preserve event-log audit by emitting CLEAR FIRST, then wipe.
-    uint32_t now_ms = 0;
-    // Use the most recent push time as best-effort timestamp if caller
-    // didn't pass us a clock; the next push will overwrite anyway.
-    if (S.aruco.last_push_t_ms > now_ms) now_ms = S.aruco.last_push_t_ms;
+    uint32_t now_ms = safety_now_ms();
     log_event_(now_ms, SENTAI_SAFETY_CHK_NONE, SENTAI_SAFETY_EV_CLEAR, nullptr);
-    // Snapshot events out before reset — actually, we want to RETAIN the
-    // CLEAR event in the ring for audit, so we save the ring and restore.
+    // Retain the CLEAR event in the ring for audit.
     sentai_safety_event_t  saved_evt[SENTAI_SAFETY_EVENTS_CAP];
     memcpy(saved_evt, S.evt, sizeof(saved_evt));
     uint32_t saved_head  = S.evt_head;
@@ -188,15 +226,17 @@ extern "C" int sentai_safety_clear(void) {
     memcpy(S.evt, saved_evt, sizeof(saved_evt));
     S.evt_head  = saved_head;
     S.evt_count = saved_count;
+    s_reason_copy[0] = '\0';
     return 0;
 }
 
 // ── enable / disable ───────────────────────────────────────────────────
 extern "C" int sentai_safety_enable(sentai_safety_check_t check,
                                      const void* params) {
-    mu_init();
     MuGuard g;
+    if (!g.ok()) return SENTAI_SAFETY_ERR_STATE;
     if (!S.inited) { S = Manager{}; S.inited = true; }
+    const uint32_t wall_now = safety_now_ms();
     switch (check) {
     case SENTAI_SAFETY_CHK_ARUCO: {
         if (!params) return SENTAI_SAFETY_ERR_PARAMS;
@@ -204,33 +244,35 @@ extern "C" int sentai_safety_enable(sentai_safety_check_t check,
         if (p->n_min < 1 || p->n_min > 16) return SENTAI_SAFETY_ERR_PARAMS;
         if (!(isfinite(p->max_loss_s)) || p->max_loss_s <= 0.f)
             return SENTAI_SAFETY_ERR_PARAMS;
-        // Re-enable: overwrite params + reset streak, but DON'T touch
-        // aborted flag (per spec — only clear() resets it).
-        S.aruco.enabled        = true;
-        S.aruco.params         = *p;
-        S.aruco.last_seq       = 0;
-        S.aruco.last_push_t_ms = 0;
-        S.aruco.last_n_dets    = 0;
-        S.aruco.in_lt_streak   = false;
-        S.aruco.streak_start_ms= 0;
-        log_event_(0, SENTAI_SAFETY_CHK_ARUCO,
+        // Re-enable: overwrite params + reset streak, arm stale watchdog at enable()
+        // (SAF-H1: stale watchdog is active from frame 0, not blind when last_t == 0).
+        // Never touch the latched aborted flag — only clear() resets it.
+        S.aruco.enabled           = true;
+        S.aruco.params            = *p;
+        S.aruco.last_seq          = 0;
+        S.aruco.last_push_t_ms    = 0;
+        S.aruco.last_feed_wall_ms = wall_now;
+        S.aruco.last_n_dets       = 0;
+        S.aruco.in_lt_streak      = false;
+        S.aruco.streak_start_ms   = 0;
+        log_event_(wall_now, SENTAI_SAFETY_CHK_ARUCO,
                     SENTAI_SAFETY_EV_ENABLE, nullptr);
         return SENTAI_SAFETY_OK;
     }
-    case SENTAI_SAFETY_CHK_ALT_FLOOR: S.alt_floor.enabled = true; goto stub_ok;
-    case SENTAI_SAFETY_CHK_EKF_CEIL:  S.ekf_ceil.enabled  = true; goto stub_ok;
-    case SENTAI_SAFETY_CHK_BATTERY:   S.battery.enabled   = true; goto stub_ok;
-    case SENTAI_SAFETY_CHK_LINK:      S.link.enabled      = true; goto stub_ok;
-    default: return SENTAI_SAFETY_ERR_UNKNOWN;
+    // Reject unimplemented checks rather than returning fake OK (SAF-H1).
+    case SENTAI_SAFETY_CHK_ALT_FLOOR:
+    case SENTAI_SAFETY_CHK_EKF_CEIL:
+    case SENTAI_SAFETY_CHK_BATTERY:
+    case SENTAI_SAFETY_CHK_LINK:
+        return SENTAI_SAFETY_ERR_STATE;
+    default:
+        return SENTAI_SAFETY_ERR_UNKNOWN;
     }
-stub_ok:
-    log_event_(0, check, SENTAI_SAFETY_EV_ENABLE, nullptr);
-    return SENTAI_SAFETY_OK;
 }
 
 extern "C" int sentai_safety_disable(sentai_safety_check_t check) {
-    mu_init();
     MuGuard g;
+    if (!g.ok()) return SENTAI_SAFETY_ERR_STATE;
     switch (check) {
     case SENTAI_SAFETY_CHK_ARUCO:     S.aruco.enabled     = false; break;
     case SENTAI_SAFETY_CHK_ALT_FLOOR: S.alt_floor.enabled = false; break;
@@ -239,7 +281,7 @@ extern "C" int sentai_safety_disable(sentai_safety_check_t check) {
     case SENTAI_SAFETY_CHK_LINK:      S.link.enabled      = false; break;
     default: return SENTAI_SAFETY_ERR_UNKNOWN;
     }
-    log_event_(0, check, SENTAI_SAFETY_EV_DISABLE, nullptr);
+    log_event_(safety_now_ms(), check, SENTAI_SAFETY_EV_DISABLE, nullptr);
     return SENTAI_SAFETY_OK;
 }
 
@@ -247,15 +289,16 @@ extern "C" int sentai_safety_disable(sentai_safety_check_t check) {
 extern "C" int sentai_safety_on_aruco_result(int n_dets,
                                               uint32_t frame_seq,
                                               uint32_t ts_ms) {
-    mu_init();
     MuGuard g;
+    if (!g.ok()) return SENTAI_SAFETY_ERR_STATE;
     if (!S.inited || !S.aruco.enabled) return 0;
     if (n_dets < 0) n_dets = 0;
     // Idempotent: same frame_seq twice = ignore the duplicate.
     if (frame_seq != 0 && frame_seq == S.aruco.last_seq) return 0;
-    S.aruco.last_seq       = frame_seq;
-    S.aruco.last_push_t_ms = ts_ms;
-    S.aruco.last_n_dets    = n_dets;
+    S.aruco.last_seq          = frame_seq;
+    S.aruco.last_push_t_ms    = ts_ms;
+    S.aruco.last_feed_wall_ms = safety_now_ms();
+    S.aruco.last_n_dets       = n_dets;
     S.aruco.n_frames++;
     const int n_min = S.aruco.params.n_min;
     const uint32_t max_loss_ms = static_cast<uint32_t>(
@@ -288,9 +331,8 @@ extern "C" int sentai_safety_on_aruco_result(int n_dets,
             }
         }
     } else {
-        // n_dets >= n_min → reset streak.  Fluke is OK per operator
-        // ([[flowbaseline2-4markers-abort]]): "e ok ca fluke sa salveze
-        // misiunia, nu e grav".
+        // n_dets >= n_min -> reset streak (transient single-frame recovery is allowed
+        // per operator policy in flowbaseline2-4markers-abort).
         if (S.aruco.in_lt_streak) {
             uint32_t streak_ms = (ts_ms >= S.aruco.streak_start_ms)
                                   ? (ts_ms - S.aruco.streak_start_ms) : 0;
@@ -308,72 +350,60 @@ extern "C" int sentai_safety_on_aruco_result(int n_dets,
 // ── Future-stub push endpoints (T-future implementation) ───────────────
 extern "C" int sentai_safety_on_alt_pose(float z_pnp_m, uint32_t ts_ms) {
     (void)z_pnp_m; (void)ts_ms;
-    mu_init(); MuGuard g;
-    if (S.alt_floor.enabled) S.alt_floor.last_push_t_ms = ts_ms;
-    return 0;
+    return SENTAI_SAFETY_ERR_STATE;
 }
 extern "C" int sentai_safety_on_ekf_state(float ekf_z_m, uint32_t ts_ms) {
     (void)ekf_z_m; (void)ts_ms;
-    mu_init(); MuGuard g;
-    if (S.ekf_ceil.enabled) S.ekf_ceil.last_push_t_ms = ts_ms;
-    return 0;
+    return SENTAI_SAFETY_ERR_STATE;
 }
 extern "C" int sentai_safety_on_battery(float v_batt_v, uint32_t ts_ms) {
     (void)v_batt_v; (void)ts_ms;
-    mu_init(); MuGuard g;
-    if (S.battery.enabled) S.battery.last_push_t_ms = ts_ms;
-    return 0;
+    return SENTAI_SAFETY_ERR_STATE;
 }
 extern "C" int sentai_safety_on_link_keepalive(uint32_t ts_ms) {
-    mu_init(); MuGuard g;
-    if (S.link.enabled) S.link.last_push_t_ms = ts_ms;
-    return 0;
+    (void)ts_ms;
+    return SENTAI_SAFETY_ERR_STATE;
 }
 
 // ── Tick: stale-feed watchdog ──────────────────────────────────────────
-extern "C" int sentai_safety_tick(uint32_t now_ms) {
-    mu_init();
-    MuGuard g;
-    if (!S.inited) return 0;
+// Unlocked helper (caller holds s_mu).
+static void tick_locked_(uint32_t now_ms) {
+    if (!S.inited || S.aborted) return;
     const uint32_t stale_ms = static_cast<uint32_t>(
                                 SENTAI_SAFETY_STALE_TIMEOUT_S * 1000.0f);
-    auto check_stale = [&](bool enabled, uint32_t last_t,
-                            sentai_safety_check_t kind, const char* name) {
-        if (!enabled || S.aborted) return;
-        // Skip stale check until feeder has pushed at least once
-        // (otherwise enable() would instantly trip).
-        if (last_t == 0) return;
-        uint32_t silent_ms = (now_ms >= last_t) ? (now_ms - last_t) : 0;
+    if (S.aruco.enabled) {
+        // Stale timer is armed at enable() via last_feed_wall_ms (never skipped
+        // on frame 0) and refreshed on every on_aruco_result() push (SAF-H1).
+        uint32_t silent_ms = (now_ms >= S.aruco.last_feed_wall_ms)
+                              ? (now_ms - S.aruco.last_feed_wall_ms) : 0;
         if (silent_ms >= stale_ms) {
             sentai_safety_event_t ev{};
             ev.d.stale.silent_ms = silent_ms;
-            log_event_(now_ms, kind, SENTAI_SAFETY_EV_STALE, &ev);
+            log_event_(now_ms, SENTAI_SAFETY_CHK_ARUCO,
+                        SENTAI_SAFETY_EV_STALE, &ev);
             char msg[SENTAI_SAFETY_REASON_LEN];
             snprintf(msg, sizeof(msg),
-                      "%s: feeder silent for %u ms (>= %u ms timeout)",
-                      name, static_cast<unsigned>(silent_ms),
+                      "aruco: feeder silent for %u ms (>= %u ms timeout)",
+                      static_cast<unsigned>(silent_ms),
                       static_cast<unsigned>(stale_ms));
-            latch_abort_(kind, now_ms, msg);
+            latch_abort_(SENTAI_SAFETY_CHK_ARUCO, now_ms, msg);
         }
-    };
-    check_stale(S.aruco.enabled,     S.aruco.last_push_t_ms,
-                SENTAI_SAFETY_CHK_ARUCO,     "aruco");
-    check_stale(S.alt_floor.enabled, S.alt_floor.last_push_t_ms,
-                SENTAI_SAFETY_CHK_ALT_FLOOR, "alt_floor");
-    check_stale(S.ekf_ceil.enabled,  S.ekf_ceil.last_push_t_ms,
-                SENTAI_SAFETY_CHK_EKF_CEIL,  "ekf_ceil");
-    check_stale(S.battery.enabled,   S.battery.last_push_t_ms,
-                SENTAI_SAFETY_CHK_BATTERY,   "battery");
-    check_stale(S.link.enabled,      S.link.last_push_t_ms,
-                SENTAI_SAFETY_CHK_LINK,      "link");
+    }
+}
+
+extern "C" int sentai_safety_tick(uint32_t now_ms) {
+    MuGuard g;
+    if (!g.ok()) return SENTAI_SAFETY_ERR_STATE;
+    tick_locked_(now_ms);
     return 0;
 }
 
 // ── Read-side ──────────────────────────────────────────────────────────
 extern "C" int sentai_safety_snapshot(sentai_safety_snapshot_t* out) {
     if (!out) return SENTAI_SAFETY_ERR_PARAMS;
-    mu_init();
     MuGuard g;
+    if (!g.ok()) return SENTAI_SAFETY_ERR_STATE;
+    tick_locked_(safety_now_ms());
     memset(out, 0, sizeof(*out));
     out->aborted     = S.aborted;
     out->active_mask = compute_active_mask_();
@@ -395,21 +425,33 @@ extern "C" int sentai_safety_snapshot(sentai_safety_snapshot_t* out) {
 }
 
 extern "C" int sentai_safety_is_aborted(void) {
-    // Lock-free read on byte; safe per platform memory model assumptions.
+    // Tick stale-feed watchdog here so SafetyTask death is caught by callers
+    // polling aborted() even without an external supervisor tick (SAF-H1).
+    if (!S.aborted) {
+        MuGuard g;
+        if (g.ok()) {
+            tick_locked_(safety_now_ms());
+        }
+    }
     return S.aborted ? 1 : 0;
 }
 
 extern "C" const char* sentai_safety_reason(void) {
-    // No lock — reason string is written under mutex but readers see
-    // either old or new full string; partial overwrite would be at most
-    // up to SENTAI_SAFETY_REASON_LEN-1 bytes (always null-terminated).
-    return S.reason;
+    // Copy under bounded mutex into static reader buffer to eliminate data race (SAF-H1).
+    MuGuard g;
+    if (g.ok()) {
+        tick_locked_(safety_now_ms());
+        size_t n = strnlen(S.reason, sizeof(S.reason) - 1);
+        memcpy(s_reason_copy, S.reason, n);
+        s_reason_copy[n] = '\0';
+    }
+    return s_reason_copy;
 }
 
 extern "C" int sentai_safety_get_events(sentai_safety_event_t* out, int cap) {
     if (!out || cap <= 0) return 0;
-    mu_init();
     MuGuard g;
+    if (!g.ok()) return 0;
     int n_avail = (S.evt_count < SENTAI_SAFETY_EVENTS_CAP)
                   ? static_cast<int>(S.evt_count)
                   : SENTAI_SAFETY_EVENTS_CAP;

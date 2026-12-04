@@ -4,8 +4,8 @@
 // sentai_safety_task.h for the SYSTEM MODEL (fault / execution /
 // recovery / safe state).
 //
-// REUSE NOTE (operator spec 2026-05-18 — "sa nu dublam calculele, sa
-// cache-uim calculele facute pe un frame de la camera"):
+// REUSE NOTE (operator spec 2026-05-18 — do not duplicate per-frame compute;
+// cache results computed on a camera frame):
 //   - This task calls the EXISTING sentai_aruco_detect() with the
 //     camera's frame_seq.  If another consumer (mission MP, sentai.calib)
 //     also calls detect() on the same frame_seq, that consumer's call
@@ -22,7 +22,6 @@
 #include "sentai_safety_task.h"
 #include "sentai_safety.h"
 #include "sentai_markers.h"
-#include "sentai_fr.h"        // OP-S10-W13: Flight Recorder push API
 
 #include <stdint.h>
 #include <string.h>
@@ -30,14 +29,19 @@
 #include <stdlib.h>
 #include <time.h>
 
+#if defined(__arm__) && !defined(SENTAI_PLATFORM_SIM)
+#include "libs/base/timer.h"
+#endif
+
 // ── Platform abstraction ───────────────────────────────────────────
 // Both ARM firmware and the POSIX SIM build use FreeRTOS (the SIM
 // links libfreertos_posix).  Raw POSIX pthreads on SIM would bypass
 // the FreeRTOS scheduler and starve under vTaskDelay-heavy MP REPL
-// loads — use xTaskCreate everywhere.
+// loads — use FreeRTOS static tasks everywhere.
 #include "FreeRTOS.h"
 #include "task.h"
 #include "event_groups.h"
+#include "semphr.h"
 #define SAFETY_HAVE_FREERTOS 1
 
 // ── External: existing camera zero-copy hook (provided by ARM CSI
@@ -51,9 +55,11 @@ extern "C" int sentai_camera_grab_gray_zerocopy(const uint8_t** out_buf,
 
 namespace {
 
-// ── Time helpers ───────────────────────────────────────────────────────
+// ── Time helpers (64-bit GPT1 on ARM — no SysTick drift during TPU invokes) ──
 inline uint32_t now_ms() {
-#if SAFETY_HAVE_FREERTOS
+#if defined(__arm__) && !defined(SENTAI_PLATFORM_SIM)
+    return (uint32_t)(coralmicro::TimerMicros() / 1000ULL);
+#elif SAFETY_HAVE_FREERTOS
     return (uint32_t)(xTaskGetTickCount() * (1000U / configTICK_RATE_HZ));
 #else
     struct timespec ts;
@@ -63,10 +69,9 @@ inline uint32_t now_ms() {
 }
 
 inline uint32_t now_us() {
-#if SAFETY_HAVE_FREERTOS
-    // FreeRTOS native us-resolution helper would be the SDK's
-    // xTaskGetTickCount * (1000000 / configTICK_RATE_HZ) — adequate
-    // for deadline-miss counting at ms granularity.
+#if defined(__arm__) && !defined(SENTAI_PLATFORM_SIM)
+    return (uint32_t)coralmicro::TimerMicros();
+#elif SAFETY_HAVE_FREERTOS
     return now_ms() * 1000U;
 #else
     struct timespec ts;
@@ -109,14 +114,24 @@ static State s;
 // sentai_markers_detect_frame caches the poses internally; any
 // downstream consumer goes through sentai_markers_get_latest().
 
-// Stop event + task handle.  Stack must be >= configMINIMAL_STACK_SIZE.
-// SIM (POSIX) requires 1024 words minimum (per FreeRTOSConfig.h).
-// We use xTaskCreate (dynamic) like other SIM tasks (pipeline_task,
-// crazy_rx, etc.) for consistency.  Stack = MINIMAL × 4 (POSIX
-// pthread frames are larger than ARM, plus sentai_aruco_detect's
-// internal contour finder + Jacobi PnP).
-static TaskHandle_t       s_task_handle = nullptr;
-static EventGroupHandle_t s_stop_evt    = nullptr;
+// Static task TCB, 8 KiB .sdram_bss stack on ARM (SAF-C1), and static
+// stop event group + binary exit semaphore for bounded join (SAF-H1).
+#if defined(__arm__) && !defined(SENTAI_PLATFORM_SIM)
+static constexpr uint32_t kSafetyStackWords = 2048;  // 8 KiB in .sdram_bss
+#define SENTAI_SAFETY_TASK_STACK_ATTR __attribute__((section(".sdram_bss,\"aw\",%nobits @")))
+#else
+static constexpr uint32_t kSafetyStackWords = configMINIMAL_STACK_SIZE * 4;
+#define SENTAI_SAFETY_TASK_STACK_ATTR
+#endif
+
+static StaticTask_t       s_task_tcb;
+static StackType_t        s_task_stack[kSafetyStackWords] SENTAI_SAFETY_TASK_STACK_ATTR;
+static TaskHandle_t       s_task_handle  = nullptr;
+static StaticEventGroup_t s_stop_evt_buf;
+static EventGroupHandle_t s_stop_evt     = nullptr;
+static StaticSemaphore_t  s_exit_sem_buf;
+static SemaphoreHandle_t  s_exit_sem     = nullptr;
+static constexpr uint32_t kSafetyStopWaitMs = 1500;
 #define STOP_BIT  0x01
 inline bool stop_requested() {
     if (!s_stop_evt) return true;
@@ -214,9 +229,8 @@ bool tick_one_iter() {
                 (unsigned)s.stats.frames_consumed);
     }
 
-    // ── Frame recording → sentai.fr (operator opens the channel at
-    //    mission start; otherwise this is a silent no-op).
-    sentai_fr_push_frame(gray, w, h, n, cam_seq, cam_ts_ms);
+    // Note: sentai_markers_detect_frame() already forwards the grayscale frame
+    // to sentai_fr_push_frame() — do NOT duplicate the push here (SAF-H1).
 
     // Health recover: was DEGRADED, now a successful loop → HEALTHY.
     if (s.stats.health == SENTAI_SAFETY_TASK_DEGRADED) {
@@ -251,6 +265,7 @@ void worker_main_loop() {
 void worker_task_entry(void* /*arg*/) {
     worker_main_loop();
     set_health(SENTAI_SAFETY_TASK_UNAVAILABLE);
+    if (s_exit_sem) xSemaphoreGive(s_exit_sem);
     vTaskDelete(nullptr);
 }
 
@@ -274,25 +289,28 @@ extern "C" int sentai_safety_task_start(void) {
     if (sentai_markers_get_backend() == SENTAI_MARKERS_BACKEND_NONE) {
         sentai_markers_init(SENTAI_MARKERS_BACKEND_ARUCO);
     }
-    // Frame journal moved to sentai.fr (OP-S10-W13): mission MP calls
-    // `sentai.fr.open("frames", "/tmp/.../frames")` + `task_start()`.
 
     if (s_stop_evt == nullptr) {
-        s_stop_evt = xEventGroupCreate();
-        if (s_stop_evt == nullptr) {
-            set_health(SENTAI_SAFETY_TASK_FAULTED);
-            return -1;
-        }
+        s_stop_evt = xEventGroupCreateStatic(&s_stop_evt_buf);
     }
+    if (s_exit_sem == nullptr) {
+        s_exit_sem = xSemaphoreCreateBinaryStatic(&s_exit_sem_buf);
+    }
+    if (s_stop_evt == nullptr || s_exit_sem == nullptr) {
+        set_health(SENTAI_SAFETY_TASK_FAULTED);
+        return -1;
+    }
+    while (xSemaphoreTake(s_exit_sem, 0) == pdTRUE) {}
     xEventGroupClearBits(s_stop_evt, STOP_BIT);
-    BaseType_t ok = xTaskCreate(
+    s_task_handle = xTaskCreateStatic(
         worker_task_entry,
         "sentai_safety",
-        configMINIMAL_STACK_SIZE * 4,    // POSIX needs more headroom
+        kSafetyStackWords,
         nullptr,
-        tskIDLE_PRIORITY + 2,            // same as other SIM tasks
-        &s_task_handle);
-    if (ok != pdPASS || s_task_handle == nullptr) {
+        tskIDLE_PRIORITY + 2,
+        s_task_stack,
+        &s_task_tcb);
+    if (s_task_handle == nullptr) {
         set_health(SENTAI_SAFETY_TASK_FAULTED);
         return -2;
     }
@@ -303,12 +321,15 @@ extern "C" int sentai_safety_task_start(void) {
 extern "C" int sentai_safety_task_stop(void) {
     if (!s.started) return 0;          // §1.1 F7 idempotent
     if (s_stop_evt) xEventGroupSetBits(s_stop_evt, STOP_BIT);
-    // Spin-wait up to a few periods for clean exit.  Worker calls
-    // vTaskDelete(nullptr) on return.  Bounded.
-    for (int i = 0; i < 20; ++i) {
-        if (s.stats.health == SENTAI_SAFETY_TASK_UNAVAILABLE) break;
-        vTaskDelay(pdMS_TO_TICKS(SENTAI_SAFETY_TASK_PERIOD_MS));
+    // Bounded join via static exit semaphore (SAF-H1).
+    // On timeout, keep s.started = true and return -1 so a subsequent
+    // start() cannot reuse s_task_tcb/s_task_stack while the worker runs.
+    if (!s_exit_sem ||
+        xSemaphoreTake(s_exit_sem, pdMS_TO_TICKS(kSafetyStopWaitMs)) != pdTRUE) {
+        return -1;
     }
+    // Let exiting worker complete vTaskDelete(nullptr) before static TCB reuse.
+    vTaskDelay(pdMS_TO_TICKS(2));
     s_task_handle = nullptr;
     s.started = false;
     return 0;

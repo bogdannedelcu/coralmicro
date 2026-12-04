@@ -1,13 +1,12 @@
 // modsentai_safety.c — sentai.safety MP binding (MINIMAL).
 // OP-S10-W12-T4.
 //
-// Per operator 2026-05-18 ("nu vreau sa folosesc multa stiva in MP de
-// aceea nu am nevoie de structuri complexe... e suficient sa stiu ca
-// e aborted, care e motivul si gata, daca e nevoie o sa vad intr-un
-// log care e cauza"): MP API is 7 functions returning only bool / int /
-// str.  Detailed diagnostics (snapshot, events, task stats) stay in
-// the C API for log inspection by future REPL diag helpers; mission
-// code only needs aborted/reason for the abort decision.
+// Per operator 2026-05-18 (keep MicroPython stack usage minimal — no complex
+// structs needed; knowing whether safety aborted and the reason suffices,
+// with detailed diagnostics kept in logs): MP API is minimal, returning only
+// bool / int / str.  Detailed diagnostics (snapshot, events, task stats) stay
+// in the C API for log inspection by future REPL diag helpers; mission code
+// only needs aborted/reason for the abort decision.
 //
 // NOTE: bindings/*.c are #include-d into modsentai.c / modsentai_sim.c
 // (parent pulls in py/runtime.h + string.h).  Do not re-include MP
