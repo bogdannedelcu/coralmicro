@@ -587,14 +587,20 @@ really updates `/default.elf` on a board that cannot boot from flash.
 Volatile 32-bit write.  **Bring-up diagnostic only** (pad / GPIO polarity
 checks): a wrong address can crash or hang the running image.  ARM only.
 
-### `sentai.sys.power_off(wake_s=10, motion_mg=0, sound_db=0, dry=0, persist=1)` → int
+### `sentai.sys.power_off(wake_s=10, motion_mg=0, sound_db=0, dry=0, persist=1, tap=0)` → int
 Enters SNVS deep power-down (PMIC rails off, ~0.03 W). Does not return on
 success; returns a negative error code before any teardown if refused.
-- `wake_s`: SRTC alarm delay in seconds (max 86400; `0` = motion/sound only
+- `wake_s`: SRTC alarm delay in seconds (max 86400; `0` = sensor-only wake
   with a 3600 s liveness bound).
-- `motion_mg`: IMU wake-up threshold in mg (`0` = off).
-- `sound_db`: microphone AAD threshold 60..95 dB SPL (`0` = off).
-- `dry=1`: arm sources and print SNVS + persist preview without cutting rails.
+- `motion_mg`: LIS2DUX12 motion wake-up threshold in mg (`0` = off; mutually
+  exclusive with `tap > 0`).
+- `sound_db`: T5838 microphone AAD threshold (`0` = off):
+  - `40..87` dB: clockless **AAD-D2** smart digital adaptive mode (tracks
+    ambient noise floor + 9 dB relative jump, 10 ms pulse filter; bounded
+    post-arm calibration settle wait before sleep).
+  - `88..95` dB: ultra-low-power **AAD-A** analog parking mode.
+- `dry`: `1` = arm sources, print SNVS + persist preview, and restore PDMCLK
+  without cutting rails; `2` = leave sensors armed for live `WAKEUP`-pin debug.
 - `persist=1` (default): snapshots active hardware peripherals (camera geometry/
   fps/yuv/packed420/flip/genlock/ratio/active_cam, Edge TPU clock + all 3 model
   slots, mutually exclusive UART2 owner `crazy`/`link`/`mesh`/`uart`, IMU tap,
@@ -607,6 +613,16 @@ success; returns a negative error code before any teardown if refused.
   `persist=0` (and cold boot / `sys.reset()` / recovery / storage mode) wakes
   with a clean peripheral slate. Active actuators (`servo.*`, `crazy.fly`) and
   active loops (`pipeline.start`, `mic.start`) are never auto-started.
+- `tap`: LIS2DUX12 Z-axis hardware tap wake (`0` = off, `1` = single tap,
+  `2` = double tap, `3` = triple tap; `peak_ths=6` ~375 mg, routed to both
+  `INT1` and `INT2` for rev 1.0/1.1 compatibility).
+
+### `sentai.sys.wake_reason()` → str / `sentai.sys.wake_info()` → tuple
+- `wake_reason()`: returns `'rtc'`, `'motion'`, `'single_tap'`, `'double_tap'`,
+  `'triple_tap'`, `'sound'`, `'unknown'`, or `'power'` (cold power-up / reset).
+- `wake_info()`: returns `(reason, loader_ms, jump_ms, app_ms, ready_ms, now_ms)`
+  profiling timestamps in ms relative to the RTC alarm second (`'rtc'`) or
+  loader entry (all other wake reasons).
 
 ### `sentai.sys.sleep_restored()` → dict (also exposed as global `SLEEP_RESTORED`)
 Returns what C automatically restored on this wakeup (`active`, `source`,
@@ -1121,6 +1137,47 @@ OSError: flash busy: call sentai.usb.drive(0) first
 >>> sentai.fs.ls("/")         # works — sees host's changes
 [('a.txt', 1, 5), ('b.txt', 1, 7)]
 ```
+
+---
+
+## sentai.link — MAVLink Telemetry Bridge (LPUART6 / PX4 TELEM2)
+
+Bidirectional MAVLink v2 link over `LPUART6` (UART2), typically wired to PX4 `TELEM2`.
+`LPUART6` has centralized owner arbitration: stop any active owner (such as
+`sentai.crazy.stop()` from boot auto-init) before calling `sentai.link.init()`.
+
+### `sentai.link.init(baudrate=57600, sysid=1, compid=191)` → int / `sentai.link.stop()` → int
+Starts or stops the MAVLink UART RX/TX bridge (`compid=191` = `MAV_COMP_ID_ONBOARD_COMPUTER`).
+Returns `0` on success.
+
+### `sentai.link.heartbeat(type=18)` → int
+Sends MAVLink `HEARTBEAT` (`msgid=0`, default `18` = `MAV_TYPE_ONBOARD_CONTROLLER`).
+
+### `sentai.link.send(text, severity=6)` → int
+Sends a `STATUSTEXT` (`msgid=253`, truncated safely to 50 bytes) with MAVLink severity (`0..7`).
+
+### `sentai.link.command(target_sys, target_comp, cmd, conf=0, p1..p7=0.0)` → int
+Sends `COMMAND_LONG` (`msgid=76`).
+
+### `sentai.link.obstacle_distance(distances72, increment_deg=5, min_cm=20, max_cm=800, increment_f_deg=0.0, angle_offset_deg=0.0, sensor_type=0, frame=12)` → int
+Sends MAVLink `OBSTACLE_DISTANCE` (`msgid=330`, 72 distance bins in cm, default `frame=12` = `MAV_FRAME_BODY_FRD`) for PX4 Collision Prevention (`CP_DIST`) and QGC obstacle overlays.
+Related helpers:
+- `sentai.link.obstacles_from_tracker(max_cm=800, min_cm=20, h_fov_deg=360.0, increment_deg=5, include_lost=0, angle_offset_deg=0.0, sensor_type=0, frame=12)` → builds bins directly from live projected tracker tracks (`sentai.pipeline.set_pose(...)` required for 3D projection).
+- `sentai.link.obstacles_from_points(points, radii=None, max_cm=800, min_cm=20, increment_deg=5, angle_offset_deg=0.0, sensor_type=0, frame=12)` → builds bins from explicit `(x_cm, y_cm)` points.
+
+### `sentai.link.set_position_target(x, y, z, vx=0.0, vy=0.0, vz=0.0, yaw=0.0, yaw_rate=0.0, type_mask=0x0DF8, coord_frame=1, target_sys=1, target_comp=1)` → int
+Sends `SET_POSITION_TARGET_LOCAL_NED` (`msgid=84`) for PX4 Offboard control. Supports keyword arguments for all optional fields (`coord_frame=1` = `MAV_FRAME_LOCAL_NED`, default `type_mask=0x0DF8` = position-only setpoint).
+
+### `sentai.link.available()` → int / `sentai.link.receive(timeout_ms=0)` → dict or None
+Reads decoded incoming MAVLink packets from the bounded RX queue. Returns `None` on timeout or a dict with `{msgid, sysid, compid, seq, len}` plus message-specific fields:
+- `msgid=30` (`ATTITUDE`): `time`, `roll`, `pitch`, `yaw`, `rollspeed`, `pitchspeed`, `yawspeed`
+- `msgid=32` (`LOCAL_POSITION_NED`): `time`, `x`, `y`, `z`, `vx`, `vy`, `vz`
+- `msgid=33` (`GLOBAL_POSITION_INT`): `time`, `lat`, `lon`, `alt`, `rel_alt`, `vx`, `vy`, `vz`, `hdg`
+- `msgid=76` (`COMMAND_LONG`): `target_sys`, `target_comp`, `command`, `confirmation`, `p1..p7`
+- `msgid=253` (`STATUSTEXT`): `severity`, `text`, `id`, `chunk_seq`
+
+### `sentai.link.stats()` → tuple / `sentai.link.debug(level)` → None
+Returns transport counters tuple `(tx_hb, tx_st, rx_total, rx_hb, rx_other, rx_err, peer_sys, peer_comp, tx_flow)`.
 
 ---
 

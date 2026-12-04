@@ -156,7 +156,14 @@ static MP_DEFINE_CONST_FUN_OBJ_2(mod_sentai_sys_poke32_obj, mod_sentai_sys_poke3
 // Does not return when it powers off.  Negative = refused, nothing changed (also logged as
 // E:0F21): -1 nothing armed, -2 IMU, -3 microphone, -4 SRTC alarm, -5 WAKEUP pin already low,
 // -6 SNVS register write did not synchronise.
-// dry=1: arm the sources, print the SNVS + persist state and return 0 without powering off.
+// sentai.sys.power_off(wake_s=10, motion_mg=0, sound_db=0, dry=0, persist=1, tap=0) -> int
+// Enters SNVS deep power-down (PMIC rails off, ~0.03 W). Does not return on success.
+// wake_s: SRTC alarm delay in seconds (max 86400; 0 = sensor-only with 3600 s liveness bound).
+// motion_mg: LIS2DUX12 wake-up threshold in mg (0 = off; mutually exclusive with tap).
+// sound_db: T5838 AAD threshold (40..87 dB = clockless AAD-D2 adaptive; 88..95 dB = AAD-A parking).
+// dry: 1 = arm sources, print state, restore PDMCLK; 2 = leave sensors armed for WAKEUP pin debug.
+// persist: 1 = snapshot active peripherals to /sys/sleep_state.bin + LPGPR[0] for auto-restore.
+// tap: LIS2DUX12 Z-axis hardware tap wake (0 = off, 1 = single, 2 = double, 3 = triple).
 #ifndef SENTAI_PLATFORM_SIM
 #include "sentai_sleep_state.h"
 extern int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry, int persist, int tap);
@@ -289,8 +296,9 @@ static mp_obj_t mod_sentai_sys_sleep_state_clear(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sys_sleep_state_clear_obj, mod_sentai_sys_sleep_state_clear);
 
-// sentai.sys.wake_reason() -> str: "rtc", "motion", "sound" (woken from power_off by that source),
-// "unknown" (woken, source not identified) or "power" (ordinary power-up or reset).
+// sentai.sys.wake_reason() -> str: "rtc", "motion", "single_tap", "double_tap", "triple_tap",
+// "sound" (woken from power_off by that source), "unknown" (woken, source not identified)
+// or "power" (ordinary power-up or reset).
 static mp_obj_t mod_sentai_sys_wake_reason(void) {
 #ifdef SENTAI_PLATFORM_SIM
     return mp_obj_new_str("power", 5);

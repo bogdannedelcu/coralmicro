@@ -1243,7 +1243,8 @@ extern "C" int sentai_power_arm_motion(int mg) {
     imu_unlock();
     return 0;
 }
-// Hardware single/double/triple tap wake on LIS2DUX12 Z axis routed to INT1 (-> Q5 -> WAKEUP).
+// Hardware single/double/triple tap wake on LIS2DUX12 Z axis routed to INT1 and INT2
+// (INT2 drives Q5 -> WAKEUP on rev 1.1; both pins routed for rev 1.0/1.1 compatibility).
 extern "C" int sentai_power_arm_tap(int count) {
     if (count < 1 || count > 3) return -5;
     if (sentai_imu_tap_stop() != 0) return -3;

@@ -344,6 +344,12 @@ extern "C" int sentai_load_model(const char* path) {
 // context so the device actually closes (EdgeTpuManager debounces repeat opens on
 // a live device — only a full release lets a re-OpenDevice apply a new clock),
 // re-opens at the requested clock, then reloads the current model on it.
+//
+// Hardware note (unit 58eb): power-cycling the Edge TPU rail (kEdgeTpuPmic=0 on
+// context release) can glitch shared I2C5 into kStatus_LPI2C_Busy (900), causing
+// subsequent sentai.imu.read() calls to fail until reboot.  Normal mission code
+// should keep the boot-default mode 3 (500 MHz), where IMU + dual cameras + TPU
+// coexist cleanly with zero I2C5 faults.
 extern "C" int sentai_tpu_set_mode(int m) {
   if (sentai_detection_is_running()) {
     printf("ERROR: stop detection pipeline before changing TPU clock\r\n");
