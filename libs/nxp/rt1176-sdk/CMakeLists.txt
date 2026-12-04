@@ -26,7 +26,7 @@ set(libs_nxp_rt1176-sdk_SOURCES
     ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/board.c
     ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/pin_mux.c
     ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/usb_device_class.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/components/flash/nand/flexspi/fsl_flexspi_nand_flash.c
+    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/fsl_flexspi_nand_flash.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/components/lists/fsl_component_generic_list.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/components/phy/device/phyrtl8211f/fsl_phyrtl8211f.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/components/phy/mdio/enet/fsl_enet_mdio.c

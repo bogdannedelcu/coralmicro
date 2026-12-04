@@ -492,3 +492,77 @@ IEdQUjExPTAwMDAwMDAwIEdQUjEyPTAwMDAwMDAwIEdQUjE1PTAwMDAwMDAwIEdQUjE2PTAwMDAw
 MDAwDQo=
 B64 WzAwOjAwOjAwMF0gDQpTZW50QUkgYnVpbGQgIzE4MTUgKDIwMjYtMTItMDMgMjE6NTQ6MzkpDQpbMDA6MDA6MDAwXSBSZXNldCByZWFzb246IDB4MDAwMTAwMDEgWzAwOjAwOjAwMF0gDQpbZmxvd3BjXSBiYzogbm8gcHJpb3IgYnJlYWRjcnVtYnMgKG1hZ2ljPWZmZmZmZmZmKQ0KWzAwOjAwOjAwMV0gVXNlciBidXR0b24gLT4gc2VudGFpLnVzYi5kcml2ZSgxKSAgW2VudGVyIFNUT1JBR0UgbW9kZV0NClswMDowMDowMDFdIFN0YXJ0aW5nIE1pY3JvUHl0aG9uIFJFUEwgdGFzay4uLg0KW01pY3JvUHl0aG9uXSBSRVBMIHRhc2sgY3JlYXRlZCAoc3RhY2s9MTYzODQsIHByaW9yaXR5PTEpDQpbMDA6MDA6MDAxXSBXYXRjaGRvZyBzdGFydGVkIChXRE9HMSAzMCBzOyByZXNldHMgb25seSBpZiB0aGUgc2NoZWR1bGVyIHN0YWxscyDigJQgaWRsZSBpcyBub3QgYSBmYXVsdCkNCltNaWNyb1B5dGhvbl0gUkVQTCB0YXNrIHN0YXJ0ZWQNCltjcmF6eV0gUlggdGFzayBzdGFydGVkDQpbY3JhenldIENNRCB0YXNrIHN0YXJ0ZWQNCltMSVMyRFVYMTJdIHJlYWR5IGF0IDB4MTkgKHJvdW5kIDApDQpbMDA6MDA6MDMxXSBCb290IGNvbXBsZXRlLCBzeXN0ZW0gbW9kZTogTk9STUFMDQpbMDA6MDA6MDMxXSBNNCBvZmZsb2FkOiBkaXNhYmxlZCAoZmxvdyBydW5zIG9uIE03KS4NClswMDowMDowMzFdIFNlbnRBSSBNaWNyb1B5dGhvbiBSdW50aW1lDQpbRWRnZVRQVSBtZ3JdIGNyZWF0aW5nIGNvbnRleHQNCltTRENhcmRdIEluaXQ6IFNEIGhvc3QgY29uZmlndXJlZCAoVVNESEMxIGF0IDE5ODAwMDAwMCBIeikNCltjcmF6eV0gaW5pdGlhbGl6ZWQgYXQgNTc2MDAwIGJhdWQgKENQWC9DUlRQKQ0KW2Jvb3RdIGNyYXp5IGJyaWRnZSBhdXRvLWluaXQgT0sgKHJhZGlvIHN1cmZhY2UgdXApDQpbU0RDYXJkXSBJbml0OiBTVUNDRVNTIC0gQ2FyZCBpbml0aWFsaXplZA0KW2Z4X3NkXSBjYXJkIHJlYWR5OiAxMjQ3MzU0ODggYmxvY2tzIHggNTEyIEIgKDYwOTA2IE1CKQ0KW2Z4X3VzZXJdIFNEIGluaXQgb2sgaW4gMzYyIG1zDQpbZnhfdXNlcl0gbW91bnQgcHJvZmlsZTogY2xlYW4gc2h1dGRvd24gMSwgRkFUIHJlY291bnQgc2tpcHBlZCB8IGZ4X21lZGlhX29wZW4gMTI4MSB1cywgZmF1bHQtdG9sZXJhbnQgMjM1OSB1cyB8IGZzaW5mbyBzZWN0b3IgMSwgZnJlZSAxOTQ3Mzk2IG9mIDE5NDg3NTIgY2x1c3RlcnMsIHNlYXJjaCBzdGFydCAxNTEwDQpbZnhfdXNlcl0gZnhfbWVkaWFfb3BlbiArIGpvdXJuYWwgaW4gNSBtcw0KW2Z4X3VzZXJdIG1vdW50ZWQgU0Qgdm9sdW1lIChwYXJ0IHN0YXJ0IDYzLCAxOTQ4NzUyIGNsdXN0ZXJzIHggMzI3NjggQikNClswMDowMDo0NDRdIEJvb3QgbG9nZ2luZyB0byAvbG9nL2Jvb3QubG9nDQpbMDA6MDA6NDQ0XSBbYm9vdC1tb2RlXSBzdG9yYWdlPTAgYXR0ZW1wdHM9MCBwcmV2X3Byb2dyZXNzPTB4MDAgc3JhbT0wMDAwMDAwMC8wMDAwMDAwMCBHUFI5PTAwMDAwMDAwIEdQUjEwPTAwMDAwMDAwIEdQUjExPTAwMDAwMDAwIEdQUjEyPTAwMDAwMDAwIEdQUjE1PTAwMDAwMDAwIEdQUjE2PTAwMDAwMDAwDQo=
 >>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1819 (2026-12-03 22:04:35) board 58eb
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015604))
+print("V", sentai.sys.peek32(0x20015604))
+V 1
+>>> 
+>>> print("V", sentai.sys.fs_wait(20000))
+print("V", sentai.sys.fs_wait(20000))
+V True
+>>> 
+>>> print("V", sentai.sys.health())
+print("V", sentai.sys.health())
+V {'led_codes': [], 'sd': True, 'cam0': None, 'cam1': None, 'imu': True, 'tpu': True, 'led_ms_left': 0}
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015604))
+print("V", sentai.sys.peek32(0x20015604))
+V 7225182
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015608))
+print("V", sentai.sys.peek32(0x20015608))
+V 7225182
+>>> 
+>>> print("V", sentai.sys.peek32(0x2001560C))
+print("V", sentai.sys.peek32(0x2001560C))
+V 7225224
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015610))
+print("V", sentai.sys.peek32(0x20015610))
+V 7226342
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015614))
+print("V", sentai.sys.peek32(0x20015614))
+V 7226343
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015618))
+print("V", sentai.sys.peek32(0x20015618))
+V 7226343
+>>> 
+>>> print("V", sentai.sys.peek32(0x2001561C))
+print("V", sentai.sys.peek32(0x2001561C))
+V 7226343
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015620))
+print("V", sentai.sys.peek32(0x20015620))
+V 7226343
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015624))
+print("V", sentai.sys.peek32(0x20015624))
+V 7228934
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015628))
+print("V", sentai.sys.peek32(0x20015628))
+V 7228934
+>>> 
+>>> print("V", sentai.sys.peek32(0x2001562C))
+print("V", sentai.sys.peek32(0x2001562C))
+V 7228961
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015630))
+print("V", sentai.sys.peek32(0x20015630))
+V 1
+>>> 
+>>> print("V", sentai.rtos.uptime())
+print("V", sentai.rtos.uptime())
+V 50
+>>> 

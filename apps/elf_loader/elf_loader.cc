@@ -30,6 +30,7 @@
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_soc_src.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_gpio.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_iomuxc.h"
+#include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_wdog.h"
 
 extern "C" uint32_t disable_usb_timeout;
 uint32_t disable_usb_timeout __attribute__((section(".noinit_rpmsg_sh_mem")));
@@ -197,6 +198,7 @@ typedef void (*entry_point)(void);
 // three 10-bit millisecond offsets from the loader start (LPGPR1): LittleFS mounted, ELF read
 // started, ELF read finished.
 static uint32_t s_tick_lfs = 0, s_tick_read0 = 0, s_tick_read1 = 0;
+static bool s_usb_started = true;   // false on a fast boot (USB left down)
 
 void elfloader_main(void *param) {
   ssize_t elf_size = -1;
@@ -220,6 +222,9 @@ void elfloader_main(void *param) {
   // Otherwise, suspend the USB thread so that the host cannot try to talk to us
   // and cause confusion.
   if (!application_elf || (!param && elf_size == -1)) {
+    // Fast boot without USB and nothing to run: the marker is already cleared, so a reset comes
+    // back through the normal path with the USB window (EXP-s279).
+    if (!s_usb_started) NVIC_SystemReset();
     vTaskSuspend(nullptr);
   } else {
     vTaskSuspend(reinterpret_cast<TaskHandle_t>(pvTimerGetTimerID(usb_timer)));
@@ -263,6 +268,9 @@ void elfloader_main(void *param) {
 
 void usb_device_task(void *param) {
   while (true) {
+    // Fast boot: USB is down and this task has nothing to do.  It must not spin: it runs above the
+    // task that loads the application and would starve it (build 1822 hung exactly like that).
+    if (!s_usb_started) vTaskSuspend(nullptr);
     coralmicro::UsbDeviceTask::GetSingleton()->UsbDeviceTaskFn();
     taskYIELD();
   }
@@ -283,8 +291,28 @@ extern "C" int main(int argc, char **argv) {
   // on the next boot and can still be reflashed.  LPGPR1 = SRTC tick at loader start (profiling).
   CLOCK_EnableClock(kCLOCK_Snvs);
   const uint32_t wake_word = SNVS->LPGPR[0];
-  const bool fast_boot = (wake_word & 0xFFFF0100u) == 0x5A790100u;
+  // Never in a flashtool session: there the loader is started over SDP with disable_usb_timeout set
+  // to 0xffffffff and USB is the only way to talk to it (build 1821 left USB down in that case and
+  // the board had to be replugged).
+  const bool fast_boot = (wake_word & 0xFFFF0100u) == 0x5A790100u &&
+                         disable_usb_timeout != 0xffffffff &&
+                         SRC_GetBootMode(SRC) != kSerialDownloader;
   if (fast_boot) SNVS->LPGPR[0] = wake_word & ~0x100u;
+  if (fast_boot) {
+    // Safety net for the path that has no USB: WDOG1, 20 s.  If the loader or the application hangs
+    // the chip resets, and with the marker cleared the next boot takes the normal path with the USB
+    // window.  A healthy SentAI re-arms WDOG1 with its own 30 s timeout about 3 s after boot and
+    // services it first about 5 s later, so 8 s was too short (build 1823 reset every 8 s).
+    wdog_config_t wdog;
+    WDOG_GetDefaultConfig(&wdog);
+    wdog.timeoutValue = (20U * 2U) - 1U;     // register value = seconds * 2 - 1
+    wdog.enableWdog = true;
+    wdog.workMode.enableWait = true;
+    wdog.workMode.enableStop = false;
+    wdog.workMode.enableDebug = false;
+    wdog.enableInterrupt = false;
+    WDOG_Init(WDOG1, &wdog);
+  }
   SNVS->LPGPR[1] = SNVS->LPSRTCLR;
   // SentAI board rev 2026-10 (audit F5/F17, 2026-10-31): the legacy pin_mux
   // leaves GPIO_AD_12 (SD_PWREN_B, FDN306P gate) and GPIO_AD_16 (SD1_VSELECT,
@@ -335,7 +363,10 @@ extern "C" int main(int argc, char **argv) {
       elfloader_config_data_, elfloader_SetClassHandle, elfloader_HandleEvent,
       &elfloader_descriptor_data, sizeof(elfloader_descriptor_data));
 
-  coralmicro::UsbDeviceTask::GetSingleton()->Init();
+  // EXP-s279: on a fast boot nobody talks to the loader over USB, and bringing the device stack up
+  // costs 52 ms.  The application initialises USB from scratch anyway.
+  s_usb_started = !fast_boot;
+  if (s_usb_started) coralmicro::UsbDeviceTask::GetSingleton()->Init();
 
   vTaskStartScheduler();
   return 0;
