@@ -180,6 +180,32 @@ Not done: FlexSPI1 clock still 24 MHz (JEDEC ID of the NAND not read); the build
 Safety: the fast-boot path has no USB; WDOG1 (20 s) is armed there, and it did bring the board back
 on its own in the one case it was needed (1823).
 
+### Builds 1825–1827: scratch buffers out of the zeroed region, Edge TPU bring-up timeline
+
+- `.sdram_noinit`: 11.6 MB of scratch buffers no longer cleared at boot (`.sdram_bss` 17.2 → 5.6 MB,
+  zeroing 79 → 26 ms).  Boot complete 407 → **345 ms** after loader start, 426 ms after the alarm on a
+  wake from `power_off(10)`.
+- SD card bus, read on the board: 49.5 MHz, 4 bit, "SDR25 high-speed" (≤ 25 MB/s).  UHS-I is disabled in
+  `sdcard.cc` (`ioVoltage = nullptr`); the board has the `SD1_VSELECT` I/O-rail switch.  Not tried.
+- Model load, TPU already up: `tpu.load()` of the 951 KB c2f_thick_yuv420 = 115 ms (card read not
+  separated from the interpreter build), first invoke 45 ms, next 22 ms.
+- Edge TPU bring-up (`tpu_timeline.py`, `g_tpu_boot_ticks`), ms after loader start, build 1826:
+
+| at | step | stage |
+|---:|---:|---|
+| 346 | | OpenDevice entered (right after boot complete) |
+| 360 | 14 | rail on, PGOOD, reset released |
+| 651 | 291 | DFU device attached |
+| 675 | 24 | firmware download |
+| 698 | 23 | read-back verify |
+| 1463 | 765 | runtime device attached |
+| 1565 | 102 | OpenDevice noticed (it polled every 100 ms) → 1 ms on build 1827 (2 ms poll) |
+| 1570 | 4 | driver initialised |
+
+  TPU usable at 1465 ms on 1827.  Known fixed delay inside the two attach phases:
+  `USB_HOST_EHCI_PORT_CONNECT_DEBOUNCE_DELAY` = 101 ms per attach (SDK `usb_host_ehci.h`).  How the
+  291 ms and the 765 ms split between the TPU itself and the host stack is not measured yet.
+
 ## iter1–3: SNVS deep power-down (L3) — did not stay off (cause found later, see RESULT)
 
 Same register sequence as `examples/camera_streaming_http` `shutdown_system()`: SRTC on, LPTAR = now+N,

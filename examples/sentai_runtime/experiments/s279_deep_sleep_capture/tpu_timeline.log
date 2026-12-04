@@ -1,0 +1,116 @@
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256C4))
+print("V", sentai.sys.peek32(0x200256C4))
+V 26904503
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256C8))
+print("V", sentai.sys.peek32(0x200256C8))
+V 26904966
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256CC))
+print("V", sentai.sys.peek32(0x200256CC))
+V 26914517
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256D0))
+print("V", sentai.sys.peek32(0x200256D0))
+V 26915301
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256D4))
+print("V", sentai.sys.peek32(0x200256D4))
+V 26916060
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256D8))
+print("V", sentai.sys.peek32(0x200256D8))
+V 26916062
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256DC))
+print("V", sentai.sys.peek32(0x200256DC))
+V 26941114
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256E0))
+print("V", sentai.sys.peek32(0x200256E0))
+V 26941123
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256E4))
+print("V", sentai.sys.peek32(0x200256E4))
+V 26944473
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256E8))
+print("V", sentai.sys.peek32(0x200256E8))
+V 26944614
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90104))
+print("V", sentai.sys.peek32(0x40C90104))
+V 26893175
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 194, 313, 345, 12084)
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1826 (2026-12-04 07:25:04) board 58eb
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256C4))
+print("V", sentai.sys.peek32(0x200256C4))
+V 30259372
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256C8))
+print("V", sentai.sys.peek32(0x200256C8))
+V 30259835
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256CC))
+print("V", sentai.sys.peek32(0x200256CC))
+V 30269370
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256D0))
+print("V", sentai.sys.peek32(0x200256D0))
+V 30270132
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256D4))
+print("V", sentai.sys.peek32(0x200256D4))
+V 30270841
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256D8))
+print("V", sentai.sys.peek32(0x200256D8))
+V 30270843
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256DC))
+print("V", sentai.sys.peek32(0x200256DC))
+V 30295905
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256E0))
+print("V", sentai.sys.peek32(0x200256E0))
+V 30295914
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256E4))
+print("V", sentai.sys.peek32(0x200256E4))
+V 30295935
+>>> 
+>>> print("V", sentai.sys.peek32(0x200256E8))
+print("V", sentai.sys.peek32(0x200256E8))
+V 30296056
+>>> 
+>>> print("V", sentai.sys.peek32(0x40C90104))
+print("V", sentai.sys.peek32(0x40C90104))
+V 30248045
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 194, 313, 345, 12086)
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1827 (2026-12-04 07:26:53) board 58eb
+>>> 

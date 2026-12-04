@@ -27,6 +27,8 @@
 
 using namespace std::placeholders;
 
+extern "C" void sentai_tpu_boot_tick(int i);   // edgetpu_manager.cc (EXP-s279 profiling)
+
 namespace coralmicro {
 
 using namespace edgetpu_dfu;
@@ -106,7 +108,7 @@ void EdgeTpuDfuTask::GetStatusCallback(void *param, uint8_t *data,
   if (task->bytes_transferred() < task->bytes_to_transfer()) {
     task->SetNextState(DfuState::kTransfer);
   } else {
-    task->SetNextState(DfuState::kZeroLengthTransfer);
+    sentai_tpu_boot_tick(3); task->SetNextState(DfuState::kZeroLengthTransfer);
   }
 }
 
@@ -183,7 +185,7 @@ void EdgeTpuDfuTask::GetStatusReadCallback(void *param, uint8_t *data,
       printf("Read back firmware does not match!\r\n");
       task->SetNextState(DfuState::kError);
     } else {
-      task->SetNextState(DfuState::kDetach);
+      sentai_tpu_boot_tick(4); task->SetNextState(DfuState::kDetach);
     }
     free(task->read_back_data());
     task->SetReadBackData(nullptr);
@@ -201,6 +203,7 @@ void EdgeTpuDfuTask::DetachCallback(void *param, uint8_t *data,
     return;
   }
   // task->SetNextState(DfuState::kCheckStatus);
+  sentai_tpu_boot_tick(5);
   task->SetNextState(DfuState::kComplete);
 }
 
@@ -213,6 +216,7 @@ void EdgeTpuDfuTask::CheckStatusCallback(void *param, uint8_t *data,
     task->SetNextState(DfuState::kError);
     return;
   }
+  sentai_tpu_boot_tick(5);
   task->SetNextState(DfuState::kComplete);
 }
 
@@ -230,6 +234,7 @@ void EdgeTpuDfuTask::HandleNextState(NextStateRequest &req) {
     case DfuState::kUnattached:
       break;
     case DfuState::kAttached:
+      sentai_tpu_boot_tick(2);
       ret = USB_HostDfuInit(device_handle(), &class_handle_);
       if (ret == kStatus_USB_Success) {
         SetNextState(DfuState::kSetInterface);

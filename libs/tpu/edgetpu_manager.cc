@@ -38,6 +38,25 @@ constexpr char kKeyParamCache_DEPRECATED[] = "3";
 constexpr char kKeyExecutable[] = "4";
 }  // namespace
 
+}  // namespace coralmicro (reopened below)
+
+// EXP-s279 TPU bring-up profiling: SRTC ticks (1/32768 s) at each stage, read from the host through
+// the symbol address.  0 OpenDevice entered, 1 rail on + reset released, 2 DFU device attached,
+// 3 firmware download finished, 4 read-back verify finished, 5 DFU complete, 6 runtime device
+// attached, 7 USB instance published, 8 OpenDevice saw the instance, 9 driver initialised.
+extern "C" {
+uint32_t g_tpu_boot_ticks[10];
+void sentai_tpu_boot_tick(int i) {
+#if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
+  if (i >= 0 && i < 10) g_tpu_boot_ticks[i] = SNVS->LPSRTCLR;
+#else
+  (void)i;
+#endif
+}
+}
+
+namespace coralmicro {
+
 EdgeTpuContext::EdgeTpuContext() {
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
   EdgeTpuTask::GetSingleton()->SetPower(true);
@@ -65,6 +84,7 @@ EdgeTpuManager::EdgeTpuManager() : mutex_(xSemaphoreCreateMutex()) {
 void EdgeTpuManager::NotifyConnected(
     usb_host_edgetpu_instance_t* usb_instance) {
   usb_instance_ = usb_instance;
+  if (usb_instance) sentai_tpu_boot_tick(7);
 
   // The EdgeTPU has left the USB bus -- clean up state.
   if (!usb_instance_) {
@@ -87,7 +107,9 @@ std::shared_ptr<EdgeTpuContext> EdgeTpuManager::OpenDevice(
   if (context) return context;
 
   printf("[EdgeTPU mgr] creating context\r\n");
+  sentai_tpu_boot_tick(0);
   context = std::make_shared<EdgeTpuContext>();
+  sentai_tpu_boot_tick(1);
 
   // W24-T7 (2026-10-31): BOUNDED wait for the USB instance.  This loop used
   // to spin until enumeration completed; when the Edge TPU did not come back
@@ -96,7 +118,9 @@ std::shared_ptr<EdgeTpuContext> EdgeTpuManager::OpenDevice(
   // tpu.* call (REPL tpu.recover() dead, pipeline stuck in auto-recover).
   // 3 s is 10x a normal re-enumeration + DFU; the loader retries a bounded
   // number of times on nullptr (sentai_load_model).
-  for (int waited_ms = 0; !usb_instance_; waited_ms += 100) {
+  // Polled every 2 ms: with the old 100 ms step the TPU sat ready for 102 ms before this loop
+  // noticed (EXP-s279, tpu_timeline build 1826).
+  for (int waited_ms = 0; !usb_instance_; waited_ms += 2) {
     if (usb_error_) {
       printf("%s: Error encountered while bringing up the tpu\r\n", __func__);
       usb_error_ = false;  // Reset error.
@@ -107,10 +131,10 @@ std::shared_ptr<EdgeTpuContext> EdgeTpuManager::OpenDevice(
       g_sentai_tpu_open_timeouts++;
       return nullptr;
     }
-    taskYIELD();
-    vTaskDelay(pdMS_TO_TICKS(100));
+    vTaskDelay(pdMS_TO_TICKS(2));
   }
 
+  sentai_tpu_boot_tick(8);
   // Got tpu usb instance, init the tpu driver.
   printf("[EdgeTPU mgr] initializing driver\r\n");
   if (!tpu_driver_.Initialize(usb_instance_, mode)) {
@@ -118,6 +142,7 @@ std::shared_ptr<EdgeTpuContext> EdgeTpuManager::OpenDevice(
     return nullptr;
   }
 
+  sentai_tpu_boot_tick(9);
   printf("[EdgeTPU mgr] driver initialized\r\n");
   context_ = context;
   return context;

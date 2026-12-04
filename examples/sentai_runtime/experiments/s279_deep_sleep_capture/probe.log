@@ -804,3 +804,30 @@ V 5000
 print("V", sentai.rtos.heap_info())
 V {'rtos_free': 13571916, 'gc_used': 37216, 'gc_total': 1032384, 'gc_free': 995168, 'gc_max_free': 62179, 'gc_max_block': 2048, 'gc_num_1block': 161}
 >>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.fs_wait(20000))
+print("V", sentai.sys.fs_wait(20000))
+V True
+>>> 
+>>> print("V", sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+print("V", sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+Model loaded: 951136 bytes
+[EdgeTPU pkg] inference_exe type=2  parameter_caching_exe=present  token=0xb0032226b8e358e1
+Inputs: 2
+  in[0] uint8[1,240,320,2] (153600 bytes)  scale=0.00326224 zp=0
+  in[1] uint8[1,480,640,1] (307200 bytes)  scale=0.00392157 zp=0
+Outputs: 2
+  [0] uint8[1,30,40,6] (7200 bytes)
+      quant: scale=0.09776910  zero_point=208
+  [1] uint8[1,60,80,6] (28800 bytes)
+      quant: scale=0.09557785  zero_point=208
+Arena used: 485 / 8192 KB
+Model name: c2f_thick_yuv420_int8_edgetpu
+V 0
+>>> 
+>>> print("V", (sentai.tpu.invoke(), sentai.tpu.invoke()))
+print("V", (sentai.tpu.invoke(), sentai.tpu.invoke()))
+V (44, 22)
+>>> 

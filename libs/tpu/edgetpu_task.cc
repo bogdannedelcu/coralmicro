@@ -38,6 +38,8 @@ extern "C" volatile uint32_t g_sentai_tpu_usb_detach = 0;
 
 using namespace std::placeholders;
 
+extern "C" void sentai_tpu_boot_tick(int i);   // edgetpu_manager.cc (EXP-s279 profiling)
+
 namespace coralmicro {
 using namespace edgetpu;
 
@@ -184,6 +186,7 @@ void EdgeTpuTask::HandleNextState(NextStateRequest &req) {
       EdgeTpuManager::GetSingleton()->NotifyConnected(nullptr);
       break;
     case EdgeTpuState::kAttached:
+      sentai_tpu_boot_tick(6);
       ret = USB_HostEdgeTpuInit(device_handle(), &class_handle_);
       if (ret != kStatus_USB_Success) {
         SetNextState(EdgeTpuState::kError);
