@@ -40,7 +40,7 @@ static constexpr size_t kPostBufSize = 1024 * 1024;
 static bool g_post_too_large = false;
 static int  g_post_content_len = 0;
 static uint8_t g_post_buf[kPostBufSize]
-    __attribute__((section(".sdram_bss")));
+    __attribute__((section(".sdram_noinit"))); /* EXP-s279: scratch, not zeroed at boot */
 static size_t g_post_buf_len = 0;
 static char   g_post_uri[256] = {};
 

@@ -1,0 +1,22 @@
+>>> import sentai
+import sentai
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.fs_wait(20000))
+print("V", sentai.sys.fs_wait(20000))
+V True
+>>> 
+>>> print("V", sentai.sys.wake_info())
+print("V", sentai.sys.wake_info())
+V ('power', 0, 194, 313, 345, 7075)
+>>> 
+>>> print("V", sentai.sys.boot_stamps())
+print("V", sentai.sys.boot_stamps())
+V (314, 315, 423, 449, 449, 315, 315, 345, 449, 195, 257, 270, 277, 277, 312, 2, 4, 161, -1, -1)
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1825 (2026-12-04 07:21:57) board 58eb
+>>> 

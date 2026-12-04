@@ -44,7 +44,7 @@ namespace {
 constexpr size_t kCacheBufSize = 4 * 1024 * 1024;
 constexpr size_t kCachePathMax = 96;
 
-static uint8_t s_buf[kCacheBufSize] __attribute__((section(".sdram_bss")));
+static uint8_t s_buf[kCacheBufSize] __attribute__((section(".sdram_noinit"))); /* EXP-s279: scratch, not zeroed at boot */
 static size_t  s_len     = 0;
 static size_t  s_dropped = 0;
 static char    s_path[kCachePathMax] = {0};

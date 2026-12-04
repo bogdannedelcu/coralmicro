@@ -1006,6 +1006,17 @@ SECTIONS
     __sdram_bss_end__ = .;
   } > m_sdram
 
+  /* EXP-s279: large scratch buffers that every user fills before reading (file cache payload,
+   * tensor arena, MicroPython GC heap, HTTP buffers, pixel scratch).  NOT zeroed at boot:
+   * BOARD_InitHardware spent 79 ms clearing the 17.2 MB of .sdram_bss on every start.  Anything
+   * that relies on starting at zero must stay in .sdram_bss. */
+  .sdram_noinit (NOLOAD) :
+  {
+    . = ALIGN(32);
+    *(.sdram_noinit .sdram_noinit.*)
+    . = ALIGN(4);
+  } > m_sdram
+
   .heap :
   {
     . = ALIGN(8);

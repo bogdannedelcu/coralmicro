@@ -57,7 +57,7 @@
 // through the chunked REPL uploader or the USB drive.
 // ---------------------------------------------------------------------------
 static constexpr size_t kRespBufSize = 1024 * 1024;
-static uint8_t g_resp_buf[kRespBufSize] __attribute__((section(".sdram_bss")));
+static uint8_t g_resp_buf[kRespBufSize] __attribute__((section(".sdram_noinit"))); /* EXP-s279: scratch, not zeroed at boot */
 
 // ---------------------------------------------------------------------------
 // Application-level LFS mutex (priority-inheritance aware)

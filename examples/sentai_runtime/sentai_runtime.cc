@@ -1144,7 +1144,7 @@ namespace coralmicro {
 // Arena stays in SDRAM; OCRAM relocation is a separate follow-up.
 uint8_t tensor_arena[2 * 1024 * 1024]
     __attribute__((aligned(32)))
-    __attribute__((section(".sdram_bss,\"aw\",%nobits @")));
+    __attribute__((section(".sdram_noinit,\"aw\",%nobits @")));   // EXP-s279: not zeroed at boot (TFLM initialises what it allocates)
 
 // Multi-slot extension (Phase 1 retry, 2026-04-28).  Slots 1 and 2
 // arenas are HEAP-allocated, NOT placed in .sdram_bss — adding more
@@ -2074,7 +2074,7 @@ static bool g_nms_sup[kMaxNmsCandidates];
 // ---------------------------------------------------------------------------
 static constexpr int kMaxDrawPixels = 640 * 640 * 3;
 static uint8_t g_draw_rgb[kMaxDrawPixels]
-    __attribute__((section(".sdram_bss")));
+    __attribute__((section(".sdram_noinit")));   // EXP-s279: pixel scratch, not zeroed at boot
 static int g_draw_w = 0, g_draw_h = 0;
 static volatile bool g_draw_capture_pending = false;
 
@@ -4919,7 +4919,7 @@ extern "C" int sentai_cam_capture_rgb(uint8_t* buf, int width, int height) {
 
 // Persistent RGB buffer in SDRAM — avoids allocating 2.7MB on every call
 static uint8_t s_jpeg_rgb_buf[DEMO_CAMERA_WIDTH * DEMO_CAMERA_HEIGHT * 3]
-    __attribute__((section(".sdram_bss")));
+    __attribute__((section(".sdram_noinit")));   // EXP-s279: pixel scratch, not zeroed at boot
 
 // ---- EXP-s256: YUV 4:2:0 path -------------------------------------------
 // The RT1176 PXP has no CSC2 (FSL_FEATURE_PXP_HAS_NO_CSC2), so RGB -> YCbCr

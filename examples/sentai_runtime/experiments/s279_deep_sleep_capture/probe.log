@@ -566,3 +566,241 @@ V 1
 print("V", sentai.rtos.uptime())
 V 50
 >>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.fs_wait(20000))
+print("V", sentai.sys.fs_wait(20000))
+V True
+>>> 
+>>> print("V", sentai.sdcard.info())
+print("V", sentai.sdcard.info())
+V (124735488, 512, 60906, True, 'SD64G')
+>>> 
+>>> print("V", sentai.fs.listdir("/models"))
+print("V", sentai.fs.listdir("/models"))
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+AttributeError: 'module' object has no attribute 'listdir'
+>>> 
+>>> 
+import sentai
+def _t(p):
+    n=sentai.fs.size(p); t0=sentai.rtos.micros(); 
+    b=sentai.fs.read(p); t1=sentai.rtos.micros()
+    print("RDT", p, n, len(b) if b else -1, t1-t0)
+
+
+>>> import sentai
+>>> def _t(p):
+...     n=sentai.fs.size(p); t0=sentai.rtos.micros(); 
+...     b=sentai.fs.read(p); t1=sentai.rtos.micros()
+...     print("RDT", p, n, len(b) if b else -1, t1-t0)
+... 
+>>> 
+>>> _t("/models/c2f_thick_yuv420_int8_edgetpu.tflite")
+_t("/models/c2f_thick_yuv420_int8_edgetpu.tflite")
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+  File "<stdin>", line 3, in _t
+OSError: file too large for fs.read (951136 B > 524288 B): use HTTP /api/raw
+>>> 
+>>> _t("/models/c2f_thick_rgb_relu_int8_edgetpu.tflite")
+_t("/models/c2f_thick_rgb_relu_int8_edgetpu.tflite")
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+  File "<stdin>", line 3, in _t
+OSError: file too large for fs.read (942848 B > 524288 B): use HTTP /api/raw
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.fs_wait(20000))
+print("V", sentai.sys.fs_wait(20000))
+V True
+>>> 
+>>> print("V", sentai.sdcard.bus())
+print("V", sentai.sdcard.bus())
+V (49500000, 1, 4, 'SDR25 high-speed')
+>>> 
+>>> print("V", [x for x in dir(sentai.fs) if not x.startswith("_")])
+print("V", [x for x in dir(sentai.fs) if not x.startswith("_")])
+V ['append', 'format', 'read', 'remove', 'write', 'exists', 'ls', 'mkdir', 'read_base64', 'read_str', 'size', 'stats', 'sync']
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.fs_wait(20000))
+print("V", sentai.sys.fs_wait(20000))
+V True
+>>> 
+>>> print("V", [(n,s) for (n,t,s) in sentai.fs.ls("/models") if "edgetpu" in n])
+print("V", [(n,s) for (n,t,s) in sentai.fs.ls("/models") if "edgetpu" in n])
+V [('c2f_pan2_yuv420_int8_edgetpu.tflite', 344928), ('c2f_thick_yuv420_int8_edgetpu.tflite', 951136), ('c2f_yuv420_int8_edgetpu.tflite', 271200), ('c2f_yuv420_sxga_int8_edgetpu.tflite', 807776), ('c2f_yuv420_sxga_relu_int8_edgetpu.tflite', 516960), ('c2f_yuv420_sxga_s2d_int8_edgetpu.tflite', 684896), ('c2f_yuv420_sxga_s2d_relu_int8_edgetpu.tflite', 500576), ('c2f_yuv420_vga_div8_int8_edgetpu.tflite', 410464), ('c2f_yuv420_vga_int8_edgetpu.tflite', 402272), ('c2f_yuv420_vga_div8_nosplit_relu_nospd_int8_edgetpu.tflite', 320352), ('c2f_yuv420_vga_nospd_int8_edgetpu.tflite', 398176), ('c2f_yuv420_vga_nosplit_int8_edgetpu.tflite', 410464), ('c2f_yuv420_vga_relu_int8_edgetpu.tflite', 324448), ('c3_yuv420_int8_edgetpu.tflite', 258912), ('gelan_yuv420_int8_edgetpu.tflite', 361312), ('msblock_yuv420_int8_edgetpu.tflite', 213856), ('testconv1-edgetpu.tflite', 37424), ('c2f_thick_rgb_relu_int8_edgetpu.tflite', 942848), ('c2f_thick_rgb_silu_int8_edgetpu.tflite', 1102592)]
+>>> 
+>>> print("V", sentai.fs.size("/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+print("V", sentai.fs.size("/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+V 951136
+>>> 
+>>> t0=sentai.rtos.micros(); b=sentai.fs.read("/models/c2f_thick_yuv420_int8_edgetpu.tflite"); t1=sentai.rtos.micros(); print("RDT", len(b), t1-t0); b=None
+t0=sentai.rtos.micros(); b=sentai.fs.read("/models/c2f_thick_yuv420_int8_edgetpu.tflite"); t1=sentai.rtos.micros(); print("RDT", len(b), t1-t0); b=None
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+OSError: file too large for fs.read (951136 B > 524288 B): use HTTP /api/raw
+>>> 
+>>> t0=sentai.rtos.micros(); b=sentai.fs.read("/models/c2f_thick_yuv420_int8_edgetpu.tflite"); t1=sentai.rtos.micros(); print("RDT", len(b), t1-t0); b=None
+t0=sentai.rtos.micros(); b=sentai.fs.read("/models/c2f_thick_yuv420_int8_edgetpu.tflite"); t1=sentai.rtos.micros(); print("RDT", len(b), t1-t0); b=None
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+OSError: file too large for fs.read (951136 B > 524288 B): use HTTP /api/raw
+>>> 
+>>> t0=sentai.rtos.micros(); r=sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"); t1=sentai.rtos.micros(); print("LDT", r, t1-t0)
+t0=sentai.rtos.micros(); r=sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"); t1=sentai.rtos.micros(); print("LDT", r, t1-t0)
+Model loaded: 951136 bytes
+[EdgeTPU pkg] inference_exe type=2  parameter_caching_exe=present  token=0xb0032226b8e358e1
+Inputs: 2
+  in[0] uint8[1,240,320,2] (153600 bytes)  scale=0.00326224 zp=0
+  in[1] uint8[1,480,640,1] (307200 bytes)  scale=0.00392157 zp=0
+Outputs: 2
+  [0] uint8[1,30,40,6] (7200 bytes)
+      quant: scale=0.09776910  zero_point=208
+  [1] uint8[1,60,80,6] (28800 bytes)
+      quant: scale=0.09557785  zero_point=208
+Arena used: 485 / 8192 KB
+Model name: c2f_thick_yuv420_int8_edgetpu
+LDT 0 114938
+>>> 
+>>> t0=sentai.rtos.micros(); r=sentai.tpu.invoke(); t1=sentai.rtos.micros(); print("IVT", r, t1-t0)
+t0=sentai.rtos.micros(); r=sentai.tpu.invoke(); t1=sentai.rtos.micros(); print("IVT", r, t1-t0)
+IVT 44 44607
+>>> 
+>>> t0=sentai.rtos.micros(); r=sentai.tpu.invoke(); t1=sentai.rtos.micros(); print("IVT", r, t1-t0)
+t0=sentai.rtos.micros(); r=sentai.tpu.invoke(); t1=sentai.rtos.micros(); print("IVT", r, t1-t0)
+IVT 21 21998
+>>> 
+>>> t0=sentai.rtos.micros(); r=sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"); t1=sentai.rtos.micros(); print("LDT", r, t1-t0)
+t0=sentai.rtos.micros(); r=sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"); t1=sentai.rtos.micros(); print("LDT", r, t1-t0)
+Model loaded: 951136 bytes
+[EdgeTPU pkg] inference_exe type=2  parameter_caching_exe=present  token=0xb0032226b8e358e1
+Inputs: 2
+  in[0] uint8[1,240,320,2] (153600 bytes)  scale=0.00326224 zp=0
+  in[1] uint8[1,480,640,1] (307200 bytes)  scale=0.00392157 zp=0
+Outputs: 2
+  [0] uint8[1,30,40,6] (7200 bytes)
+      quant: scale=0.09776910  zero_point=208
+  [1] uint8[1,60,80,6] (28800 bytes)
+      quant: scale=0.09557785  zero_point=208
+Arena used: 485 / 8192 KB
+Model name: c2f_thick_yuv420_int8_edgetpu
+LDT 0 114467
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.sys.fs_wait(20000))
+print("V", sentai.sys.fs_wait(20000))
+V True
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015604))
+print("V", sentai.sys.peek32(0x20015604))
+V 20671927
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015608))
+print("V", sentai.sys.peek32(0x20015608))
+V 20671927
+>>> 
+>>> print("V", sentai.sys.peek32(0x2001560C))
+print("V", sentai.sys.peek32(0x2001560C))
+V 20671969
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015610))
+print("V", sentai.sys.peek32(0x20015610))
+V 20673087
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015614))
+print("V", sentai.sys.peek32(0x20015614))
+V 20673088
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015618))
+print("V", sentai.sys.peek32(0x20015618))
+V 20673088
+>>> 
+>>> print("V", sentai.sys.peek32(0x2001561C))
+print("V", sentai.sys.peek32(0x2001561C))
+V 20673089
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015620))
+print("V", sentai.sys.peek32(0x20015620))
+V 20673089
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015624))
+print("V", sentai.sys.peek32(0x20015624))
+V 20673937
+>>> 
+>>> print("V", sentai.sys.peek32(0x20015628))
+print("V", sentai.sys.peek32(0x20015628))
+V 20673937
+>>> 
+>>> print("V", sentai.sys.peek32(0x2001562C))
+print("V", sentai.sys.peek32(0x2001562C))
+V 20673964
+>>> 
+>>> print("V", sum(range(2000)), len(bytearray(200000)))
+print("V", sum(range(2000)), len(bytearray(200000)))
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+NameError: name 'bytearray' isn't defined
+>>> 
+>>> print("V", sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+print("V", sentai.tpu.load("/models/c2f_thick_yuv420_int8_edgetpu.tflite"))
+Model loaded: 951136 bytes
+[EdgeTPU pkg] inference_exe type=2  parameter_caching_exe=present  token=0xb0032226b8e358e1
+Inputs: 2
+  in[0] uint8[1,240,320,2] (153600 bytes)  scale=0.00326224 zp=0
+  in[1] uint8[1,480,640,1] (307200 bytes)  scale=0.00392157 zp=0
+Outputs: 2
+  [0] uint8[1,30,40,6] (7200 bytes)
+      quant: scale=0.09776910  zero_point=208
+  [1] uint8[1,60,80,6] (28800 bytes)
+      quant: scale=0.09557785  zero_point=208
+Arena used: 485 / 8192 KB
+Model name: c2f_thick_yuv420_int8_edgetpu
+V 0
+>>> 
+>>> print("V", (sentai.tpu.invoke(), sentai.tpu.invoke()))
+print("V", (sentai.tpu.invoke(), sentai.tpu.invoke()))
+V (44, 21)
+>>> 
+>>> print("V", len(sentai.tpu.detect(0.5)))
+print("V", len(sentai.tpu.detect(0.5)))
+V 0
+>>> 
+>>> print("V", sentai.fs.write("/log/s279_probe.txt", "noinit ok"))
+print("V", sentai.fs.write("/log/s279_probe.txt", "noinit ok"))
+V True
+>>> 
+>>> print("V", sentai.fs.read("/log/s279_probe.txt"))
+print("V", sentai.fs.read("/log/s279_probe.txt"))
+V b'noinit ok'
+>>> 
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sum(range(2000)))
+print("V", sum(range(2000)))
+V 1999000
+>>> 
+>>> print("V", len(bytearray(200000)))
+print("V", len(bytearray(200000)))
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+NameError: name 'bytearray' isn't defined
+>>> 
+>>> print("V", len([i*i for i in range(5000)]))
+print("V", len([i*i for i in range(5000)]))
+V 5000
+>>> 
+>>> print("V", sentai.rtos.heap_info())
+print("V", sentai.rtos.heap_info())
+V {'rtos_free': 13571916, 'gc_used': 37216, 'gc_total': 1032384, 'gc_free': 995168, 'gc_max_free': 62179, 'gc_max_block': 2048, 'gc_num_1block': 161}
+>>> 

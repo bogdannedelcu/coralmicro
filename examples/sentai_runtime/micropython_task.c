@@ -509,7 +509,7 @@ static int is_blank(const char* line) {
 static void micropython_repl_task(void* param) {
     (void)param;
 
-    static char gc_heap[MP_GC_HEAP_SIZE] __attribute__((section(".sdram_bss")));
+    static char gc_heap[MP_GC_HEAP_SIZE] __attribute__((section(".sdram_noinit")));  /* EXP-s279: gc_init() clears its own tables */
     int stack_top;
 
     printf("[MicroPython] REPL task started\r\n");
