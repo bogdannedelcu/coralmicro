@@ -1172,6 +1172,36 @@ code** — old builds' logs would reinterpret the number.
 
 ## 11. Recent invariants (things to not re-break)
 
+- **OP-S10-W27 (builds 1789–1829), sleep / wake and fast boot** — each line below was a measured
+  failure before it was fixed; details in `experiments/s279_deep_sleep_capture/README.md`:
+  - `sentai_power_off` masks **all GPIO13 pin interrupts** (`GPIO13->IMR = 0`) before the SNVS TOP
+    request and re-enables only IO00 (WAKEUP) when motion / sound is armed.  GPIO13 is in the SNVS
+    domain: an enabled pin interrupt restarts the PMIC at once (POR, rails never drop).
+  - `ENABLE_TEMP_SENSOR` stays **1** in `libs/base/main_freertos_m7.cc`.  With 0 the board powers
+    down but wakes 40–60 s late whatever the alarm says (mechanism not understood).
+  - Whenever the WAKEUP pin is armed the microphone must be in AAD mode (parked at 95 dB when only
+    motion was asked); left in normal mode it pulls the pin as the rails drop.
+  - Every sleep keeps an SRTC alarm armed (1 h when none was asked) and `power_off` refuses, before
+    any teardown, if the alarm does not read back enabled and in the future.
+  - SNVS `LPCR` updates go through `lpcr_update()` (waits for the read-back); two read-modify-writes
+    in a row lose the first one (32 kHz domain) — build 1800 lost `LPTA_EN` and never woke.
+  - `ResetToFlash()` is `NVIC_SystemReset()`.  The old SNVS TOP power cycle only worked as a reset
+    because a floating WAKEUP line woke the PMIC immediately.
+  - Planned reset / power-off dismounts the card with `FxUserUnmountClean()` (FAT32 clean-shutdown
+    bit).  A mount that finds the bit skips FileX's full FAT recount; `FX_MAX_SECTOR_CACHE` (256) and
+    `kFxMediaSize` (128 KB) must stay in step.
+  - `sdcard.cc`: `powerOnDelayMS = 5`, `cdDebounce_ms = 0`.  The SDK defaults (400 ms, 100 ms) are
+    pure sleep on this board (supply already on, no card-detect switch).
+  - The SD mount runs in the `fs_boot` task; anything that needs the card at boot waits on
+    `sentai_fs_boot_wait()` (`main.py` does).
+  - Loader fast path (`apps/elf_loader`): taken only when the ROM booted the loader from flash AND
+    SNVS LPGPR0 carries the one-shot boot-ok marker; never in a flashtool session
+    (`disable_usb_timeout == 0xffffffff`).  It has no USB, so it arms WDOG1 (20 s) first, and its USB
+    task suspends instead of spinning.
+  - SPI NAND quad read is enabled only after `BOARD_NandSelectReadMode()` read page 0 both ways and
+    got identical, non-blank data.
+  - Buffers in `.sdram_noinit` are NOT zeroed at boot.  Only scratch that every user fills before
+    reading belongs there.
 - **Build #633**: `sentai_fs_task.cc:sentai_fs_try_serve` (renamed from
   `sentai_lfs_*` in #1070) restricts the fast path to `FS_REQ_RAW` only.
   LS always queues.  Flipping this back re-introduces the 30 s root-ls
@@ -1515,6 +1545,41 @@ When picking up the project fresh:
 ---
 
 ## 15. Lessons learned
+
+### 2026-12-03/04 sprint — sleep / wake + fast boot (OP-S10-W27, builds 1789–1829)
+
+**PWR-1. When several conditions may be needed, diff from the known-good build.**  A day of
+single-factor tests "ruled out" the watchdog, the TPU rail, the PMIC pad and more while a second cause
+was still present, so none of those exclusions meant anything.  What worked: the colleague's clean
+commit on both boards (hardware cleared in two runs), then the same application built from both trees
+and compared at the binary level (which functions touch SNVS / ANADIG / SRC).
+
+**PWR-2. `flashtool --ram` does not exercise the loader's fast path.**  The RAM flow runs the loader
+from `build/`, but as a flashtool session.  Three loader mistakes passed a RAM load and then hung the
+board on the first boot from flash; each needed a hand on the plug.  A loader change is proven only by
+a boot from flash, and the fast path must have its watchdog armed before anything else.
+
+**PWR-3. Never cut the rails without a verified way back.**  Build 1800 powered off with the alarm
+bit lost and stayed off.  Arm, read back, and only then tear down.
+
+**PWR-4. A "reset" that is really a power cycle depends on side effects.**  `ResetToFlash()` used SNVS
+TOP and returned only because something woke the PMIC at once.  When the microphone was left quiet the
+board ended in the ROM serial downloader.
+
+**PWR-5. Vendor defaults hide whole seconds.**  400 ms SD power-on delay, 100 ms debounce of a switch
+that is not fitted, 50 ms between USB class init and run, 101 ms EHCI connect debounce, 1 s loader USB
+window, a single-line NAND read at 24 MHz, an 8-sector FileX cache, a full FAT recount per mount, a
+100 ms poll for the TPU.  None was the hardware being slow.  `grep` for delays and defaults before
+believing a duration.
+
+**PWR-6. The tick clock is not a stopwatch.**  While the SD host is busy the FreeRTOS tick loses time
+(boot.log said 1.05 s for a mount that took 1.58 s).  Boot and bring-up are timed with the SRTC
+(`sentai.sys.boot_stamps()`, survives the power-down) or GPT1 microseconds.
+
+**PWR-7. Read `embeded.md` and `CLAUDE.md` before the first line of code.**  The first two days of
+this sprint were written without them: an unbounded `while (true)` after the power-off request, a sleep
+with no bounded wake, printf instead of error codes, commits without a WBS code.  All fixed in
+`OP-S10-W27-T7`, but only after the operator pointed at the rules.
 
 ### 2026-05-09 sprint — FS hardening + radio auto-init (build #1223)
 
@@ -2913,3 +2978,33 @@ per-module register sets (`regs/`) and colour characterisation (from EXP-s265). 
 updated whenever a module is calibrated, moved to another connector or replaced.  The modules
 carry no factory ID (OTP all zero) and OTP programming needs AVDD at 2.1 V, which the board
 rail does not provide; the operator decided (2026-11-02) not to program it — identity is connector + fingerprint.
+
+## Sleep / wake and fast boot (OP-S10-W27, 2026-12-04, build 1829)
+
+Contract (fault / execution / recovery / safe-state models, anomalies W27-A1..A11):
+`ideas/objects_plan/OP-S10-W27_sleep_wake_fast_boot.md`.  Lab notes: `experiments/s279_deep_sleep_capture/`.
+
+**API (all logic in C, `sentai_power.cc`; MicroPython only calls it):**
+
+| Call | What it does |
+|---|---|
+| `sentai.sys.power_off(wake_s=10, motion_mg=0, sound_db=0, dry=0)` | SNVS deep power-down, ~0.03 W at the USB input; the wake is a cold boot from flash.  Negative return = refused, nothing changed (`E:0F21`).  `wake_s=0` = motion / sound only, still bounded by a 1 h alarm.  `dry=1` arms and prints, no power-off |
+| `sentai.sys.wake_reason()` | `"rtc"`, `"motion"`, `"sound"`, `"unknown"`, or `"power"` for an ordinary boot |
+| `sentai.sys.wake_info()` | `(reason, loader_ms, jump_ms, app_ms, ready_ms, now_ms)` after the alarm (rtc) or the loader start |
+| `sentai.sys.boot_stamps()` | 20 SRTC stamps: app_main 0–8, `main()` 9–14, loader 15–17 (see the binding comment) |
+| `sentai.sys.fs_wait(ms)` | True once the background SD mount and the card-dependent boot steps are done |
+
+**Measured on 58eb (rev 1.1):** boot complete 345 ms after loader start (426 ms after the alarm), SD
+mounted ~485 ms (clean volume), Edge TPU usable ~1.47 s.  A real motion wake and a real sound wake have
+not been exercised yet.
+
+**Host tools** (in the experiment folder): `boot_timeline.py` (whole boot in order), `tpu_timeline.py`
+(Edge TPU bring-up), `wake_test.py` (one power_off cycle with the FNB48S power log), `cleanbit_test.py`
+(clean vs unclean mount).
+
+**Changing the loader or `power_off` — test order that does not need a hand on the plug:**
+1. `flashtool --ram`: proves the normal loader path and the application only.
+2. `power_off(..., dry=1)`: check `LPTA_EN` and `LPTAR > now` on the console.
+3. Persistent flash, then `sys.reset()`: the first boot from flash on the fast path.  WDOG1 (20 s) brings
+   the board back on the normal path if it hangs.
+4. `wake_test.py` with a short alarm.

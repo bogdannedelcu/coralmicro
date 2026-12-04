@@ -323,12 +323,31 @@ visible, WDOG can recover everything downstream.
 3. **No `vTaskDelay` pre-scheduler** — pxCurrentTCB null-deref
    bricks (use bounded_delay_ms or polled spin)
 4. **Anti-brick guards**: every SAFE MODE path must keep USB alive
+5. **A boot path without USB arms the watchdog first.**  The loader's
+   fast path (wake from `power_off`, or any boot after a healthy one)
+   skips USB; it arms WDOG1 before doing anything else and is entered
+   through a one-shot marker, so a hang resets into the normal path
+   with the USB window (OP-S10-W27).
+6. **No power-off without a verified, bounded wake.**  The SRTC alarm
+   is armed and read back before any teardown; a sleep that waits on
+   a sensor still carries an alarm.  A board that is off with nothing
+   to wake it is a brick with the power still connected.
 
 ### Recovery flow
 - Crash AFTER USB init → WDOG resets in 30 s → NXP ID stays →
   reflash via `flashtool.py` (no button)
 - Crash BEFORE USB init → `18d1:9307` → BRICKED → **do NOT ship
   code that can reach this state**
+
+### Planned power-off (OP-S10-W27)
+- Refuse before teardown; after the point of no return there are two
+  exits only: rails off, or a controlled reset with an error code.
+  Never a wait without a bound.
+- Order: stop the pipeline, flush logs, dismount the card cleanly,
+  mask every SNVS-domain (GPIO13) interrupt that was not requested as
+  a wake source, then request the power-off.
+- A change on the loader's fast path or in `power_off` is proven only
+  by a boot from flash; a RAM load does not run that path.
 
 ---
 
@@ -410,6 +429,14 @@ Reject any change that:
 - [ ] No fragile timing assumption (compile-time macro vs runtime
   value)?
 - [ ] Build artifacts reproducible from this commit?
+- [ ] Can this change leave the board off, or up without USB?  Is the
+  way back automatic (alarm, watchdog) and was it exercised?
+- [ ] Every fixed delay justified for THIS board (vendor defaults for
+  connectors, switches and supplies it does not have are not)?
+- [ ] Durations measured with a clock that keeps running (SRTC / GPT),
+  not the tick count?
+- [ ] Buffers moved out of zero-initialised memory really filled by
+  every user before being read?
 
 ---
 
@@ -428,6 +455,20 @@ authoritative agent doc (`agent/agent.md`) for the full chronology.
   The MicroPython fix must also be present in the tracked embed copy
   `examples/sentai_runtime/micropython_embed/py/` (regen copies it from
   the patched submodule).
+- **SNVS domain facts (OP-S10-W27)**: GPIO13 is powered with the SNVS
+  domain and its enabled pin interrupts wake the PMIC; `LPCR` writes
+  need a read-back wait (32 kHz domain); LPGPR reads 0 while `LPSR.PGD`
+  is set unless `LPCR.GPR_Z_DIS` is set; the SRTC keeps counting through
+  the power-down and is the boot stopwatch.  `ENABLE_TEMP_SENSOR` must
+  stay 1 or the wake ignores the alarm.
+- **Vendor files carried as modified copies** (not patch files):
+  `third_party/modified/filex/fx_fault_tolerant_enable.c` and
+  `third_party/modified/nxp/rt1176-sdk/fsl_flexspi_nand_flash.c`, each
+  with its upstream path and pinned commit in the header.  Re-derive
+  them when the submodule moves.
+- **Read this file and the repo `CLAUDE.md` before the first edit of
+  a session.**  The W27 sprint did not, and section 2 / 7 / 10 violations
+  reached the remote before they were found (agent.md §15, PWR-7).
 - **No HTTP file upload** — chunked `sentai.fs.write` via REPL
   (`diag/_host_upload_repl.py`); HTTP `/api/write` is unreliable
   under load.
