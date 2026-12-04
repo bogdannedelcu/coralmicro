@@ -8,10 +8,11 @@
 // The ONLY way to move code to OCRAM is via a separate .cc file with linker
 // script glob rules.
 
+#include <cctype>
+#include <csetjmp>
 #include <cstdio>
 #include <cstring>
 #include <new>     // std::nothrow for safe `new` on newlib_nano (no exceptions)
-#include <string>
 #include <vector>
 
 extern "C" {
@@ -20,6 +21,7 @@ extern "C" {
 #undef FAR
 
 #include "libs/base/filesystem.h"
+#include "libs/base/fx_user_fs.h"
 #include "libs/tpu/edgetpu_manager.h"
 #include "libs/tpu/edgetpu_op.h"
 #include "libs/tpu/edgetpu_task.h"   // s240: EdgeTpuTask::SetPower for wedge recovery
@@ -116,6 +118,48 @@ static void sentai_tpu_rail_power_cycle(void) {
   g_sentai_tpu_desync_pending = 0;
 }
 
+// TPU-C1: Keep slot-0 mirrors (g_slot_interp[0], g_slot_model_data[0],
+// g_slot_ready[0]) strictly synchronized with g_interpreter / g_model_data /
+// g_tpu_ready on every teardown and recreation so slot-0 APIs can never
+// dereference a dangling interpreter pointer.
+static void slot0_teardown_interp(void) {
+  coralmicro::g_tpu_ready = false;
+  coralmicro::g_slot_ready[0] = false;
+  auto* old_interp = coralmicro::g_interpreter;
+  coralmicro::g_interpreter = nullptr;
+  coralmicro::g_slot_interp[0] = nullptr;
+  __sync_synchronize();
+  if (old_interp) {
+    delete old_interp;
+  }
+}
+
+static void slot0_teardown_model_data(bool unregister_packages) {
+  auto* old_data = coralmicro::g_model_data;
+  coralmicro::g_model_data = nullptr;
+  coralmicro::g_slot_model_data[0] = nullptr;
+  __sync_synchronize();
+  if (old_data) {
+    if (unregister_packages) {
+      coralmicro::EdgeTpuManager::GetSingleton()->UnregisterPackagesInRange(
+          old_data->data(), old_data->size());
+    }
+    delete old_data;
+  }
+}
+
+static void slot0_publish_ready(const char* path) {
+  coralmicro::g_slot_interp[0]     = coralmicro::g_interpreter;
+  coralmicro::g_slot_model_data[0] = coralmicro::g_model_data;
+  __sync_synchronize();
+  coralmicro::g_slot_ready[0]      = true;
+  coralmicro::g_tpu_ready          = true;
+  if (path && path != g_slot_model_path[0]) {
+    strncpy(g_slot_model_path[0], path, sizeof(g_slot_model_path[0]) - 1);
+    g_slot_model_path[0][sizeof(g_slot_model_path[0]) - 1] = '\0';
+  }
+}
+
 extern "C" int sentai_load_model(const char* path) {
   if (sentai_detection_is_running() && !g_sentai_tpu_reload_from_pipeline) {
     printf("ERROR: stop detection pipeline before loading a new model\r\n");
@@ -127,6 +171,7 @@ extern "C" int sentai_load_model(const char* path) {
       !g_sentai_tpu_desync_pending && !g_sentai_tpu_in_recover &&
       !g_sentai_tpu_reload_from_pipeline &&
       path && path[0] != '\0' && strcmp(path, g_current_model_path) == 0) {
+    slot0_publish_ready(g_current_model_path);
     return 0;
   }
   // W24-T9: a model switch on a desynchronised Edge TPU wedges it (s257
@@ -139,7 +184,7 @@ extern "C" int sentai_load_model(const char* path) {
     printf("[tpu] load: earlier invoke transfer failed (%lu); power-cycling "
            "the Edge TPU before loading %s\r\n",
            (unsigned long)g_sentai_tpu_desync_count, path ? path : "?");
-    coralmicro::g_tpu_ready = false;
+    slot0_teardown_interp();
     coralmicro::g_tpu_context.reset();   // drops its power ref first
     sentai_tpu_rail_power_cycle();
   }
@@ -147,23 +192,14 @@ extern "C" int sentai_load_model(const char* path) {
     strncpy(g_current_model_path, path, sizeof(g_current_model_path) - 1);
     g_current_model_path[sizeof(g_current_model_path) - 1] = '\0';
   }
-  if (coralmicro::g_interpreter) {
-    coralmicro::g_tpu_ready = false;
-    delete coralmicro::g_interpreter;
-    coralmicro::g_interpreter = nullptr;
-  }
+  slot0_teardown_interp();
   // W24-T6: the custom-op packages are keyed by the address of the custom-op
   // buffer inside g_model_data; drop THIS model's packages before that buffer
   // is freed so a new model at the same address cannot be served the old
   // executable (and so the per-load EdgeTpuPackage leak stops).  Slot 1..2
   // models keep their packages (per-range, see edgetpu_manager.h).
   sentai_tpu_desc_cache_invalidate();  // always invalidate on (re)load
-  if (coralmicro::g_model_data) {
-    coralmicro::EdgeTpuManager::GetSingleton()->UnregisterPackagesInRange(
-        coralmicro::g_model_data->data(), coralmicro::g_model_data->size());
-    delete coralmicro::g_model_data;
-    coralmicro::g_model_data = nullptr;
-  }
+  slot0_teardown_model_data(/*unregister_packages=*/true);
   if (!coralmicro::g_tpu_context) {
     // If the context was lost (EdgeTPU USB re-enumerated, brownout,
     // etc.), Main()'s one-shot OpenDevice() won't run again because
@@ -238,8 +274,7 @@ extern "C" int sentai_load_model(const char* path) {
   if (coralmicro::g_interpreter->AllocateTensors() != kTfLiteOk) {
     SERR_LOG(SERR_TPU_ALLOC_TENSORS, 0u);
     printf("ERROR: AllocateTensors() failed\r\n");
-    delete coralmicro::g_interpreter;
-    coralmicro::g_interpreter = nullptr;
+    slot0_teardown_interp();
     return -3;
   }
 
@@ -248,8 +283,7 @@ extern "C" int sentai_load_model(const char* path) {
   const int n_in = (int)coralmicro::g_interpreter->inputs().size();
   if (n_in < 1) {
     printf("ERROR: Model has no input tensor\r\n");
-    delete coralmicro::g_interpreter;
-    coralmicro::g_interpreter = nullptr;
+    slot0_teardown_interp();
     return -4;
   }
 
@@ -295,7 +329,7 @@ extern "C" int sentai_load_model(const char* path) {
          (unsigned long)(coralmicro::g_interpreter->arena_used_bytes() / 1024),
          kTensorArenaSize / 1024);
 
-  coralmicro::g_tpu_ready = true;
+  slot0_publish_ready(g_current_model_path);
 
   vision_set_model_name(path);
   printf("Model name: %s\r\n", vision_get_model_name());
@@ -326,16 +360,9 @@ extern "C" int sentai_tpu_set_mode(int m) {
   if (coralmicro::g_tpu_context && coralmicro::g_tpu_mode == mode) {
     return 0;
   }
-  if (coralmicro::g_interpreter) {
-    coralmicro::g_tpu_ready = false;
-    delete coralmicro::g_interpreter;
-    coralmicro::g_interpreter = nullptr;
-  }
+  slot0_teardown_interp();
   sentai_tpu_desc_cache_invalidate();
-  if (coralmicro::g_model_data) {
-    delete coralmicro::g_model_data;
-    coralmicro::g_model_data = nullptr;
-  }
+  slot0_teardown_model_data(/*unregister_packages=*/true);
   coralmicro::g_tpu_context.reset();  // drop the last strong ref -> device closes
   coralmicro::g_tpu_mode = mode;
   coralmicro::g_tpu_context =
@@ -361,10 +388,14 @@ extern "C" int sentai_tpu_set_mode(int m) {
 //      which triggers automatic USB re-enumeration (kAttach -> kConnected),
 //   3. reload the last model (sentai_load_model re-runs OpenDevice + rebuilds
 //      the interpreter + re-uploads the executable to the fresh TPU).
-// Caller MUST have stopped the detection pipeline first (sentai_load_model
-// refuses while it runs).  Returns 0 on success, sentai_load_model's rc<0 else,
-// -20 if no model was ever loaded.
+// Caller MUST have stopped the detection pipeline first (refused with -10
+// while running, unless called internally via sentai_tpu_recover_in_pipeline).
+// Returns 0 on success, sentai_load_model's rc<0 else, -20 if no model loaded.
 extern "C" int sentai_tpu_recover(void) {
+  if (sentai_detection_is_running() && !g_sentai_tpu_reload_from_pipeline) {
+    printf("ERROR: stop detection pipeline before recovering EdgeTPU\r\n");
+    return -10;
+  }
   if (g_current_model_path[0] == '\0') {
     printf("TPU recover: no model was loaded; nothing to restore\r\n");
     return -20;
@@ -372,22 +403,10 @@ extern "C" int sentai_tpu_recover(void) {
   printf("TPU recover: power-cycling EdgeTPU + reloading %s\r\n",
          g_current_model_path);
 
-  // 1. Block invokes and tear down the wedged context/interpreter.
-  coralmicro::g_tpu_ready = false;
-  if (coralmicro::g_interpreter) {
-    delete coralmicro::g_interpreter;
-    coralmicro::g_interpreter = nullptr;
-  }
+  // 1. Block invokes and tear down the wedged context/interpreter + slot-0 mirror.
+  slot0_teardown_interp();
   sentai_tpu_desc_cache_invalidate();
-  if (coralmicro::g_model_data) {
-    // W24-T9: same per-range package unregister as sentai_load_model(); the
-    // recover path skipped it and leaked one EdgeTpuPackage (~50 KB of heap
-    // per recover in s257 model_switch_stress).
-    coralmicro::EdgeTpuManager::GetSingleton()->UnregisterPackagesInRange(
-        coralmicro::g_model_data->data(), coralmicro::g_model_data->size());
-    delete coralmicro::g_model_data;
-    coralmicro::g_model_data = nullptr;
-  }
+  slot0_teardown_model_data(/*unregister_packages=*/true);
   // Releasing the context drops its power ref (dtor -> SetPower(false)).
   coralmicro::g_tpu_context.reset();
 
@@ -425,17 +444,145 @@ extern "C" int sentai_tpu_recover_in_pipeline(void) {
 
 // ---- sentai_load_image ----
 
+struct SentaiJpegErrorMgr {
+  struct jpeg_error_mgr pub;
+  jmp_buf setjmp_buffer;
+  char last_msg[JMSG_LENGTH_MAX];
+};
+
+static void sentai_jpeg_error_exit(j_common_ptr cinfo) {
+  auto* myerr = reinterpret_cast<SentaiJpegErrorMgr*>(cinfo->err);
+  if (cinfo->err && cinfo->err->format_message) {
+    (*cinfo->err->format_message)(cinfo, myerr->last_msg);
+  } else {
+    myerr->last_msg[0] = '\0';
+  }
+  longjmp(myerr->setjmp_buffer, 1);
+}
+
+static void sentai_jpeg_output_message(j_common_ptr cinfo) {
+  char buf[JMSG_LENGTH_MAX];
+  (*cinfo->err->format_message)(cinfo, buf);
+  printf("[jpeg] %s\r\n", buf);
+}
+
+static bool path_has_jpeg_ext(const char* path) {
+  if (!path) return false;
+  const char* dot = strrchr(path, '.');
+  if (!dot) return false;
+  auto eq_ci = [](const char* a, const char* b) {
+    while (*a && *b) {
+      if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;
+      ++a; ++b;
+    }
+    return (*a == '\0' && *b == '\0');
+  };
+  return eq_ci(dot, ".jpg") || eq_ci(dot, ".jpeg");
+}
+
+// Pure-C/POD JPEG decode helper so setjmp/longjmp never unwinds C++ objects
+// with non-trivial destructors (TPU-C1).
+static int decode_jpeg_to_tensor(const uint8_t* jpg_data, size_t jpg_size,
+                                 uint8_t* tensor_buf,
+                                 int tensor_w, int tensor_h,
+                                 int tensor_c, int tensor_bytes) {
+  struct jpeg_decompress_struct cinfo;
+  SentaiJpegErrorMgr jerr;
+  uint8_t* volatile scanline_buf = nullptr;
+
+  memset(&cinfo, 0, sizeof(cinfo));
+  memset(&jerr, 0, sizeof(jerr));
+  cinfo.err = jpeg_std_error(&jerr.pub);
+  jerr.pub.error_exit = sentai_jpeg_error_exit;
+  jerr.pub.output_message = sentai_jpeg_output_message;
+
+  if (setjmp(jerr.setjmp_buffer)) {
+    printf("ERROR: JPEG decode failed: %s\r\n",
+           jerr.last_msg[0] ? jerr.last_msg : "corrupt stream");
+    jpeg_destroy_decompress(&cinfo);
+    if (scanline_buf) {
+      vPortFree(scanline_buf);
+      scanline_buf = nullptr;
+    }
+    return -4;
+  }
+
+  jpeg_create_decompress(&cinfo);
+  jpeg_mem_src(&cinfo, const_cast<unsigned char*>(jpg_data),
+               (unsigned long)jpg_size);
+
+  if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
+    jpeg_destroy_decompress(&cinfo);
+    printf("ERROR: Invalid JPEG header\r\n");
+    return -4;
+  }
+
+  cinfo.out_color_space = JCS_RGB;
+  jpeg_start_decompress(&cinfo);
+
+  const int img_w = (int)cinfo.output_width;
+  const int img_h = (int)cinfo.output_height;
+  const int img_c = (int)cinfo.output_components;
+  if (img_w <= 0 || img_h <= 0 || img_c <= 0 || img_w > 4096 || img_c > 4) {
+    jpeg_destroy_decompress(&cinfo);
+    printf("ERROR: Unsupported JPEG geometry %dx%d ch=%d\r\n",
+           img_w, img_h, img_c);
+    return -4;
+  }
+  const size_t row_stride = (size_t)img_w * (size_t)img_c;
+  scanline_buf = reinterpret_cast<uint8_t*>(pvPortMalloc(row_stride));
+  if (!scanline_buf) {
+    jpeg_destroy_decompress(&cinfo);
+    printf("ERROR: JPEG scanline OOM (%lu bytes)\r\n", (unsigned long)row_stride);
+    return -5;
+  }
+
+  printf("JPEG: %dx%d ch=%d -> tensor %dx%dx%d\r\n",
+         img_w, img_h, img_c, tensor_w, tensor_h, tensor_c);
+
+  const int copy_w = (img_w < tensor_w) ? img_w : tensor_w;
+  const int copy_c = (img_c < tensor_c) ? img_c : tensor_c;
+  const size_t copy_bytes = (size_t)copy_w * (size_t)copy_c;
+
+  memset(tensor_buf, 0, (size_t)tensor_bytes);
+
+  int row = 0;
+  while (cinfo.output_scanline < cinfo.output_height) {
+    JSAMPROW row_ptr = scanline_buf;
+    jpeg_read_scanlines(&cinfo, &row_ptr, 1);
+    if (row < tensor_h) {
+      memcpy(tensor_buf + (size_t)row * (size_t)tensor_w * (size_t)tensor_c,
+             scanline_buf, copy_bytes);
+      row++;
+    }
+  }
+
+  jpeg_finish_decompress(&cinfo);
+  jpeg_destroy_decompress(&cinfo);
+  vPortFree(scanline_buf);
+  scanline_buf = nullptr;
+  return 0;
+}
+
 extern "C" int sentai_load_image(const char* path) {
+  if (sentai_detection_is_running()) {
+    printf("ERROR: stop detection pipeline before loading an image\r\n");
+    return -10;
+  }
+  if (!path || path[0] == '\0') return -3;
   if (!coralmicro::g_tpu_ready || !coralmicro::g_interpreter) return -1;
 
   auto* input = coralmicro::g_interpreter->input_tensor(0);
-  if (!input || input->dims->size < 4) return -2;
+  if (!input || !input->dims || input->dims->size < 4) return -2;
 
-  int tensor_h = input->dims->data[1];
-  int tensor_w = input->dims->data[2];
-  int tensor_c = input->dims->data[3];
-  int tensor_bytes = tensor_h * tensor_w * tensor_c;
+  const int tensor_h = input->dims->data[1];
+  const int tensor_w = input->dims->data[2];
+  const int tensor_c = input->dims->data[3];
+  if (tensor_h <= 0 || tensor_w <= 0 || tensor_c <= 0) return -2;
+  const int tensor_bytes = tensor_h * tensor_w * tensor_c;
+  if (tensor_bytes <= 0 || (size_t)tensor_bytes > input->bytes) return -2;
   uint8_t* tensor_buf = tflite::GetTensorData<uint8_t>(input);
+  if (!tensor_buf) return -2;
 
   std::vector<uint8_t> file_data;
   if (!coralmicro::LfsUserReadFile(path, &file_data)) {
@@ -443,64 +590,33 @@ extern "C" int sentai_load_image(const char* path) {
     return -3;
   }
 
-  bool is_jpeg = (file_data.size() >= 3 &&
-                  file_data[0] == 0xFF &&
-                  file_data[1] == 0xD8 &&
-                  file_data[2] == 0xFF);
+  const bool is_jpeg =
+      (file_data.size() >= 3 &&
+       file_data[0] == 0xFF &&
+       file_data[1] == 0xD8 &&
+       file_data[2] == 0xFF) ||
+      path_has_jpeg_ext(path);
 
   if (is_jpeg) {
-    struct jpeg_decompress_struct cinfo;
-    struct jpeg_error_mgr jerr;
-    cinfo.err = jpeg_std_error(&jerr);
-    jpeg_create_decompress(&cinfo);
-    jpeg_mem_src(&cinfo, file_data.data(), file_data.size());
-
-    if (jpeg_read_header(&cinfo, TRUE) != JPEG_HEADER_OK) {
-      jpeg_destroy_decompress(&cinfo);
-      printf("ERROR: Invalid JPEG header\r\n");
+    if (file_data.empty()) {
+      printf("ERROR: Empty JPEG file %s\r\n", path);
       return -4;
     }
-
-    cinfo.out_color_space = JCS_RGB;
-    jpeg_start_decompress(&cinfo);
-
-    int img_w = cinfo.output_width;
-    int img_h = cinfo.output_height;
-    int img_c = cinfo.output_components;
-    int row_stride = img_w * img_c;
-
-    printf("JPEG: %dx%d ch=%d -> tensor %dx%dx%d\r\n",
-           img_w, img_h, img_c, tensor_w, tensor_h, tensor_c);
-
-    int copy_w = (img_w < tensor_w) ? img_w : tensor_w;
-    int copy_c = (img_c < tensor_c) ? img_c : tensor_c;
-    int copy_bytes = copy_w * copy_c;
-
-    memset(tensor_buf, 0, tensor_bytes);
-
-    std::vector<uint8_t> scanline_buf(row_stride);
-    JSAMPROW row_ptr = scanline_buf.data();
-
-    int row = 0;
-    while (cinfo.output_scanline < cinfo.output_height) {
-      jpeg_read_scanlines(&cinfo, &row_ptr, 1);
-      if (row < tensor_h) {
-        memcpy(tensor_buf + row * tensor_w * tensor_c, row_ptr, copy_bytes);
-        row++;
-      }
-    }
-
-    jpeg_finish_decompress(&cinfo);
-    jpeg_destroy_decompress(&cinfo);
+    int rc = decode_jpeg_to_tensor(file_data.data(), file_data.size(),
+                                   tensor_buf, tensor_w, tensor_h,
+                                   tensor_c, tensor_bytes);
+    if (rc != 0) return rc;
   } else {
     int raw_size = (int)file_data.size();
     printf("Raw image: %d bytes -> tensor %d bytes\r\n", raw_size, tensor_bytes);
 
     if (raw_size >= tensor_bytes) {
-      memcpy(tensor_buf, file_data.data(), tensor_bytes);
+      memcpy(tensor_buf, file_data.data(), (size_t)tensor_bytes);
     } else {
-      memset(tensor_buf, 0, tensor_bytes);
-      memcpy(tensor_buf, file_data.data(), raw_size);
+      memset(tensor_buf, 0, (size_t)tensor_bytes);
+      if (raw_size > 0) {
+        memcpy(tensor_buf, file_data.data(), (size_t)raw_size);
+      }
     }
   }
 
@@ -514,89 +630,158 @@ extern "C" int sentai_load_image(const char* path) {
 
 // ---- sentai_save_output ----
 
+// Static streaming chunk buffer in SDRAM BSS (avoids unbounded std::string
+// growth on FreeRTOS heap, TPU-C1).
+__attribute__((section(".sdram_bss")))
+static char s_save_csv_chunk[4096];
+
+static constexpr size_t kMaxSaveCsvBytes = 4u * 1024u * 1024u;
+
+struct CsvStreamWriter {
+  const char* path;
+  size_t pos;
+  size_t total_written;
+  bool first_flush;
+  bool truncated;
+  bool io_error;
+
+  bool flush() {
+    if (io_error) return false;
+    if (pos == 0 && !first_flush) return true;
+    int rc = first_flush
+        ? FxUserWriteFile(path, reinterpret_cast<const uint8_t*>(s_save_csv_chunk), pos)
+        : FxUserAppendFile(path, reinterpret_cast<const uint8_t*>(s_save_csv_chunk), pos);
+    if (rc != 1) {
+      io_error = true;
+      return false;
+    }
+    total_written += pos;
+    pos = 0;
+    first_flush = false;
+    return true;
+  }
+
+  bool append(const char* s, size_t n) {
+    if (io_error || truncated) return false;
+    if (total_written + pos + n > kMaxSaveCsvBytes) {
+      truncated = true;
+      return false;
+    }
+    while (n > 0) {
+      size_t avail = sizeof(s_save_csv_chunk) - pos;
+      if (avail == 0) {
+        if (!flush()) return false;
+        avail = sizeof(s_save_csv_chunk);
+      }
+      size_t take = (n < avail) ? n : avail;
+      memcpy(s_save_csv_chunk + pos, s, take);
+      pos += take;
+      s += take;
+      n -= take;
+    }
+    return true;
+  }
+
+  bool append_cstr(const char* s) { return append(s, strlen(s)); }
+  bool append_char(char c) { return append(&c, 1); }
+};
+
 extern "C" int sentai_save_output(const char* path) {
+  if (sentai_detection_is_running()) {
+    printf("ERROR: stop detection pipeline before saving output\r\n");
+    return -10;
+  }
+  if (!path || path[0] == '\0') return -3;
   if (!coralmicro::g_tpu_ready || !coralmicro::g_interpreter) return -1;
 
   int num_out = (int)coralmicro::g_interpreter->outputs().size();
   if (num_out == 0) return -2;
 
-  std::string csv;
-  char tmp[32];
+  CsvStreamWriter w = {path, 0, 0, true, false, false};
+  char tmp[48];
 
-  for (int oi = 0; oi < num_out; oi++) {
+  for (int oi = 0; oi < num_out && !w.io_error && !w.truncated; oi++) {
     auto* t = coralmicro::g_interpreter->output_tensor(oi);
-    if (!t) continue;
+    if (!t || !t->dims || !t->data.data) continue;
 
-    snprintf(tmp, sizeof(tmp), "# output %d, type=%d, dims=", oi, (int)t->type);
-    csv += tmp;
+    int n = snprintf(tmp, sizeof(tmp), "# output %d, type=%d, dims=", oi, (int)t->type);
+    if (n > 0) w.append(tmp, (size_t)n < sizeof(tmp) ? (size_t)n : sizeof(tmp) - 1);
     for (int d = 0; d < t->dims->size; d++) {
-      if (d > 0) csv += 'x';
-      snprintf(tmp, sizeof(tmp), "%d", t->dims->data[d]);
-      csv += tmp;
+      if (d > 0) w.append_char('x');
+      n = snprintf(tmp, sizeof(tmp), "%d", t->dims->data[d]);
+      if (n > 0) w.append(tmp, (size_t)n < sizeof(tmp) ? (size_t)n : sizeof(tmp) - 1);
     }
-    csv += '\n';
+    w.append_char('\n');
 
     int total = 1;
-    for (int d = 0; d < t->dims->size; d++)
-      total *= t->dims->data[d];
+    bool dims_valid = (t->dims->size > 0);
+    for (int d = 0; d < t->dims->size; d++) {
+      int dim = t->dims->data[d];
+      if (dim <= 0 || total > (1024 * 1024 * 16) / dim) {
+        dims_valid = false;
+        break;
+      }
+      total *= dim;
+    }
+    if (!dims_valid || total <= 0) continue;
 
     int cols = (t->dims->size >= 2) ? t->dims->data[t->dims->size - 1] : total;
+    if (cols <= 0) continue;  // guard against division by zero (TPU-C1)
     int rows = total / cols;
 
-    for (int r = 0; r < rows; r++) {
-      for (int c = 0; c < cols; c++) {
+    for (int r = 0; r < rows && !w.io_error && !w.truncated; r++) {
+      for (int c = 0; c < cols && !w.io_error && !w.truncated; c++) {
         int flat = r * cols + c;
-        if (c > 0) csv += ',';
+        if (c > 0) w.append_char(',');
 
         switch (t->type) {
           case kTfLiteFloat32: {
             float v = ((const float*)t->data.data)[flat];
-            snprintf(tmp, sizeof(tmp), "%.6f", v);
-            csv += tmp;
+            n = snprintf(tmp, sizeof(tmp), "%.6f", (double)v);
             break;
           }
           case kTfLiteInt8: {
             int8_t v = ((const int8_t*)t->data.data)[flat];
-            snprintf(tmp, sizeof(tmp), "%d", (int)v);
-            csv += tmp;
+            n = snprintf(tmp, sizeof(tmp), "%d", (int)v);
             break;
           }
           case kTfLiteUInt8: {
             uint8_t v = ((const uint8_t*)t->data.data)[flat];
-            snprintf(tmp, sizeof(tmp), "%u", (unsigned)v);
-            csv += tmp;
+            n = snprintf(tmp, sizeof(tmp), "%u", (unsigned)v);
             break;
           }
           case kTfLiteInt32: {
             int32_t v = ((const int32_t*)t->data.data)[flat];
-            snprintf(tmp, sizeof(tmp), "%ld", (long)v);
-            csv += tmp;
+            n = snprintf(tmp, sizeof(tmp), "%ld", (long)v);
             break;
           }
           case kTfLiteInt16: {
             int16_t v = ((const int16_t*)t->data.data)[flat];
-            snprintf(tmp, sizeof(tmp), "%d", (int)v);
-            csv += tmp;
+            n = snprintf(tmp, sizeof(tmp), "%d", (int)v);
             break;
           }
           default: {
             uint8_t v = ((const uint8_t*)t->data.data)[flat];
-            snprintf(tmp, sizeof(tmp), "%u", (unsigned)v);
-            csv += tmp;
+            n = snprintf(tmp, sizeof(tmp), "%u", (unsigned)v);
             break;
           }
         }
+        if (n > 0) w.append(tmp, (size_t)n < sizeof(tmp) ? (size_t)n : sizeof(tmp) - 1);
       }
-      csv += '\n';
+      w.append_char('\n');
     }
   }
 
-  if (!coralmicro::LfsUserWriteFile(path, csv)) {
+  if (!w.flush() || w.io_error) {
     printf("ERROR: Failed to write %s\r\n", path);
     return -3;
   }
+  if (w.truncated) {
+    printf("WARNING: Output CSV truncated at %lu bytes (%s)\r\n",
+           (unsigned long)w.total_written, path);
+  }
   printf("Saved %d outputs to %s (%lu bytes)\r\n", num_out, path,
-         (unsigned long)csv.size());
+         (unsigned long)w.total_written);
   return 0;
 }
 
@@ -628,21 +813,11 @@ extern "C" int sentai_load_model_slot(int slot, const char* path) {
   }
 
   // Slot 0 routes through the legacy load function so its code path
-  // is unchanged byte-for-byte from the single-slot build.  Then
-  // mirror state into g_slot_interp[0] / g_slot_model_data[0] /
-  // g_slot_ready[0] so the unified slot accessors work.
+  // is unchanged byte-for-byte from the single-slot build.  sentai_load_model
+  // now keeps g_slot_interp[0] / g_slot_model_data[0] / g_slot_ready[0]
+  // strictly synchronized on both success and failure (TPU-C1).
   if (slot == 0) {
-    int rc = sentai_load_model(path);
-    if (rc == 0) {
-      coralmicro::g_slot_interp[0]     = coralmicro::g_interpreter;
-      coralmicro::g_slot_model_data[0] = coralmicro::g_model_data;
-      coralmicro::g_slot_ready[0]      = coralmicro::g_tpu_ready;
-      if (path) {
-        strncpy(g_slot_model_path[0], path, sizeof(g_slot_model_path[0]) - 1);
-        g_slot_model_path[0][sizeof(g_slot_model_path[0]) - 1] = '\0';
-      }
-    }
-    return rc;
+    return sentai_load_model(path);
   }
 
   // OP-S10-W27: idempotent no-op if slot already holds this exact model.

@@ -24,6 +24,7 @@
 // Wake sources (modsentai_hal.cc): 0 = armed.
 extern "C" int sentai_power_arm_motion(int mg);
 extern "C" int sentai_power_arm_sound(int db);
+extern "C" void sentai_power_restore_pdm_clk(void);
 extern "C" int sentai_power_motion_latched(void);
 extern "C" void sentai_fs_prepare_poweroff(void);   // sentai_runtime.cc
 extern "C" void sentai_safe_boot_clear(void);       // micropython_task.c
@@ -237,6 +238,7 @@ bool quiesce_snvs_pins(void) {
 // within kOffConfirmMs (SERR_SYS_PWR_STILL_ON) - the chip is reset and boots as from a wake.
 extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry, int persist) {
   uint32_t armed = 0;
+  const bool sound_pin_touched = (sound_db > 0 || motion_mg > 0);
   int rc = arm_sensors(motion_mg, sound_db, &armed);
   if (rc == 0 && wake_s == 0 && armed == 0) return kPwrNothingArmed;
   if (rc == 0) {
@@ -254,6 +256,7 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
   const bool pin_armed = (armed & (kArmMotion | kArmSound)) != 0u;
   if (rc == 0 && pin_armed && !(GPIO13->PSR & kWakeupPinMask)) rc = kPwrWakeLow;
   if (rc != 0) {
+    if (sound_pin_touched) sentai_power_restore_pdm_clk();
     SERR_LOG(SERR_SYS_PWR_ARM_FAIL, (uint32_t)(-rc));
     return rc;
   }
@@ -262,6 +265,7 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
     printf("[POWER] dry run: LPCR 0x%08lX LPSR 0x%08lX LPTAR %lu now %lu armed 0x%lX WAKEUP pin %lu\r\n",
            (unsigned long)SNVS->LPCR, (unsigned long)SNVS->LPSR, (unsigned long)SNVS->LPTAR,
            (unsigned long)srtc_now_s(), (unsigned long)armed, (unsigned long)(GPIO13->PSR & kWakeupPinMask));
+    if (sound_pin_touched) sentai_power_restore_pdm_clk();
     return 0;
   }
 

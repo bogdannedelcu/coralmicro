@@ -123,8 +123,6 @@ bool T5838Aad::RegWrite(uint8_t reg, uint8_t data) {
 bool T5838Aad::MultiRegWrite(const AddrDataPair* pairs, size_t count) {
     for (size_t i = 0; i < count; ++i) {
         if (!RegWrite(pairs[i].addr, pairs[i].data)) {
-            printf("[T5838 AAD] RegWrite failed: addr=0x%02X data=0x%02X\r\n",
-                   pairs[i].addr, pairs[i].data);
             return false;
         }
     }
@@ -136,7 +134,6 @@ bool T5838Aad::AadUnlockSequence() {
         {0x5C, 0x00}, {0x3E, 0x00}, {0x6F, 0x00}, {0x3B, 0x00}, {0x4C, 0x00},
     };
     if (!MultiRegWrite(kUnlock, sizeof(kUnlock) / sizeof(kUnlock[0]))) {
-        printf("[T5838 AAD] Unlock sequence failed\r\n");
         return false;
     }
     aad_unlocked_ = true;
@@ -145,9 +142,14 @@ bool T5838Aad::AadUnlockSequence() {
 
 bool T5838Aad::AadModeSet(const AddrDataPair* write_array, size_t count) {
     bool ok = true;
-    taskENTER_CRITICAL();
+    bool unlock_failed = false;
+    // Prevent task preemption during the ~92 ms fake2C bitbang without masking
+    // interrupts (HAL-H1): IRQs (USB, SysTick, DMA, CSI) stay fully enabled.
+    // Do NOT call printf or blocking RTOS APIs while the scheduler is suspended.
+    vTaskSuspendAll();
     if (!aad_unlocked_) {
         ok = AadUnlockSequence();
+        unlock_failed = !ok;
     }
     if (ok) {
         ok = MultiRegWrite(write_array, count);
@@ -156,7 +158,12 @@ bool T5838Aad::AadModeSet(const AddrDataPair* write_array, size_t count) {
         AadSleep();
         GPIO_PinWrite(kClkBase, kClkPin, 0);
     }
-    taskEXIT_CRITICAL();
+    (void)xTaskResumeAll();
+    if (unlock_failed) {
+        printf("[T5838 AAD] Unlock sequence failed\r\n");
+    } else if (!ok) {
+        printf("[T5838 AAD] MultiRegWrite failed\r\n");
+    }
     return ok;
 }
 
@@ -272,7 +279,10 @@ bool T5838Aad::AadD2ModeSet(const T5838AadDConf& conf) {
 
 bool T5838Aad::AadModeDisable() {
     SwitchClkToGpio();
-    if (!RegWrite(kT5838RegAadMode, 0x00)) {
+    vTaskSuspendAll();
+    const bool ok = RegWrite(kT5838RegAadMode, 0x00);
+    (void)xTaskResumeAll();
+    if (!ok) {
         printf("[T5838 AAD] AadModeDisable: RegWrite failed\r\n");
         return false;
     }

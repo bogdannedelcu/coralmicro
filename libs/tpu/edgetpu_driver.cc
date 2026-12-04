@@ -1548,6 +1548,20 @@ extern "C" void sentai_tpu_set_input_done_sema2(SemaphoreHandle_t sema,
     __atomic_store_n(&g_sentai_tpu_input_done_sema, sema, __ATOMIC_RELEASE);
 }
 
+// PIP-H1: Atomically disarm the input-done semaphore and return the previous
+// handle if SendInputs had NOT yet fired it (nullptr if SendInputs already
+// exchanged and gave the semaphore).  Prevents sem_free double-give on
+// 2-in-flight failed invokes.
+extern "C" SemaphoreHandle_t sentai_tpu_take_input_done_sema(void) {
+    s_sentai_tpu_input_done_bytes_acc = 0;
+    __atomic_store_n(&g_sentai_tpu_input_done_byte_target, 0u, __ATOMIC_RELEASE);
+    return reinterpret_cast<SemaphoreHandle_t>(
+        __atomic_exchange_n(
+            reinterpret_cast<void* volatile*>(&g_sentai_tpu_input_done_sema),
+            static_cast<void*>(nullptr),
+            __ATOMIC_ACQ_REL));
+}
+
 bool TpuDriver::SendInstructions(const uint8_t *data, uint32_t length) const {
   g_sentai_tpu_send_ins_calls++;
   g_sentai_tpu_send_ins_bytes += length;

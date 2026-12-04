@@ -83,6 +83,8 @@ extern "C" {
     // multi-input model), not the first.  See edgetpu_driver.cc.
     void sentai_tpu_set_input_done_sema2(SemaphoreHandle_t sema,
                                          uint32_t byte_target);
+    SemaphoreHandle_t sentai_tpu_take_input_done_sema(void);
+    void CoralMicroEdma0InitOnce(void);
     int sentai_camera_wait_frame(int timeout_ms) __attribute__((weak));
     int sentai_detection_is_running(void);  // used by direct_tensor_set guard
     int sentai_tpu_detect(int conf_permil, int iou_permil, int max_dets,
@@ -651,9 +653,49 @@ static DetectionFrame    s_latest_frame;
 static volatile uint32_t s_latest_word      = 0;
 static volatile uint32_t s_event_count      = 0;
 
-// Task handles
+// Task handles + static exit join barriers (PIP-C1)
 static TaskHandle_t s_prep_task  = nullptr;
 static TaskHandle_t s_infer_task = nullptr;
+static StaticSemaphore_t s_prep_exit_sem_buf;
+static StaticSemaphore_t s_infer_exit_sem_buf;
+static StaticSemaphore_t s_post_exit_sem_buf;
+static SemaphoreHandle_t s_prep_exit_sem  = nullptr;
+static SemaphoreHandle_t s_infer_exit_sem = nullptr;
+static SemaphoreHandle_t s_post_exit_sem  = nullptr;
+static volatile bool s_prep_alive  = false;
+static volatile bool s_infer_alive = false;
+static volatile bool s_post_alive  = false;
+
+static void ensure_exit_sems(void) {
+    if (!s_prep_exit_sem) {
+        s_prep_exit_sem = xSemaphoreCreateBinaryStatic(&s_prep_exit_sem_buf);
+    }
+    if (!s_infer_exit_sem) {
+        s_infer_exit_sem = xSemaphoreCreateBinaryStatic(&s_infer_exit_sem_buf);
+    }
+    if (!s_post_exit_sem) {
+        s_post_exit_sem = xSemaphoreCreateBinaryStatic(&s_post_exit_sem_buf);
+    }
+}
+
+static bool join_task_until(volatile bool* alive_flag,
+                            SemaphoreHandle_t exit_sem,
+                            TickType_t deadline) {
+    while (__atomic_load_n(alive_flag, __ATOMIC_ACQUIRE)) {
+        const TickType_t now = xTaskGetTickCount();
+        if ((int32_t)(now - deadline) >= 0) {
+            return !__atomic_load_n(alive_flag, __ATOMIC_ACQUIRE);
+        }
+        TickType_t rem = deadline - now;
+        if (rem > pdMS_TO_TICKS(50)) rem = pdMS_TO_TICKS(50);
+        if (exit_sem) {
+            (void)xSemaphoreTake(exit_sem, rem);
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
+    return true;
+}
 
 // sentai: preallocated TCB + stack for PrepTask and InferTask.
 // User hypothesis 2026-04-22: xTaskCreate (dynamic heap allocation
@@ -1174,7 +1216,8 @@ static void prep_task_fn(void* /*param*/) {
             }
             xSemaphoreGive(sem_input_free);
             if (sentai_camera_wait_frame) {
-                sentai_camera_wait_frame(-1);
+                // PIP-C1: bounded wait so PrepTask always re-checks s_running on stop.
+                sentai_camera_wait_frame(100);
             } else {
                 vTaskDelay(pdMS_TO_TICKS(10));
             }
@@ -1359,7 +1402,12 @@ static void prep_task_fn(void* /*param*/) {
             // PXP failure is always reportable — hardware error, not a transient miss.
             SERR_LOG(SERR_DET_INVOKE_FAIL, (uint32_t)rc);  // reuse invoke-fail code for PXP
             sentai_health_fail(SUBSYS_DETECT);
-            xSemaphoreGive(sem_input_free);
+            // PIP-H1: when ring_streamed is true, ownership of sem_input_free
+            // was already transferred to InferTask via s_sem_prep_done[_c];
+            // giving it here would double-give on a 2-in-flight semaphore.
+            if (!ring_streamed) {
+                xSemaphoreGive(sem_input_free);
+            }
             continue;
         }
 
@@ -1440,8 +1488,10 @@ static void prep_task_fn(void* /*param*/) {
         }
     }
 
-    // PrepTask exiting
+    // PrepTask exiting — signal join barrier before self-delete (PIP-C1).
     s_prep_task = nullptr;
+    __atomic_store_n(&s_prep_alive, false, __ATOMIC_RELEASE);
+    if (s_prep_exit_sem) xSemaphoreGive(s_prep_exit_sem);
     vTaskDelete(nullptr);
 }
 
@@ -1477,28 +1527,26 @@ static bool sentai_dma_memcpy(void* dst, const void* src, uint32_t size) {
 #else
 static void sentai_dma_init_once() {
     if (s_dma_memcpy_inited) return;
-    edma_config_t cfg;
-    EDMA_GetDefaultConfig(&cfg);
-    // Don't re-init DMA0 if audio already did; EDMA_Init only touches global
-    // control regs which are idempotent, but create handle after.
-    EDMA_Init(DMA0, &cfg);
+    // PIP-H1: initialize DMA0 global controller registers at most once per
+    // boot so AudioDriver DMA0 ch0 is never clobbered by EDMA_Init(DMA0).
+    CoralMicroEdma0InitOnce();
     EDMA_CreateHandle(&s_dma_memcpy_handle, DMA0, kSentaiDmaChannel);
     s_dma_memcpy_inited = true;
 }
 
 // Bounded, polled DMA memcpy. Returns true on success.
 // Both pointers must be 4-byte aligned and `size` must be a multiple of 4.
-// Cache management: clean src (flush any pending CPU writes) before DMA read;
-// invalidate dst after DMA write (so subsequent CPU reads see DMA output).
+// Cache management: clean src (flush any pending CPU writes such as in-place
+// int8 quantization in cacheable OCRAM) before DMA read; invalidate dst after
+// DMA write (so subsequent CPU reads see DMA output).
 static bool sentai_dma_memcpy(void* dst, const void* src, uint32_t size) {
     if (!s_dma_memcpy_inited) sentai_dma_init_once();
 
-    // Cache strategy: staging_buf and the TFLite input tensor are both written
-    // exclusively by DMA masters (PXP writes staging_buf; this eDMA writes the
-    // tensor) — neither buffer has *dirty* cache lines from CPU writes, so a
-    // CleanInvalidate before the transfer is unnecessary and expensive (~20 ms
-    // for 786 KB due to SDRAM writeback traffic).  We only invalidate the dst
-    // *after* the transfer so subsequent CPU reads don't return stale data.
+#if (__CORTEX_M == 7)
+    // PIP-H1: PrepTask quantizes s_staging_buf in-place on the CPU in
+    // cacheable OCRAM (.tpu_input); flush dirty lines before eDMA reads src.
+    DCACHE_CleanByRange((uint32_t)src, size);
+#endif
 
     edma_transfer_config_t tcfg;
     // Use 32-byte transfer width so each eDMA request becomes an 8-beat
@@ -1529,19 +1577,24 @@ static bool sentai_dma_memcpy(void* dst, const void* src, uint32_t size) {
     // via SSRT, otherwise the channel sits armed but idle and we time out.
     EDMA_TriggerChannelStart(DMA0, kSentaiDmaChannel);
 
-    // Poll for completion — bounded: 786 KB / 200 MB/s ~= 4 ms, cap at 50 ms.
-    // We intentionally poll rather than sleep; the only other task that
-    // could run is PrepTask (prio 2) and its forward progress is gated on
-    // the staging_free semaphore we haven't given yet, so yielding would
-    // waste time and add scheduling jitter.
     // Poll the channel DONE flag — interrupts aren't enabled on this channel.
-    // kEDMA_DoneFlag is set when the major loop (1 iteration for our config)
-    // completes.  Bounded to 50 ms — 786 KB at 32-byte SDRAM bursts is ~15 ms
-    // in steady state, so 50 ms leaves large headroom for SEMC contention.
+    // Bounded to 50 ms — 786 KB at 32-byte SDRAM bursts is ~15 ms in steady
+    // state, so 50 ms leaves large headroom for SEMC contention.
     const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(50);
     while ((EDMA_GetChannelStatusFlags(DMA0, kSentaiDmaChannel)
             & kEDMA_DoneFlag) == 0) {
-        if (xTaskGetTickCount() > deadline) {
+        if ((int32_t)(xTaskGetTickCount() - deadline) >= 0) {
+            // PIP-H1: abort DMA0 ch31 cleanly on timeout so it cannot keep
+            // writing dst concurrently with the caller's CPU memcpy fallback.
+            EDMA_AbortTransfer(&s_dma_memcpy_handle);
+            for (int spin = 0; spin < 1000 &&
+                 (DMA0->TCD[kSentaiDmaChannel].CSR & DMA_CSR_ACTIVE_MASK) != 0;
+                 ++spin) {
+                __NOP();
+            }
+            EDMA_ClearChannelStatusFlags(
+                DMA0, kSentaiDmaChannel,
+                kEDMA_InterruptFlag | kEDMA_DoneFlag | kEDMA_ErrorFlag);
             return false;  // timeout — caller falls back to CPU memcpy
         }
     }
@@ -1586,6 +1639,34 @@ static constexpr unsigned kPostStackWords = configMINIMAL_STACK_SIZE * 12;
 static StackType_t s_post_stack[kPostStackWords]
     __attribute__((aligned(8), section(".sdram_bss")));
 static volatile uint32_t s_post_jobs = 0, s_post_done = 0, s_post_fallback = 0, s_post_us = 0;
+
+// PIP-C1: Drain all in-flight PostTask jobs (called only by InferTask, the
+// sole producer of s_post_q / taker of s_post_free).  Holding both tokens of
+// s_post_free guarantees PostTask is idle and not inside finish_frame() or
+// referencing g_interpreter metadata.
+static bool drain_post_task(uint32_t timeout_ms) {
+    if (!__atomic_load_n(&s_post_alive, __ATOMIC_ACQUIRE) || !s_post_free) {
+        return true;
+    }
+    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
+    int acquired = 0;
+    while (acquired < 2) {
+        if (!__atomic_load_n(&s_post_alive, __ATOMIC_ACQUIRE)) break;
+        const TickType_t now = xTaskGetTickCount();
+        if ((int32_t)(now - deadline) >= 0) break;
+        TickType_t rem = deadline - now;
+        if (rem > pdMS_TO_TICKS(50)) rem = pdMS_TO_TICKS(50);
+        if (xSemaphoreTake(s_post_free, rem) == pdTRUE) {
+            acquired++;
+        }
+    }
+    const bool drained = (acquired == 2) ||
+                         !__atomic_load_n(&s_post_alive, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < acquired; ++i) {
+        xSemaphoreGive(s_post_free);
+    }
+    return drained;
+}
 
 // EXP-s274 step b2: everything InferTask did after a successful invoke (NMS,
 // result frame, tracker, publish, queue, counters), as one function so it can
@@ -1700,12 +1781,14 @@ static void post_task_fn(void* /*param*/) {
         xSemaphoreGive(s_post_free);
     }
     s_post_task = nullptr;
+    __atomic_store_n(&s_post_alive, false, __ATOMIC_RELEASE);
+    if (s_post_exit_sem) xSemaphoreGive(s_post_exit_sem);
     vTaskDelete(nullptr);
 }
 
 extern "C" int sentai_pipeline_async_post_get(void) { return s_async_post; }
 extern "C" int sentai_pipeline_async_post_set(int on) {
-    if (s_running) return -1;              // decided per start()
+    if (sentai_detection_is_running()) return -1;  // decided per start()
     s_async_post = on ? 1 : 0;
     return 0;
 }
@@ -1845,30 +1928,21 @@ static void infer_task_fn(void* /*param*/) {
             sentai_tpu_set_input_done_sema(nullptr);
             xSemaphoreGive(sem_free);
 #else
+            bool sema_armed = false;
             if (g_sentai_yuv_dual) {
                 // s240/YUV420 dual-input: the invoke issues TWO SendInputs --
                 // Y (640*480 = 307200 B) then UV (320*240*2 = 153600 B), both
                 // living in the same `buf` (Y at buf[0], UV at buf[Y_SIZE]).
-                // The legacy one-shot fires on the FIRST (Y) SendInputs, which
-                // would free `buf` while UV is still being transferred.  Use
-                // the byte-target arm so the driver gives sem_free only after
-                // BOTH planes are out (>= 460800 B, i.e. the 2nd SendInputs) --
-                // PrepTask then overlaps the compute+output tail exactly like
-                // the single-input path, recovering most of the lost overlap.
+                // Use the byte-target arm so the driver gives sem_free only after
+                // BOTH planes are out (>= yuv_in_bytes).
                 const uint32_t yuv_in_bytes = (uint32_t)yuv_total_bytes();  // Y + UV, runtime geometry (W24-T11)
                 if (n_calls <= 1) {
                     sentai_tpu_set_input_done_sema2(sem_free, yuv_in_bytes);
+                    sema_armed = true;
                     const uint32_t trace_seq = s_infer_count_dt - 1u;
                     pipe_trace(12, (uint16_t)(trace_seq & 1u), trace_seq);
                     g_sentai_tpu_input_done_us = 0;
                     invoke_ms = s_debug_no_invoke ? 0 : INVOKE_DT(buf);
-                    if (s_debug_no_invoke) {
-                        // EXP-s260: no transfer -> the driver's input-done
-                        // callback never fires; release the buffer here so
-                        // PrepTask keeps producing (camera + PXP throughput).
-                        sentai_tpu_set_input_done_sema(nullptr);
-                        xSemaphoreGive(sem_free);
-                    }
                     pipe_trace(14, (uint16_t)(trace_seq & 1u), trace_seq);
                     if (g_sentai_tpu_input_done_us)
                         pipe_trace(13, (uint16_t)(trace_seq & 1u), trace_seq, g_sentai_tpu_input_done_us);
@@ -1885,6 +1959,7 @@ static void infer_task_fn(void* /*param*/) {
                     }
                     if (invoke_ms >= 0) {
                         sentai_tpu_set_input_done_sema2(sem_free, yuv_in_bytes);
+                        sema_armed = true;
                         int last_ms = INVOKE_DT(buf);
                         if (last_ms < 0) {
                             invoke_ms = last_ms;
@@ -1899,6 +1974,7 @@ static void infer_task_fn(void* /*param*/) {
                 // SendInputs releases PrepTask.  For n=1 this is the
                 // race-free fast path.
                 sentai_tpu_set_input_done_sema(sem_free);
+                sema_armed = true;
                 invoke_ms = s_debug_no_invoke ? 0 : INVOKE_DT(buf);
                 for (int k = 1; k < n_calls && invoke_ms >= 0; k++) {
                     int extra_ms = INVOKE_DT(buf);
@@ -1920,6 +1996,7 @@ static void infer_task_fn(void* /*param*/) {
                 }
                 if (invoke_ms >= 0 && n_calls > 1) {
                     sentai_tpu_set_input_done_sema(sem_free);
+                    sema_armed = true;
                     int last_ms = INVOKE_DT(buf);
                     if (last_ms < 0) {
                         invoke_ms = last_ms;
@@ -1929,29 +2006,32 @@ static void infer_task_fn(void* /*param*/) {
                     }
                 }
             } else {
-                // REARM (sync_mode==2): arm before each invoke.
-                // PrepTask wakes after each invoke's first SendInputs,
-                // races with the next invoke's reread of .tpu_input.
+                // REARM (sync_mode==2): arm before each invoke (single-buffer
+                // diagnostic mode only).
                 sentai_tpu_set_input_done_sema(sem_free);
+                sema_armed = true;
                 invoke_ms = s_debug_no_invoke ? 0 : INVOKE_DT(buf);
                 for (int k = 1; k < n_calls && invoke_ms >= 0; k++) {
-                    sentai_tpu_set_input_done_sema(sem_free);
+                    if (s_bufs_free_cap == 1) {
+                        sentai_tpu_set_input_done_sema(sem_free);
+                    }
                     int extra_ms = INVOKE_DT(buf);
                     if (extra_ms < 0) { invoke_ms = extra_ms; break; }
                     s_infer_ok_count++;
                     s_infer_ms_sum += (uint32_t)extra_ms;
                 }
             }
-            // One-shot consume: if SendInputs fired, driver already
-            // cleared the pointer and gave sem_free.  If invoke failed
-            // BEFORE SendInputs completed, the pointer is still live --
-            // force clear + give sem_free manually so PrepTask doesn't
-            // stall.  xSemaphoreGive on a max-1 counting sem caps, so
-            // the "double give" risk when the driver also succeeded
-            // doesn't corrupt the count.
-            sentai_tpu_set_input_done_sema(nullptr);
-            if (invoke_ms < 0) {
+            // PIP-H1: Atomic ownership handoff of input_done_sema.
+            //   - If we never armed (e.g. early multi-invoke failure), give sem_free once.
+            //   - If armed and still unfired (e.g. SendInputs failed or s_debug_no_invoke),
+            //     give the returned handle once.
+            //   - If armed and already fired (unfired == nullptr), the driver ALREADY gave
+            //     sem_free — never double-give on a 2-in-flight counting semaphore!
+            SemaphoreHandle_t unfired = sentai_tpu_take_input_done_sema();
+            if (!sema_armed) {
                 xSemaphoreGive(sem_free);
+            } else if (unfired != nullptr) {
+                xSemaphoreGive(unfired);
             }
 #endif
             #undef INVOKE_DT
@@ -2016,6 +2096,13 @@ static void infer_task_fn(void* /*param*/) {
                     // not hammer the rail.  Bounded: <= 250 ms x 10.
                     vTaskDelay(pdMS_TO_TICKS(250u * s_recover_attempts));
                     if (!s_running) break;
+                    // PIP-C1: drain PostTask completely before deleting and
+                    // rebuilding g_interpreter inside TPU recovery.
+                    if (!drain_post_task(500u)) {
+                        s_recover_fail_total++;
+                        SERR_LOG(SERR_DET_AUTO_RECOVER_FAIL, 99u);
+                        continue;
+                    }
                     int rrc = sentai_tpu_recover_in_pipeline();
                     if (rrc == 0) {
                         s_recover_ok_total++;
@@ -2074,11 +2161,19 @@ static void infer_task_fn(void* /*param*/) {
             us_nms_frame = vPortGetRunTimeCounterValue() - t_snap0;
         }
         if (!posted) {
-            uint32_t nms_inline = 0;
-            finish_frame(invoke_ms, frame_seq, frame_cam_id, t0, t_memcpy_start,
-                         t_memcpy_end, tensor_buf, w, h, ch, zp, nullptr, 0,
-                         &nms_inline);
-            us_nms_frame += nms_inline;
+            // PIP-C1: if PostTask is active, drain it before running
+            // finish_frame() inline so we never race on s_latest_frame
+            // seqlock or s_det_queue.
+            if (!__atomic_load_n(&s_post_alive, __ATOMIC_ACQUIRE) ||
+                drain_post_task(200u)) {
+                uint32_t nms_inline = 0;
+                finish_frame(invoke_ms, frame_seq, frame_cam_id, t0, t_memcpy_start,
+                             t_memcpy_end, tensor_buf, w, h, ch, zp, nullptr, 0,
+                             &nms_inline);
+                us_nms_frame += nms_inline;
+            } else {
+                __atomic_fetch_add(&s_frames_dropped, 1, __ATOMIC_RELAXED);
+            }
         }
         const uint32_t t_nms1_us = vPortGetRunTimeCounterValue();
         const uint32_t t_nms0_us = t_nms1_us - us_nms_frame;
@@ -2128,8 +2223,10 @@ static void infer_task_fn(void* /*param*/) {
     // InferTask exiting -- clear the fine-grained sync hook so stray
     // SendInputs calls from REPL tpu.invoke() don't touch a stale
     // semaphore that will no longer be attended to.
-    sentai_tpu_set_input_done_sema(nullptr);
+    (void)sentai_tpu_take_input_done_sema();
     s_infer_task = nullptr;
+    __atomic_store_n(&s_infer_alive, false, __ATOMIC_RELEASE);
+    if (s_infer_exit_sem) xSemaphoreGive(s_infer_exit_sem);
     vTaskDelete(nullptr);
 }
 
@@ -2144,7 +2241,10 @@ extern "C" int sentai_detection_start(int conf_permil, int iou_permil, int max_d
         SERR_LOG(SERR_DET_ALREADY_RUN, 0);
         return -1;
     }
-    if (s_prep_task || s_infer_task) {
+    if (s_prep_task || s_infer_task || s_post_task ||
+        __atomic_load_n(&s_prep_alive, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&s_infer_alive, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&s_post_alive, __ATOMIC_ACQUIRE)) {
         SERR_LOG(SERR_DET_ALREADY_RUN, 1);
         return -8;
     }
@@ -2207,10 +2307,11 @@ extern "C" int sentai_detection_start(int conf_permil, int iou_permil, int max_d
             s_sem_bufs_free = xSemaphoreCreateCounting((UBaseType_t)cap, (UBaseType_t)cap);
             s_bufs_free_cap = cap;
         }
-        // prep_done_c must hold as many "frame ready" tokens as frames in
-        // flight, or the second give is dropped and InferTask misses a frame.
-        if (s_sem_prep_done_c && (int)uxSemaphoreGetCount(s_sem_prep_done_c) == 0 &&
-            s_prep_done_cap != cap) {
+        // PIP-H1: prep_done_c must hold as many "frame ready" tokens as frames
+        // in flight.  Always recreate when cap changes (the pipeline is stopped
+        // here; stop() leaves a wakeup token in s_sem_prep_done_c so checking
+        // uxSemaphoreGetCount == 0 prevented cap 1 -> 2 recreation on RGB->YUV).
+        if (s_sem_prep_done_c && s_prep_done_cap != cap) {
             vSemaphoreDelete(s_sem_prep_done_c);
             s_sem_prep_done_c = nullptr;
         }
@@ -2266,18 +2367,22 @@ extern "C" int sentai_detection_start(int conf_permil, int iou_permil, int max_d
     s_stop_after_one_result = s_start_one_shot_request;
     s_start_one_shot_request = false;
 
+    ensure_exit_sems();
+    if (s_prep_exit_sem)  (void)xSemaphoreTake(s_prep_exit_sem, 0);
+    if (s_infer_exit_sem) (void)xSemaphoreTake(s_infer_exit_sem, 0);
+    if (s_post_exit_sem)  (void)xSemaphoreTake(s_post_exit_sem, 0);
+
     // Create tasks using STATIC allocation.  Both at prio 2 —
     // above REPL (1) so they run when REPL blocks, but equal to
-    // each other so InferTask can't preempt PrepTask.  User
-    // hypothesis 2026-04-22: original InferTask prio 3 preempting
-    // PrepTask prio 2 was disturbing something in the USB/TPU path.
-    // (configUSE_TIME_SLICING=0, so equal prio means they yield
-    // only via explicit blocks — both tasks block naturally on
-    // sems, so this is deadlock-free.)
+    // each other so InferTask can't preempt PrepTask.
+    __atomic_store_n(&s_prep_alive, true, __ATOMIC_RELEASE);
     s_prep_task = xTaskCreateStatic(prep_task_fn, "det_prep",
                                     kPrepStackWords, nullptr,
                                     kDetectionTaskPriority,
                                     s_prep_stack, &s_prep_tcb);
+    if (!s_prep_task) {
+        __atomic_store_n(&s_prep_alive, false, __ATOMIC_RELEASE);
+    }
     s_infer_task = nullptr;
 #if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
     const UBaseType_t infer_prio = kDetectionTaskPriority + 1;
@@ -2285,10 +2390,14 @@ extern "C" int sentai_detection_start(int conf_permil, int iou_permil, int max_d
     const UBaseType_t infer_prio = kDetectionTaskPriority;
 #endif
     if (s_prep_task != nullptr) {
+        __atomic_store_n(&s_infer_alive, true, __ATOMIC_RELEASE);
         s_infer_task = xTaskCreateStatic(infer_task_fn, "det_infer",
                                          kInferStackWords, nullptr,
                                          infer_prio,
                                          s_infer_stack, &s_infer_tcb);
+        if (!s_infer_task) {
+            __atomic_store_n(&s_infer_alive, false, __ATOMIC_RELEASE);
+        }
     }
 
     // EXP-s274 b2: PostTask (async post-processing), same priority as the
@@ -2300,9 +2409,13 @@ extern "C" int sentai_detection_start(int conf_permil, int iou_permil, int max_d
         while (s_post_free && uxSemaphoreGetCount(s_post_free) < 2) xSemaphoreGive(s_post_free);
         s_post_jobs = s_post_done = s_post_fallback = s_post_us = 0;
         if (s_post_q && s_post_free && !s_post_task) {
+            __atomic_store_n(&s_post_alive, true, __ATOMIC_RELEASE);
             s_post_task = xTaskCreateStatic(post_task_fn, "det_post",
                                             kPostStackWords, nullptr,
                                             infer_prio, s_post_stack, &s_post_tcb);
+            if (!s_post_task) {
+                __atomic_store_n(&s_post_alive, false, __ATOMIC_RELEASE);
+            }
         }
     }
 
@@ -2311,17 +2424,14 @@ extern "C" int sentai_detection_start(int conf_permil, int iou_permil, int max_d
                  ((s_prep_task  ? 1u : 0u) << 16) |
                  ((s_infer_task ? 1u : 0u) <<  8));
         s_running = false;
-        // If PrepTask was created but InferTask failed, stop it cleanly
-        if (s_prep_task) {
-            xSemaphoreGive(s_sem_staging_free);  // unblock prep
-            for (int i = 0; i < 50 && s_prep_task; i++)
-                vTaskDelay(pdMS_TO_TICKS(20));
-        }
-        if (s_infer_task) {
-            xSemaphoreGive(s_sem_prep_done);
-            for (int i = 0; i < 50 && s_infer_task; i++)
-                vTaskDelay(pdMS_TO_TICKS(20));
-        }
+        if (s_sem_staging_free) xSemaphoreGive(s_sem_staging_free);
+        if (s_sem_prep_done)    xSemaphoreGive(s_sem_prep_done);
+        if (s_sem_bufs_free)    xSemaphoreGive(s_sem_bufs_free);
+        if (s_sem_prep_done_c)  xSemaphoreGive(s_sem_prep_done_c);
+        const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
+        (void)join_task_until(&s_prep_alive, s_prep_exit_sem, deadline);
+        (void)join_task_until(&s_infer_alive, s_infer_exit_sem, deadline);
+        (void)join_task_until(&s_post_alive, s_post_exit_sem, deadline);
         return -7;
     }
 
@@ -2334,7 +2444,10 @@ extern "C" int sentai_prep_task_start_only(void) {
         SERR_LOG(SERR_DET_ALREADY_RUN, 0);
         return -1;
     }
-    if (s_prep_task || s_infer_task) {
+    if (s_prep_task || s_infer_task || s_post_task ||
+        __atomic_load_n(&s_prep_alive, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&s_infer_alive, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&s_post_alive, __ATOMIC_ACQUIRE)) {
         SERR_LOG(SERR_DET_ALREADY_RUN, 1);
         return -8;
     }
@@ -2342,6 +2455,9 @@ extern "C" int sentai_prep_task_start_only(void) {
         SERR_LOG(SERR_DET_CAM_NONE, 0);
         return -5;
     }
+
+    ensure_exit_sems();
+    if (s_prep_exit_sem) (void)xSemaphoreTake(s_prep_exit_sem, 0);
 
     s_frames_processed = 0;
     s_frames_dropped = 0;
@@ -2352,11 +2468,13 @@ extern "C" int sentai_prep_task_start_only(void) {
     s_prep_only_mode = true;
     s_running = true;
 
+    __atomic_store_n(&s_prep_alive, true, __ATOMIC_RELEASE);
     s_prep_task = xTaskCreateStatic(prep_task_fn, "det_prep",
                                     kPrepStackWords, nullptr,
                                     kDetectionTaskPriority,
                                     s_prep_stack, &s_prep_tcb);
     if (s_prep_task == nullptr) {
+        __atomic_store_n(&s_prep_alive, false, __ATOMIC_RELEASE);
         s_running = false;
         s_prep_only_mode = false;
         SERR_LOG(SERR_DET_TASK_FAIL, 0);
@@ -2371,19 +2489,23 @@ extern "C" int sentai_prep_task_start_only(void) {
 }
 
 extern "C" int sentai_prep_task_stop_only(void) {
-    if (!s_prep_only_mode && !s_prep_task) return 0;
+    if (!s_prep_only_mode && !s_prep_task &&
+        !__atomic_load_n(&s_prep_alive, __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
     s_running = false;
-    if (sentai_camera_wait_frame) {
-        // Wake a PrepTask blocked on the virtual/Gazebo camera frame sem.
-        sentai_camera_wait_frame(0);
+    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(2000);
+    (void)join_task_until(&s_prep_alive, s_prep_exit_sem, deadline);
+    const bool dirty = __atomic_load_n(&s_prep_alive, __ATOMIC_ACQUIRE) ||
+                       s_prep_task != nullptr;
+    if (dirty) {
+        SERR_LOG(SERR_DET_EXIT_DIRTY, 1u);
+        return -1;
     }
-    for (int i = 0; i < 100 && s_prep_task; ++i) {
-        vTaskDelay(pdMS_TO_TICKS(20));
-    }
-    int dirty = s_prep_task ? 1 : 0;
+    vTaskDelay(pdMS_TO_TICKS(10));
     s_prep_only_mode = false;
     SERR_LOG(SERR_DET_STOPPED, s_prep_stage_frames);
-    return dirty ? -1 : 0;
+    return 0;
 }
 
 extern "C" int sentai_detection_start_one_shot(int conf_permil,
@@ -2406,7 +2528,12 @@ extern "C" int sentai_detection_start_one_shot(int conf_permil,
 }
 
 extern "C" int sentai_detection_stop(void) {
-    if (!s_running && !s_prep_task && !s_infer_task) return 0;
+    if (!s_running && !s_prep_task && !s_infer_task && !s_post_task &&
+        !__atomic_load_n(&s_prep_alive, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&s_infer_alive, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&s_post_alive, __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
 
     s_running = false;
     s_prep_only_mode = false;
@@ -2423,16 +2550,27 @@ extern "C" int sentai_detection_stop(void) {
     return 0;
 #endif
 
-    // Wait for the tasks to self-delete (up to 2 seconds); PostTask drains its
-    // queue (<= 2 jobs) first.
-    for (int i = 0; i < 100 &&
-         (s_prep_task || s_infer_task || s_post_task); i++) {
-        vTaskDelay(pdMS_TO_TICKS(20));
+    // PIP-C1: Bounded join via static binary exit barriers (Prep, Infer, Post).
+    // PostTask drains its <= 2 queued jobs before exiting.  If ANY task fails
+    // to exit within the deadline, NEVER clear its alive flag or allow static
+    // TCB/stack reuse — return -1 (dirty stop).
+    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(2500);
+    (void)join_task_until(&s_prep_alive,  s_prep_exit_sem,  deadline);
+    (void)join_task_until(&s_infer_alive, s_infer_exit_sem, deadline);
+    (void)join_task_until(&s_post_alive,  s_post_exit_sem,  deadline);
+
+    const uint32_t still_alive =
+        ((__atomic_load_n(&s_prep_alive,  __ATOMIC_ACQUIRE) || s_prep_task  != nullptr) ? 1u : 0u) |
+        ((__atomic_load_n(&s_infer_alive, __ATOMIC_ACQUIRE) || s_infer_task != nullptr) ? 2u : 0u) |
+        ((__atomic_load_n(&s_post_alive,  __ATOMIC_ACQUIRE) || s_post_task  != nullptr) ? 4u : 0u);
+    if (still_alive != 0u) {
+        SERR_LOG(SERR_DET_EXIT_DIRTY, still_alive);
+        return -1;
     }
 
-    if (s_prep_task || s_infer_task || s_post_task) {
-        SERR_LOG(SERR_DET_EXIT_DIRTY, 0);
-    }
+    // Allow self-deleting tasks to finish vTaskDelete(nullptr) and Idle task
+    // to flush xTasksWaitingTermination before static TCBs/stacks are reused.
+    vTaskDelay(pdMS_TO_TICKS(10));
 
     SERR_LOG(SERR_DET_STOPPED, s_frames_processed);
     return 0;
@@ -2529,7 +2667,10 @@ extern "C" int sentai_detection_wait_event(uint32_t after_count,
 }
 
 extern "C" int sentai_detection_is_running(void) {
-    return s_running ? 1 : 0;
+    return (s_running ||
+            __atomic_load_n(&s_prep_alive,  __ATOMIC_ACQUIRE) ||
+            __atomic_load_n(&s_infer_alive, __ATOMIC_ACQUIRE) ||
+            __atomic_load_n(&s_post_alive,  __ATOMIC_ACQUIRE)) ? 1 : 0;
 }
 
 extern "C" void sentai_detection_task_stall_ms(uint32_t* prep_stall_ms,

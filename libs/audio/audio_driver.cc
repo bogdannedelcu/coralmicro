@@ -18,8 +18,25 @@
 
 #include "libs/pmic/pmic.h"
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
+#include "third_party/freertos_kernel/include/task.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/cm7/fsl_cache.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_dmamux.h"
+
+extern "C" void CoralMicroEdma0InitOnce(void) {
+  static volatile bool s_dma0_inited = false;
+  // Ensure shared DMA0/DMAMUX0 clock gate (kCLOCK_Edma) is always enabled
+  // before touching DMA0 registers.
+  CLOCK_EnableClock(kCLOCK_Edma);
+  if (s_dma0_inited) return;
+  taskENTER_CRITICAL();
+  if (!s_dma0_inited) {
+    edma_config_t edma_config{};
+    EDMA_GetDefaultConfig(&edma_config);
+    EDMA_Init(DMA0, &edma_config);
+    s_dma0_inited = true;
+  }
+  taskEXIT_CRITICAL();
+}
 
 extern "C" void PDM_ERROR_IRQHandler() {
   uint32_t status = 0;
@@ -100,15 +117,15 @@ bool AudioDriver::Enable(const AudioDriverConfig& config, void* ctx,
   // TODO(atv): Make a header with DMA MUX configs so we don't end up with
   // collisions down the line
   DMAMUX_Init(DMAMUX0);
+  // Keep DMAMUX channel disabled until TCDs are populated and D-cache is
+  // cleaned, so eDMA cannot fetch stale scatter-gather TCDs from SDRAM.
+  DMAMUX_DisableChannel(DMAMUX0, kDmaChannel);
   DMAMUX_SetSource(DMAMUX0, kDmaChannel, kDmaRequestMuxPdm);
-  DMAMUX_EnableChannel(DMAMUX0, kDmaChannel);
 
   // TODO(atv): Make a header with these priorities
   NVIC_SetPriority(DMA0_DMA16_IRQn, 6);
 
-  edma_config_t edma_config{};
-  EDMA_GetDefaultConfig(&edma_config);
-  EDMA_Init(DMA0, &edma_config);
+  CoralMicroEdma0InitOnce();
   EDMA_CreateHandle(&edma_handle_, DMA0, kDmaChannel);
 
   pdm_config_t pdm_config{};
@@ -149,6 +166,13 @@ bool AudioDriver::Enable(const AudioDriverConfig& config, void* ctx,
         &pdm_transfers_[(i + 1) % pdm_transfer_count_];
   }
 
+  // Clean and invalidate the DMA sample buffers BEFORE starting eDMA so no
+  // dirty CPU cache lines can evict over freshly DMA-written audio samples.
+  DCACHE_CleanInvalidateByRange(reinterpret_cast<uint32_t>(dma_buffer_),
+                                combined_dma_buffer_size_ * sizeof(int32_t));
+
+  // Populate the scatter-gather TCD chain (DMAMUX ch0 is still disabled, so
+  // eDMA cannot service PDM requests yet).
   status = PDM_TransferReceiveEDMA(PDM, &pdm_edma_handle_, pdm_transfers_);
   if (status != kStatus_Success) {
     // TODO(dkovalev): implement proper error handling.
@@ -156,22 +180,25 @@ bool AudioDriver::Enable(const AudioDriverConfig& config, void* ctx,
     return false;
   }
 
-  // Flush CPU D-cache for all DMA-accessible structures so the EDMA engine
-  // reads correct scatter-gather TCD chain and transfer descriptors from
-  // memory.  Required when these structures reside in cacheable SDRAM.
+  // Flush CPU D-cache for the scatter-gather TCD chain BEFORE enabling DMAMUX
+  // requests so eDMA fetches valid descriptors from SDRAM on link transitions.
   DCACHE_CleanByRange(reinterpret_cast<uint32_t>(edma_tcd_),
                       pdm_transfer_count_ * sizeof(edma_tcd_t));
-  DCACHE_CleanByRange(reinterpret_cast<uint32_t>(dma_buffer_),
-                      combined_dma_buffer_size_ * sizeof(int32_t));
+  __DSB();
+
+  DMAMUX_EnableChannel(DMAMUX0, kDmaChannel);
 
   return true;
 }
 
 void AudioDriver::Disable() {
   DisableIRQ(PDM_ERROR_IRQn);
+  DMAMUX_DisableChannel(DMAMUX0, kDmaChannel);
   PDM_TransferTerminateReceiveEDMA(PDM, &pdm_edma_handle_);
   PDM_Deinit(PDM);
-  DMAMUX_Deinit(DMAMUX0);
+  // Do NOT call DMAMUX_Deinit(DMAMUX0): on RT1176 DMAMUX0 and DMA0 share the
+  // same kCLOCK_Edma clock gate, so gating DMAMUX0 off would cause a BusFault
+  // for other DMA0 channels (e.g. sentai_dma_memcpy on DMA0 ch31).
 
   // PmicTask::GetSingleton()->SetRailState(PmicRail::kMic1V8, false);
 }

@@ -27,6 +27,7 @@ extern "C" const char sentai_help_builtin_text[] =
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
 #include "third_party/freertos_kernel/include/task.h"
 #include "third_party/freertos_kernel/include/queue.h"
+#include "third_party/freertos_kernel/include/semphr.h"
 #include "third_party/nxp/rt1176-sdk/middleware/littlefs/lfs.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_lpuart.h"
 
@@ -364,19 +365,41 @@ const char* sentai_help_data(int* out_len) {
     return reinterpret_cast<const char*>(help_txt_data);
 }
 
-// ===================== IMU (LIS2DU12 accelerometer) =====================
+// ===================== IMU (LIS2DUX12 accelerometer) =====================
 
-static coralmicro::Lis2dux12 g_imu;  // LIS2DUX12, board rev 2026-10 (I2C5 @0x19)
+static coralmicro::Lis2dux12 g_imu;  // LIS2DUX12, board rev 2026-10 (I2C5 @0x19/0x18)
 static bool g_imu_initialized = false;
-
 static uint8_t g_imu_addr = 0;
+static volatile bool s_imu_faulted = false;
+
+// Static mutex guarding g_imu / g_imu_initialized / g_imu_addr (HAL-H1).
+static StaticSemaphore_t s_imu_mutex_buf;
+static SemaphoreHandle_t s_imu_mutex = nullptr;
+
+static bool imu_lock(uint32_t timeout_ms = 200u) {
+    if (!s_imu_mutex) {
+        taskENTER_CRITICAL();
+        if (!s_imu_mutex) {
+            s_imu_mutex = xSemaphoreCreateMutexStatic(&s_imu_mutex_buf);
+        }
+        taskEXIT_CRITICAL();
+    }
+    if (!s_imu_mutex) return false;
+    return xSemaphoreTake(s_imu_mutex, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+
+static void imu_unlock(void) {
+    if (s_imu_mutex) xSemaphoreGive(s_imu_mutex);
+}
 
 // LIS2DUX12 I2C address is 0x18 | SA0.  The schematic strap was read as
 // SA0 = 1 (0x19), but on unit 58eb after a true power cycle (2026-10-31) the
 // part answered at 0x18 once woken from deep power-down -- and the wake
 // write to 0x3E is accepted (NAKed but executed, AN5909 3.1.1) at either
 // address.  Try both; remember the one that passed WHO_AM_I.
-int sentai_imu_init(void) {
+// Caller must hold s_imu_mutex.
+static int imu_init_locked(void) {
+    if (s_imu_faulted) return -9;
     if (g_imu_initialized) return 0;  // already initialized
     // Right after a cold power-up the part needs more than one wake write +
     // 25 ms before WHO_AM_I answers (58eb, 2026-10-31: the boot probe failed,
@@ -396,7 +419,22 @@ int sentai_imu_init(void) {
     }
     return -1;  // init failed at both addresses
 }
-int sentai_imu_address(void) { return g_imu_initialized ? (int)g_imu_addr : -1; }
+
+int sentai_imu_init(void) {
+    if (s_imu_faulted) return -9;
+    if (!imu_lock(500u)) return -11;
+    const int rc = imu_init_locked();
+    imu_unlock();
+    return rc;
+}
+
+int sentai_imu_address(void) {
+    if (s_imu_faulted) return -1;
+    if (!imu_lock(100u)) return -1;
+    const int addr = g_imu_initialized ? (int)g_imu_addr : -1;
+    imu_unlock();
+    return addr;
+}
 
 // ---- IMU bus diagnostics (I2C5): probe / raw register access ----------
 // Bounded single transfers through the RTOS LPI2C handle (same path the
@@ -414,44 +452,71 @@ static int imu_i2c_xfer(uint8_t addr, lpi2c_direction_t dir, int reg, uint8_t* d
     status_t st = LPI2C_RTOS_Transfer(I2C5Handle(), &t);
     return (st == kStatus_Success) ? 0 : (int)st;
 }
+
 int sentai_imu_i2c_probe(int addr) {           // 0 = ACK, else LPI2C status (NAK = 1105)
+    if (s_imu_faulted) return -9;
+    if (!imu_lock(200u)) return -11;
     uint8_t dummy = 0;
-    return imu_i2c_xfer((uint8_t)addr, kLPI2C_Read, -1, &dummy, 1);
+    const int rc = imu_i2c_xfer((uint8_t)addr, kLPI2C_Read, -1, &dummy, 1);
+    imu_unlock();
+    return rc;
 }
+
 int sentai_imu_reg_read(int reg) {              // value 0..255 or negative LPI2C status
+    if (s_imu_faulted) return -9;
+    if (!imu_lock(200u)) return -11;
+    const uint8_t addr = (g_imu_initialized && g_imu_addr != 0) ? g_imu_addr : 0x19u;
     uint8_t v = 0;
-    int rc = imu_i2c_xfer(0x19, kLPI2C_Read, reg, &v, 1);
+    const int rc = imu_i2c_xfer(addr, kLPI2C_Read, reg, &v, 1);
+    imu_unlock();
     return rc == 0 ? (int)v : -rc;
 }
+
 int sentai_imu_reg_write(int reg, int val) {    // 0 or negative LPI2C status
+    if (s_imu_faulted) return -9;
+    if (!imu_lock(200u)) return -11;
+    const uint8_t addr = (g_imu_initialized && g_imu_addr != 0) ? g_imu_addr : 0x19u;
     uint8_t v = (uint8_t)val;
-    int rc = imu_i2c_xfer(0x19, kLPI2C_Write, reg, &v, 1);
+    const int rc = imu_i2c_xfer(addr, kLPI2C_Write, reg, &v, 1);
+    imu_unlock();
     return rc == 0 ? 0 : -rc;
 }
 
 int sentai_imu_read_accel(float* x_mg, float* y_mg, float* z_mg, float* temp_c) {
+    if (s_imu_faulted) return -9;
+    if (!x_mg || !y_mg || !z_mg || !temp_c) return -4;
+    if (!imu_lock(200u)) return -11;
     // F18 follow-up (build 1685): self-healing read.  If the part was
     // power-cycled (1V8_INT rail) it sits in deep power-down and NAKs; the
     // first failing I2C transfer drops the init flag and the next call
     // re-runs the bounded wake/init sequence (<= ~400 ms) before reading.
     if (!g_imu_initialized) {
-        if (sentai_imu_init() != 0) return -1;
+        if (imu_init_locked() != 0) {
+            imu_unlock();
+            return -1;
+        }
     }
     bool ready = false;
     if (!g_imu.IsDataReady(&ready)) {
         g_imu_initialized = false;
+        imu_unlock();
         printf("[LIS2DUX12] status read failed -> re-init on next call\r\n");
         return -3;
     }
-    if (!ready) return -2;  // data not ready (normal between samples)
-    
+    if (!ready) {
+        imu_unlock();
+        return -2;  // data not ready (normal between samples)
+    }
+
     coralmicro::AccelData data;
     if (!g_imu.ReadData(&data)) {
         g_imu_initialized = false;
+        imu_unlock();
         printf("[LIS2DUX12] read failed -> re-init on next call\r\n");
         return -3;  // read failed
     }
-    
+    imu_unlock();
+
     *x_mg = data.x_mg;
     *y_mg = data.y_mg;
     *z_mg = data.z_mg;
@@ -460,20 +525,20 @@ int sentai_imu_read_accel(float* x_mg, float* y_mg, float* z_mg, float* temp_c) 
 }
 
 // ===================== IMU Event Queue (Pattern B: REPL polls events) =====================
-// Background FreeRTOS task configures LIS2DU12 hardware double-tap and polls
-// TAP_SRC at 50 Hz. Detected events are pushed into a FreeRTOS queue.
+// Background FreeRTOS task configures LIS2DUX12 hardware single-tap and polls
+// ALL_INT_SRC at 50 Hz. Detected events are pushed into a FreeRTOS queue.
 // REPL drains the queue with sentai_imu_tap_poll() — see modsentai_imu.c bindings.
-//
-// SetInt2DoubleTap is idempotent on the chip side, so restarting the event
-// task is safe if the caller explicitly stops/starts it.
 
 #define SENTAI_IMU_EV_NONE        0u
 #define SENTAI_IMU_EV_DOUBLE_TAP  1u
 #define SENTAI_IMU_EVQ_DEPTH      16
 
-static QueueHandle_t s_imu_evq      = nullptr;
-static TaskHandle_t  s_imu_ev_task  = nullptr;
-static volatile bool s_imu_ev_run   = false;
+static QueueHandle_t s_imu_evq          = nullptr;
+static TaskHandle_t  s_imu_ev_task      = nullptr;
+static volatile bool s_imu_ev_run       = false;
+static volatile bool s_imu_ev_active    = false;
+static StaticSemaphore_t s_imu_ev_exit_sem_buf;
+static SemaphoreHandle_t s_imu_ev_exit_sem = nullptr;
 
 // Software double-tap clustering parameters (applied on top of HW SINGLE):
 // two singles within DTAP_WINDOW_MS, separated by at least DTAP_REFRACTORY_MS,
@@ -490,14 +555,20 @@ static volatile bool s_imu_ev_run   = false;
 // now consumed only by SERR_LOG so post-mortem can attribute degradation.
 static volatile uint32_t s_imu_i2c_errors_total = 0;
 
-// Bounded busy-wait counter for tap_stop join. We never sleep > IMU_STOP_*.
-#define IMU_STOP_POLL_MS        10u
-// 1 s total bounded wait: must outlast one full LPI2C transfer timeout
-// (pin-low timeout 20 ms + RTOS handoff) with margin, so the cooperative
-// exit wins in every case short of a truly wedged bus.  Force-deleting a
-// task that may hold the LPI2C RTOS mutex deadlocks every other user of
-// that bus (audit 2026-10-30, M8) -- it stays as the last resort only.
-#define IMU_STOP_MAX_POLLS      100u
+// Bounded join wait for tap_stop (ms): must outlast one full LPI2C transfer
+// timeout with margin.  NEVER externally vTaskDelete() the event task because
+// it may hold I2C5Handle()->mutex or s_imu_mutex (HAL-C1).
+#define IMU_STOP_JOIN_MS      1000u
+
+static void imu_ensure_exit_sem(void) {
+    if (!s_imu_ev_exit_sem) {
+        taskENTER_CRITICAL();
+        if (!s_imu_ev_exit_sem) {
+            s_imu_ev_exit_sem = xSemaphoreCreateBinaryStatic(&s_imu_ev_exit_sem_buf);
+        }
+        taskEXIT_CRITICAL();
+    }
+}
 
 static void sentai_imu_event_task(void* p) {
     (void)p;
@@ -507,7 +578,7 @@ static void sentai_imu_event_task(void* p) {
     TickType_t t_led_off      = 0;          // 0 = LED is off
     uint32_t   i2c_err_streak = 0;          // consecutive I2C failures
 
-    while (s_imu_ev_run) {
+    while (__atomic_load_n(&s_imu_ev_run, __ATOMIC_ACQUIRE)) {
         const TickType_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
 
         // Non-blocking LED off: deadline-checked each loop iteration so we
@@ -517,13 +588,24 @@ static void sentai_imu_event_task(void* p) {
             t_led_off = 0;
         }
 
+        if (!imu_lock(50u)) {
+            vTaskDelay(pdMS_TO_TICKS(IMU_POLL_PERIOD_MS));
+            continue;
+        }
+        if (!__atomic_load_n(&s_imu_ev_run, __ATOMIC_ACQUIRE)) {
+            imu_unlock();
+            break;
+        }
         if (!g_imu_initialized) {
+            imu_unlock();
             vTaskDelay(pdMS_TO_TICKS(IMU_POLL_PERIOD_MS));
             continue;
         }
 
         coralmicro::Lis2dux12::EventSources sources{};
         const int rc = g_imu.PollEvents(&sources) ? 0 : -1;
+        imu_unlock();
+
         if (rc != 0) {
             s_imu_i2c_errors_total++;
             if (++i2c_err_streak == IMU_I2C_ERR_DEGRADED) {
@@ -571,82 +653,107 @@ static void sentai_imu_event_task(void* p) {
     // Cooperative exit path. LED guaranteed off so we don't leave it lit.
     coralmicro::LedSet(coralmicro::Led::kUser, false);
     s_imu_ev_task = nullptr;
+    __atomic_store_n(&s_imu_ev_active, false, __ATOMIC_RELEASE);
+    if (s_imu_ev_exit_sem) {
+        xSemaphoreGive(s_imu_ev_exit_sem);
+    }
     vTaskDelete(nullptr);
 }
 
 int sentai_imu_tap_is_running(void) {
-    return s_imu_ev_task != nullptr ? 1 : 0;
+    return __atomic_load_n(&s_imu_ev_active, __ATOMIC_ACQUIRE) ? 1 : 0;
 }
 
 int sentai_imu_tap_start(void) {
-    if (!g_imu_initialized) {
-        if (sentai_imu_init() != 0) return -1;
+    if (s_imu_faulted) return -9;
+    imu_ensure_exit_sem();
+    if (!imu_lock(500u)) return -11;
+    if (s_imu_faulted) {
+        imu_unlock();
+        return -9;
     }
-    if (s_imu_ev_task) return 0;  // already running
+    if (!g_imu_initialized) {
+        if (imu_init_locked() != 0) {
+            imu_unlock();
+            return -1;
+        }
+    }
+    if (__atomic_load_n(&s_imu_ev_active, __ATOMIC_ACQUIRE)) {
+        imu_unlock();
+        return 0;  // already running
+    }
     // Replicate camera_streaming_http AccelTask init order exactly: first
     // SetInt2WakeUpThreshold (which ALSO inits the wake-up pipeline + sets
-    // interrupts_enable=1 globally), THEN SetInt2DoubleTap on top. This is
-    // the only working configuration we have empirical proof of.
-    // We use a high wake-up threshold + axes-disabled so wake_up never
-    // actually fires — only the pipeline init side-effect matters.
-    if (!g_imu.SetInt2WakeUpThreshold(255, false, false, false)) return -5;
-    if (!g_imu.SetInt2DoubleTap()) return -2;
-    // HW SINGLE-tap detection works reliably via polling, but the chip's
-    // DOUBLE-tap state machine is fragile when ALL_INT_SRC is polled
-    // (clearing SINGLE_TAP_IA before the chip can latch the second tap).
-    // Empirical: every individual tap is reported as single, never double.
-    //
-    // Final design: enable only SINGLE-tap on the chip (precise HW threshold
-    // detection, no software magnitude calc), then cluster two singles into
-    // a "double" event in the polling task. Best of both worlds: HW noise
-    // immunity + software event policy. ST AN5453 §4 also lists this as
-    // an acceptable consumer-side pattern when INT pin is not wired.
-    //
-    // Single-axis Z, threshold 2 LSB (~125 mg) — board lies flat so taps
-    // arrive from above. Disable tap_double.en so SINGLE_TAP_IA fires
-    // independently for each tap.
+    // interrupts_enable=1 globally), THEN SetInt2DoubleTap on top.
+    if (!g_imu.SetInt2WakeUpThreshold(255, false, false, false)) {
+        imu_unlock();
+        return -5;
+    }
+    if (!g_imu.SetInt2DoubleTap()) {
+        imu_unlock();
+        return -2;
+    }
     // LIS2DUX12: one tap axis, peak threshold in 62.5 mg steps (2 ~ 125 mg),
-    // SINGLE only; doubles are clustered in software below.
-    if (!g_imu.ConfigureTap(LIS2DUX12_TAP_ON_Z, 2, /*single*/true, /*double*/false)) return -8;
+    // SINGLE only; doubles are clustered in software above.
+    if (!g_imu.ConfigureTap(LIS2DUX12_TAP_ON_Z, 2, /*single*/true, /*double*/false)) {
+        imu_unlock();
+        return -8;
+    }
     if (!s_imu_evq) {
         s_imu_evq = xQueueCreate(SENTAI_IMU_EVQ_DEPTH, sizeof(uint32_t));
-        if (!s_imu_evq) return -3;
+        if (!s_imu_evq) {
+            imu_unlock();
+            return -3;
+        }
     }
     xQueueReset(s_imu_evq);
-    s_imu_ev_run = true;
+    // Drain any stale exit token left by a prior self-exit on I2C failure.
+    if (s_imu_ev_exit_sem) {
+        (void)xSemaphoreTake(s_imu_ev_exit_sem, 0);
+    }
+    __atomic_store_n(&s_imu_ev_run, true, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_imu_ev_active, true, __ATOMIC_RELEASE);
     BaseType_t rc = xTaskCreate(sentai_imu_event_task, "imu_ev", 768,
                                 nullptr, 3, &s_imu_ev_task);
     if (rc != pdPASS) {
-        s_imu_ev_run = false;
+        __atomic_store_n(&s_imu_ev_run, false, __ATOMIC_RELEASE);
+        __atomic_store_n(&s_imu_ev_active, false, __ATOMIC_RELEASE);
+        s_imu_ev_task = nullptr;
+        imu_unlock();
         return -4;
     }
+    imu_unlock();
     return 0;
 }
 
 int sentai_imu_tap_stop(void) {
-    TaskHandle_t handle = s_imu_ev_task;
-    if (handle) {
-        s_imu_ev_run = false;
-        // Bounded cooperative wait. After IMU_STOP_MAX_POLLS * IMU_STOP_POLL_MS
-        // we force-delete the task — this prevents tap_stop() from silently
-        // becoming a no-op if the event task is wedged in I2C.
-        unsigned waited = 0;
-        for (; waited < IMU_STOP_MAX_POLLS && s_imu_ev_task; ++waited) {
-            vTaskDelay(pdMS_TO_TICKS(IMU_STOP_POLL_MS));
+    if (s_imu_faulted) return -9;
+    imu_ensure_exit_sem();
+    // Signal stop BEFORE checking active; do NOT hold s_imu_mutex while
+    // waiting for cooperative exit (event task needs s_imu_mutex to finish
+    // its current poll iteration).
+    __atomic_store_n(&s_imu_ev_run, false, __ATOMIC_RELEASE);
+    if (__atomic_load_n(&s_imu_ev_active, __ATOMIC_ACQUIRE)) {
+        if (s_imu_ev_exit_sem) {
+            (void)xSemaphoreTake(s_imu_ev_exit_sem, pdMS_TO_TICKS(IMU_STOP_JOIN_MS));
         }
-        if (s_imu_ev_task) {
-            printf("[imu_ev] cooperative stop timed out, force delete\r\n");
-            vTaskDelete(handle);
-            s_imu_ev_task = nullptr;
+        if (__atomic_load_n(&s_imu_ev_active, __ATOMIC_ACQUIRE)) {
+            // HAL-C1: NEVER externally vTaskDelete() a task that may hold
+            // I2C5Handle()->mutex or s_imu_mutex.  Fault-mark the IMU and
+            // refuse further operations / DisableEvents() / respawn.
+            s_imu_faulted = true;
             coralmicro::LedSet(coralmicro::Led::kUser, false);
+            printf("[imu_ev] cooperative stop timed out; marking IMU faulted\r\n");
+            return -10;
         }
     }
     // Best-effort: clear chip-side latched state so a subsequent RAM-flash
-    // does not boot into a still-armed wake_up/tap pipeline that prevents
-    // Init() from soft-resetting the chip cleanly.
+    // does not boot into a still-armed wake_up/tap pipeline.
+    if (!imu_lock(200u)) return -11;
     if (g_imu_initialized) {
         (void)g_imu.DisableEvents();  // int off, INT1/INT2 un-routed, flags read-cleared
     }
+    imu_unlock();
     return 0;
 }
 
@@ -677,10 +784,36 @@ static coralmicro::AudioDriverBuffers<4, 3200> g_mic_audio_buffers;
 // Static recording buffer in SDRAM BSS (320 KB).
 __attribute__((section(".sdram_bss")))
 static int16_t g_mic_rec_buf[kMicMaxSamples];
+// Off-stack MP3 frame scratch for sentai_mic_save_l3() (2.3 KB, HAL-H1).
+__attribute__((section(".sdram_bss")))
+static int16_t s_mic_l3_frame_buf[1152];
 static volatile size_t g_mic_rec_pos = 0;      // write position (wraps in ring)
 static volatile size_t g_mic_ring_size = 0;     // ring buffer size in samples
 static volatile bool   g_mic_rec_wrapped = false; // true after first wrap
 static volatile bool   g_mic_recording = false;
+
+// Static mutex guarding mic ring buffer state (HAL-H1).
+static StaticSemaphore_t s_mic_ring_mutex_buf;
+static SemaphoreHandle_t s_mic_ring_mutex = nullptr;
+
+static bool mic_ring_lock(uint32_t timeout_ms = 100u) {
+    if (!s_mic_ring_mutex) {
+        taskENTER_CRITICAL();
+        if (!s_mic_ring_mutex) {
+            s_mic_ring_mutex = xSemaphoreCreateMutexStatic(&s_mic_ring_mutex_buf);
+        }
+        taskEXIT_CRITICAL();
+    }
+    if (!s_mic_ring_mutex) return false;
+    return xSemaphoreTake(s_mic_ring_mutex, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+
+static void mic_ring_unlock(void) {
+    if (s_mic_ring_mutex) xSemaphoreGive(s_mic_ring_mutex);
+}
+
+// Shared T5838 AAD instance so power_off() can restore PDMCLK on abort/dry-run.
+static coralmicro::T5838Aad g_t5838_aad;
 
 // RMS level — updated every DMA callback (~50 ms).  Stored as centi-dB (dB × 100)
 // so the level is an integer for efficiency.  Silence ≈ 0, loud ≈ 9000.
@@ -708,6 +841,9 @@ static bool MicAudioCallback(void* ctx, const int32_t* samples,
 // Returns 0 on success, negative on error.
 static int mic_ensure_service(void) {
     if (g_mic_svc_ptr) return 0;  // already running
+
+    // Ensure PDMCLK pad is muxed to MIC_CLK in case T5838 AAD bitbang ran earlier.
+    g_t5838_aad.RestorePdmClk();
 
     const coralmicro::AudioDriverConfig config{
         coralmicro::AudioSampleRate::k16000_Hz,
@@ -782,17 +918,22 @@ static bool MicAudioCallback(void* ctx, const int32_t* samples,
     }
 
     // Record into ring buffer (wraps to keep last N seconds).
-    if (g_mic_recording) {
-        size_t pos = g_mic_rec_pos;
-        const size_t ring = g_mic_ring_size;
-        for (size_t j = 0; j < num_samples; ++j) {
-            g_mic_rec_buf[pos] = static_cast<int16_t>(samples[j] >> 16);
-            if (++pos >= ring) {
-                pos = 0;
-                g_mic_rec_wrapped = true;
+    if (mic_ring_lock(10u)) {
+        if (g_mic_recording && g_mic_ring_size > 0) {
+            size_t pos = g_mic_rec_pos;
+            const size_t ring = g_mic_ring_size;
+            bool wrapped = g_mic_rec_wrapped;
+            for (size_t j = 0; j < num_samples; ++j) {
+                g_mic_rec_buf[pos] = static_cast<int16_t>(samples[j] >> 16);
+                if (++pos >= ring) {
+                    pos = 0;
+                    wrapped = true;
+                }
             }
+            g_mic_rec_pos = pos;
+            g_mic_rec_wrapped = wrapped;
         }
-        g_mic_rec_pos = pos;
+        mic_ring_unlock();
     }
 
     return true;
@@ -809,16 +950,24 @@ int sentai_mic_start(int max_seconds) {
     // If already recording (not just monitoring), reject.
     if (g_mic_svc_ptr && !g_mic_monitor) return -2;
 
-    // Prepare ring buffer.
+    // Prepare ring buffer atomically with respect to MicAudioCallback.
+    if (!mic_ring_lock(200u)) return -4;
     g_mic_ring_size = (size_t)(kMicSampleRate * max_seconds);
     g_mic_rec_pos = 0;
     g_mic_rec_wrapped = false;
     g_mic_recording = true;
     g_mic_monitor = false;  // now in recording mode
+    mic_ring_unlock();
 
     // Ensure mic service is running (may already be from monitor mode).
     int rc = mic_ensure_service();
-    if (rc < 0) return rc;
+    if (rc < 0) {
+        if (mic_ring_lock(200u)) {
+            g_mic_recording = false;
+            mic_ring_unlock();
+        }
+        return rc;
+    }
 
     printf("[mic] Ring recording started (%d s ring)\r\n", max_seconds);
     return 0;
@@ -828,26 +977,49 @@ int sentai_mic_start(int max_seconds) {
 int sentai_mic_stop(void) {
     if (!g_mic_svc_ptr) return -1;
 
-    g_mic_recording = false;
+    if (mic_ring_lock(200u)) {
+        g_mic_recording = false;
+        mic_ring_unlock();
+    } else {
+        g_mic_recording = false;
+    }
 
     // Fully stop AudioService (powers off mic).
     mic_stop_service();
 
-    int n = (int)g_mic_rec_pos;
-    printf("[mic] Stopped. %d samples\r\n", n);
-    return n;
+    size_t n = 0;
+    if (mic_ring_lock(200u)) {
+        n = g_mic_rec_wrapped ? g_mic_ring_size : g_mic_rec_pos;
+        mic_ring_unlock();
+    } else {
+        n = g_mic_rec_wrapped ? g_mic_ring_size : g_mic_rec_pos;
+    }
+    printf("[mic] Stopped. %u samples\r\n", (unsigned)n);
+    return (int)n;
 }
 
 // sentai_mic_busy() — 1 = recording, 0 = done/stopped, -1 = never started.
 int sentai_mic_busy(void) {
-    if (!g_mic_svc_ptr) return (g_mic_rec_pos > 0) ? 0 : -1;
-    return g_mic_recording ? 1 : 0;
+    int res = -1;
+    if (mic_ring_lock(50u)) {
+        if (!g_mic_svc_ptr) {
+            res = (g_mic_rec_wrapped || g_mic_rec_pos > 0) ? 0 : -1;
+        } else {
+            res = g_mic_recording ? 1 : 0;
+        }
+        mic_ring_unlock();
+    }
+    return res;
 }
 
 // sentai_mic_samples() — number of samples available in ring.
 int sentai_mic_samples(void) {
-    if (g_mic_rec_wrapped) return (int)g_mic_ring_size;
-    return (int)g_mic_rec_pos;
+    size_t n = 0;
+    if (mic_ring_lock(50u)) {
+        n = g_mic_rec_wrapped ? g_mic_ring_size : g_mic_rec_pos;
+        mic_ring_unlock();
+    }
+    return (int)n;
 }
 
 // sentai_mic_is_initialized() — check if mic service is running.
@@ -861,26 +1033,35 @@ int sentai_mic_is_initialized(void) {
 int sentai_aifes_capture_mic(int16_t* out, int samples) {
     if (!g_mic_svc_ptr) return -1;  // Mic not running
     if (!out || samples <= 0) return -3;
-    if ((size_t)samples > g_mic_ring_size) return -5;  // Too many samples
-    
+    if (!mic_ring_lock(100u)) return -6;
+
+    const size_t ring = g_mic_ring_size;
+    if (ring == 0 || (size_t)samples > ring) {
+        mic_ring_unlock();
+        return -5;  // Too many samples
+    }
+
     // Get the number of available samples
-    size_t available = g_mic_rec_wrapped ? g_mic_ring_size : g_mic_rec_pos;
+    const size_t pos = g_mic_rec_pos;
+    const size_t available = g_mic_rec_wrapped ? ring : pos;
     if ((size_t)samples > available) {
         // Not enough samples yet, use what we have
         samples = (int)available;
-        if (samples == 0) return -7;  // No samples available
+        if (samples == 0) {
+            mic_ring_unlock();
+            return -7;  // No samples available
+        }
     }
-    
+
     // Calculate start position for latest N samples
-    size_t pos = g_mic_rec_pos;
-    size_t ring = g_mic_ring_size;
-    size_t start = (pos + ring - samples) % ring;
-    
+    const size_t start = (pos + ring - (size_t)samples) % ring;
+
     // Copy samples (already int16 in g_mic_rec_buf)
     for (int i = 0; i < samples; i++) {
-        out[i] = g_mic_rec_buf[(start + i) % ring];
+        out[i] = g_mic_rec_buf[(start + (size_t)i) % ring];
     }
-    
+
+    mic_ring_unlock();
     return samples;
 }
 
@@ -888,8 +1069,14 @@ int sentai_aifes_capture_mic(int16_t* out, int samples) {
 // Auto-starts mic in monitor mode if not already running.
 int sentai_mic_level(void) {
     if (!g_mic_svc_ptr) {
-        g_mic_recording = false;
-        g_mic_monitor = true;
+        if (mic_ring_lock(100u)) {
+            g_mic_recording = false;
+            g_mic_monitor = true;
+            mic_ring_unlock();
+        } else {
+            g_mic_recording = false;
+            g_mic_monitor = true;
+        }
         if (mic_ensure_service() < 0) return -1;
     }
     return g_mic_level_cdb;
@@ -900,26 +1087,44 @@ int sentai_mic_level(void) {
 // Can be called while mic is running — no need to stop() first.
 // Returns file size on success, negative on error.
 int sentai_mic_save_l3(char* out_name, int name_size) {
-    // Pause recording for a consistent snapshot of the ring.
-    bool was_recording = g_mic_recording;
-    g_mic_recording = false;
+    if (!out_name || name_size <= 0) return -2;
 
-    size_t pos   = g_mic_rec_pos;
-    bool wrapped = g_mic_rec_wrapped;
-    size_t ring  = g_mic_ring_size;
+    // Pause recording atomically for a consistent snapshot of the ring.
+    if (!mic_ring_lock(200u)) return -6;
+    const bool was_recording = g_mic_recording;
+    g_mic_recording = false;
+    const size_t pos   = g_mic_rec_pos;
+    const bool wrapped = g_mic_rec_wrapped;
+    const size_t ring  = g_mic_ring_size;
+    mic_ring_unlock();
+
+    auto restore_recording = [was_recording](bool reset_ring) {
+        if (mic_ring_lock(200u)) {
+            if (reset_ring) {
+                g_mic_rec_pos = 0;
+                g_mic_rec_wrapped = false;
+            }
+            g_mic_recording = was_recording;
+            mic_ring_unlock();
+        } else {
+            g_mic_recording = was_recording;
+        }
+    };
 
     // Determine sample count and start offset in ring.
-    size_t n, start;
-    if (wrapped) {
-        n = ring;       // full ring
-        start = pos;    // oldest sample is at write head
-    } else {
-        n = pos;        // haven't wrapped yet
-        start = 0;
+    size_t n = 0, start = 0;
+    if (ring > 0) {
+        if (wrapped) {
+            n = ring;       // full ring
+            start = pos;    // oldest sample is at write head
+        } else {
+            n = pos;        // haven't wrapped yet
+            start = 0;
+        }
     }
 
-    if (n == 0) {
-        g_mic_recording = was_recording;
+    if (n == 0 || ring == 0) {
+        restore_recording(false);
         return -3;  // nothing to save
     }
 
@@ -940,34 +1145,40 @@ int sentai_mic_save_l3(char* out_name, int name_size) {
 
     shine_t enc = shine_initialise(&cfg);
     if (!enc) {
-        g_mic_recording = was_recording;
+        restore_recording(false);
         return -4;
     }
 
-    int spp = shine_samples_per_pass(enc);
+    const int spp = shine_samples_per_pass(enc);
+    if (spp <= 0 || spp > (int)(sizeof(s_mic_l3_frame_buf) / sizeof(s_mic_l3_frame_buf[0]))) {
+        shine_close(enc);
+        restore_recording(false);
+        return -4;
+    }
 
     // Estimate max MP3 size: bitrate * duration + padding.
     size_t max_mp3 = (size_t)(cfg.mpeg.bitr * 1000 / 8) * (n / kMicSampleRate + 2) + 4096;
     uint8_t* mp3 = reinterpret_cast<uint8_t*>(pvPortMalloc(max_mp3));
-    if (!mp3) { shine_close(enc); g_mic_recording = was_recording; return -4; }
+    if (!mp3) {
+        shine_close(enc);
+        restore_recording(false);
+        return -4;
+    }
     size_t mp3_pos = 0;
 
-    // Temporary frame buffer for ring → linear copy (576 samples for MPEG2 L3).
-    int16_t frame_buf[1152];  // max possible spp
-
-    // Encode frame by frame, reading from ring buffer.
+    // Encode frame by frame using static .sdram_bss frame scratch (no 2.3 KB stack buf).
     for (size_t i = 0; i < n; i += (size_t)spp) {
         size_t frame_len = ((n - i) >= (size_t)spp) ? (size_t)spp : (n - i);
-        // Copy from ring into linear frame_buf.
+        // Copy from ring into linear s_mic_l3_frame_buf.
         for (size_t k = 0; k < frame_len; ++k) {
-            frame_buf[k] = g_mic_rec_buf[(start + i + k) % ring];
+            s_mic_l3_frame_buf[k] = g_mic_rec_buf[(start + i + k) % ring];
         }
         // Zero-pad if last frame is short.
         for (size_t k = frame_len; k < (size_t)spp; ++k) {
-            frame_buf[k] = 0;
+            s_mic_l3_frame_buf[k] = 0;
         }
         int written = 0;
-        unsigned char* data = shine_encode_buffer_interleaved(enc, frame_buf, &written);
+        unsigned char* data = shine_encode_buffer_interleaved(enc, s_mic_l3_frame_buf, &written);
         if (data && written > 0 && mp3_pos + (size_t)written <= max_mp3) {
             memcpy(mp3 + mp3_pos, data, (size_t)written);
             mp3_pos += (size_t)written;
@@ -988,14 +1199,12 @@ int sentai_mic_save_l3(char* out_name, int name_size) {
     vPortFree(mp3);
 
     if (!ok) {
-        g_mic_recording = was_recording;
+        restore_recording(false);
         return -5;
     }
 
     // Reset ring and resume recording if it was active.
-    g_mic_rec_pos = 0;
-    g_mic_rec_wrapped = false;
-    g_mic_recording = was_recording;
+    restore_recording(true);
 
     // Copy filename to output.
     int len = (int)strlen(path);
@@ -1014,14 +1223,24 @@ int sentai_mic_save_l3(char* out_name, int name_size) {
 // Motion: LIS2DUX12 wake-up engine, latched, routed to INT1 (-> Q5 -> WAKEUP pin).  +/-2 g range:
 // below 500 mg the fine weight is used (1 LSB = 7.8 mg), above it the coarse one (31.25 mg).
 extern "C" int sentai_power_arm_motion(int mg) {
-    if (sentai_imu_init() != 0) return -1;
+    // Stop background tap polling task cleanly BEFORE reconfiguring LIS2DUX12 wake-up (HAL-H1).
+    if (sentai_imu_tap_stop() != 0) return -3;
+    if (!imu_lock(500u)) return -4;
+    if (imu_init_locked() != 0) {
+        imu_unlock();
+        return -1;
+    }
     int thr = (mg < 500) ? (mg / 8) : ((mg * 64 / 2000) * 4);
     if (mg < 500) { if (thr < 1) thr = 1; if (thr > 63) thr = 63; }
     else          { if (thr < 64) thr = 64; if (thr > 252) thr = 252; }
     g_imu.DisableEvents();
-    if (!g_imu.SetInt2WakeUpThreshold((uint8_t)thr, true, true, true)) return -2;
+    if (!g_imu.SetInt2WakeUpThreshold((uint8_t)thr, true, true, true)) {
+        imu_unlock();
+        return -2;
+    }
     vTaskDelay(pdMS_TO_TICKS(100));
     g_imu.ClearWakeUpInterrupt();           // drop whatever latched while it was being set up
+    imu_unlock();
     return 0;
 }
 // 1 = the IMU has a latched wake-up event, 0 = none, -1 = no answer.  Raw read (no init / reset).
@@ -1035,12 +1254,23 @@ extern "C" int sentai_power_motion_latched(void) {
 }
 // Sound: T5838 Always-Active-Detection mode A (analog, lowest power); WAKE -> Q1 -> WAKEUP pin.
 extern "C" int sentai_power_arm_sound(int db) {
-    static coralmicro::T5838Aad aad;
     sentai_mic_stop();                       // PDM must be stopped before the AAD mode set
-    if (!aad.Init()) return -1;
+    if (!g_t5838_aad.Init()) {
+        g_t5838_aad.RestorePdmClk();
+        return -1;
+    }
     if (db < 60) db = 60;
     if (db > 95) db = 95;
     const coralmicro::T5838AadAConf conf = {coralmicro::kT5838AadALpf4_4kHz,
         static_cast<coralmicro::T5838AadAThr>(((db - 60) / 5) * 2)};
-    return aad.AadAModeSet(conf) ? 0 : -2;
+    if (!g_t5838_aad.AadAModeSet(conf)) {
+        g_t5838_aad.RestorePdmClk();
+        return -2;
+    }
+    return 0;
+}
+// Restore T5838 PDMCLK pad back to MIC_CLK when power_off() is refused or dry-run (HAL-H1).
+extern "C" void sentai_power_restore_pdm_clk(void) {
+    (void)g_t5838_aad.AadModeDisable();
+    g_t5838_aad.RestorePdmClk();
 }

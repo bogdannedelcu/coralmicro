@@ -25,6 +25,17 @@
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_pdm.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_pdm_edma.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+// Initializes DMA0 global controller registers once per boot so multiple
+// independent channels (e.g. AudioDriver ch0 and pipeline memcpy ch31)
+// never clobber each other's ERQ bits via repeat EDMA_Init(DMA0) calls.
+void CoralMicroEdma0InitOnce(void);
+#ifdef __cplusplus
+}
+#endif
+
 namespace coralmicro {
 
 // Audio sample rates that can be handled by the audio driver.
