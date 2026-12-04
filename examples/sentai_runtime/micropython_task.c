@@ -548,7 +548,8 @@ static void micropython_repl_task(void* param) {
     // power off, hardware fault), we log the error code and continue —
     // USB-side REPL stays fully functional, only the radio surface is
     // missing.  Embeded.md §F: degraded mode > silent failure.
-    if (!sentai_usb_drive_get()) {
+    extern int sentai_sleep_restore_pending(void);
+    if (!sentai_usb_drive_get() && !sentai_sleep_restore_pending()) {
         extern int sentai_crazy_init(uint32_t baudrate);
         int crc = sentai_crazy_init(576000);  /* CF deck UART baud */
         if (crc == 0) {
@@ -557,13 +558,19 @@ static void micropython_repl_task(void* param) {
             printf("[boot] crazy bridge auto-init failed: %d "
                    "(USB REPL still up; radio degraded)\r\n", crc);
         }
+    } else if (sentai_sleep_restore_pending()) {
+        printf("[boot] sleep wakeup: UART2 owner deferred to Wave-2 restore\r\n");
     } else {
         printf("[boot] storage mode: crazy bridge auto-init skipped\r\n");
     }
 
     // EXP-s279: the SD card mounts in its own task now (~1.6 s); /main.py lives on the card, so wait
-    // for the mount before looking for it.
+    // for the mount (and Wave-2 sleep peripheral restore, if any) before looking for it.
     { extern int sentai_fs_boot_wait(uint32_t timeout_ms); (void)sentai_fs_boot_wait(25000u); }
+
+    // OP-S10-W27: expose wakeup-restored peripheral summary as global SLEEP_RESTORED
+    // in main.py / REPL namespace (also queryable via sentai.sys.sleep_restored()).
+    mp_embed_exec_str("SLEEP_RESTORED = sentai.sys.sleep_restored()");
 
     // Auto-run /main.py if it exists on the user partition
     // Protected by safe boot counter + timeout to prevent boot loops.

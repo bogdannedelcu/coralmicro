@@ -183,3 +183,5 @@ CODE,MODULE,NAME,DESCRIPTION,VERSION_ADDED,STATUS
 0x0F23,SYS,WAKE,This boot is a wake from power_off (info; val: 1 rtc 2 motion 3 sound 4 unknown),v1.9,ACTIVE
 0x0D39,LFX,CLEAN_UNMOUNT_FAIL,FxUserUnmountClean flush or close failed - volume left marked dirty (val=flush_status<<8 | close_status),v1.9,ACTIVE
 0x0D3A,LFX,CLEAN_BIT_IO,FAT32 clean-shutdown bit could not be read or written (val=1 at mount 2 at dismount) - the next mount recounts the FAT,v1.9,ACTIVE
+0x0F24,SYS,SLEEP_SAVE_FAIL,Persist-on-sleep snapshot write failed on microSD (val=stage: 1 unmounted 2 mkdir 3 write 4 sync 5 rename),v1.9,ACTIVE
+0x0F25,SYS,SLEEP_RESTORE_FAIL,Wakeup peripheral restore failed or snapshot corrupt (val=(subsys<<8)|code: 1 SD/CRC 2 cam 3 TPU 4 UART2 5 IMU 6 HTTP),v1.9,ACTIVE

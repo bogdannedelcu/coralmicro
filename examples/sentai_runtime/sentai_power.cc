@@ -18,6 +18,7 @@
 #include <cstdio>
 
 #include "examples/sentai_runtime/sentai_error.h"
+#include "examples/sentai_runtime/sentai_sleep_state.h"
 #include "libs/base/gpio.h"
 
 // Wake sources (modsentai_hal.cc): 0 = armed.
@@ -117,8 +118,9 @@ extern "C" void sentai_power_boot_snapshot(void) {
   (void)lpcr_update(SNVS_LPCR_LPTA_EN_MASK | SNVS_LPCR_LPWUI_EN_MASK, 0);
   if ((s_boot_gpr & kMagicMask) != kMagic) return;         // normal power-up / reset
   (void)lpgpr0_write(0u);
-  const uint32_t armed = s_boot_gpr & 0xFFu;
+  const uint32_t armed = s_boot_gpr & 0x07u;               // kArmRtc|kArmMotion|kArmSound
   if (armed == 0) return;                                  // only the boot-ok marker: an ordinary reset
+  sentai_sleep_boot_latch(s_boot_gpr);                     // one-shot persist-on-sleep restore flag/hint
   if ((armed & kArmRtc) && now_s >= alarm_s) {
     s_reason = "rtc"; s_t_alarm = alarm_s << 15;
     SERR_LOG(SERR_SYS_WAKE, 1);
@@ -232,7 +234,7 @@ bool quiesce_snvs_pins(void) {
 // Returns a negative code (and logs SERR_SYS_PWR_ARM_FAIL) when it refuses.  On success it does
 // not return: either the rails drop, or - wake already pending, or the PMIC did not switch off
 // within kOffConfirmMs (SERR_SYS_PWR_STILL_ON) - the chip is reset and boots as from a wake.
-extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry) {
+extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry, int persist) {
   uint32_t armed = 0;
   int rc = arm_sensors(motion_mg, sound_db, &armed);
   if (rc == 0 && wake_s == 0 && armed == 0) return kPwrNothingArmed;
@@ -255,6 +257,7 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
     return rc;
   }
   if (dry) {
+    if (persist) (void)sentai_sleep_save_before_poweroff(/*dry=*/1);
     printf("[POWER] dry run: LPCR 0x%08lX LPSR 0x%08lX LPTAR %lu now %lu armed 0x%lX WAKEUP pin %lu\r\n",
            (unsigned long)SNVS->LPCR, (unsigned long)SNVS->LPSR, (unsigned long)SNVS->LPTAR,
            (unsigned long)srtc_now_s(), (unsigned long)armed, (unsigned long)(GPIO13->PSR & kWakeupPinMask));
@@ -263,8 +266,11 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
 
   // ---- point of no return: from here the function ends in a power-off or in a reset ----
   SERR_LOG(SERR_SYS_PWR_OFF, armed);
-  (void)lpgpr0_write(kMagic | kFastBoot | armed);
   (void)sentai_detection_stop();   // status not needed: stopped or never started, both are fine here
+  // OP-S10-W27: persist live peripheral config to microSD (write-on-change) BEFORE
+  // dismounting the card, and pack the 12-bit fast camera hint into LPGPR0.
+  const uint32_t sleep_hint = persist ? sentai_sleep_save_before_poweroff(/*dry=*/0) : 0u;
+  (void)lpgpr0_write(kMagic | kFastBoot | armed | sleep_hint);
   sentai_fs_prepare_poweroff();    // boot log flushed, card dismounted and marked clean
   const bool pins_ok = quiesce_snvs_pins();
   vTaskDelay(pdMS_TO_TICKS(300));  // console drains, SNVS_00 pad settles

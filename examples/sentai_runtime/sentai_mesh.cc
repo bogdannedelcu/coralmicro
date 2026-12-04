@@ -280,8 +280,16 @@ static void mesh_rx_task(void* param) {
 
 // ===================== Public API =====================
 
+static volatile uint32_t g_mesh_baudrate = 0;
+
+extern "C" uint32_t sentai_mesh_get_baudrate(void) {
+    return g_mesh_running ? g_mesh_baudrate : 0u;
+}
+
 extern "C" int sentai_mesh_init(uint32_t baudrate) {
     if (g_mesh_running) return 0;  // already running
+
+    g_mesh_baudrate = (baudrate > 0) ? baudrate : 115200u;
 
     // Set baudrate if non-default
     if (baudrate != 115200 && baudrate > 0) {

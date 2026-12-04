@@ -67,6 +67,27 @@ extern "C" void sentai_tpu_desc_cache_invalidate(void);
 // s240: remember the last-loaded model path so the TPU wedge-recovery
 // (sentai_tpu_recover) can re-upload the same model after a power-cycle.
 static char g_current_model_path[160] = {0};
+// OP-S10-W27: remember auxiliary slot paths (slots 1..kNumTpuSlots-1) for
+// persist-on-sleep restore and idempotent load_slot().
+static char g_slot_model_path[coralmicro::kNumTpuSlots][160] = {{0}};
+
+extern "C" int sentai_tpu_slot_is_ready(int slot) {
+  if (slot < 0 || slot >= coralmicro::kNumTpuSlots) return 0;
+  if (slot == 0) return (coralmicro::g_tpu_ready && coralmicro::g_interpreter) ? 1 : 0;
+  return (coralmicro::g_slot_ready[slot] && coralmicro::g_slot_interp[slot]) ? 1 : 0;
+}
+
+extern "C" int sentai_tpu_get_slot_path(int slot, char* out, int max_len) {
+  if (!out || max_len <= 0 || slot < 0 || slot >= coralmicro::kNumTpuSlots) return 0;
+  const char* src = (slot == 0) ? g_current_model_path : g_slot_model_path[slot];
+  if (!src || src[0] == '\0') {
+    out[0] = '\0';
+    return 0;
+  }
+  strncpy(out, src, (size_t)(max_len - 1));
+  out[max_len - 1] = '\0';
+  return (int)strlen(out);
+}
 
 // s240/YUV420: set to 1 by the loader when the model has >=2 inputs (dual-input
 // YUV420 = UV + Y).  Read by detection_task.cc's PrepTask/InferTask.
@@ -99,6 +120,14 @@ extern "C" int sentai_load_model(const char* path) {
   if (sentai_detection_is_running() && !g_sentai_tpu_reload_from_pipeline) {
     printf("ERROR: stop detection pipeline before loading a new model\r\n");
     return -10;
+  }
+  // OP-S10-W27: idempotent no-op when the exact model is already loaded and
+  // healthy (e.g. restored in C by Wave-2 wakeup before main.py runs).
+  if (coralmicro::g_tpu_ready && coralmicro::g_interpreter &&
+      !g_sentai_tpu_desync_pending && !g_sentai_tpu_in_recover &&
+      !g_sentai_tpu_reload_from_pipeline &&
+      path && path[0] != '\0' && strcmp(path, g_current_model_path) == 0) {
+    return 0;
   }
   // W24-T9: a model switch on a desynchronised Edge TPU wedges it (s257
   // model_switch_stress: the SAME model kept running after a single
@@ -292,6 +321,10 @@ extern "C" int sentai_tpu_set_mode(int m) {
     case 1:  mode = coralmicro::PerformanceMode::kMedium; break;
     case 2:  mode = coralmicro::PerformanceMode::kHigh;   break;
     default: mode = coralmicro::PerformanceMode::kMax;    break;
+  }
+  // OP-S10-W27: idempotent no-op if Edge TPU is already open at this clock.
+  if (coralmicro::g_tpu_context && coralmicro::g_tpu_mode == mode) {
+    return 0;
   }
   if (coralmicro::g_interpreter) {
     coralmicro::g_tpu_ready = false;
@@ -604,9 +637,21 @@ extern "C" int sentai_load_model_slot(int slot, const char* path) {
       coralmicro::g_slot_interp[0]     = coralmicro::g_interpreter;
       coralmicro::g_slot_model_data[0] = coralmicro::g_model_data;
       coralmicro::g_slot_ready[0]      = coralmicro::g_tpu_ready;
+      if (path) {
+        strncpy(g_slot_model_path[0], path, sizeof(g_slot_model_path[0]) - 1);
+        g_slot_model_path[0][sizeof(g_slot_model_path[0]) - 1] = '\0';
+      }
     }
     return rc;
   }
+
+  // OP-S10-W27: idempotent no-op if slot already holds this exact model.
+  if (coralmicro::g_slot_ready[slot] && coralmicro::g_slot_interp[slot] &&
+      !g_sentai_tpu_desync_pending &&
+      path && path[0] != '\0' && strcmp(path, g_slot_model_path[slot]) == 0) {
+    return 0;
+  }
+  g_slot_model_path[slot][0] = '\0';
 
   // Slot N (N >= 1): heap-allocate the arena on first use, then run a
   // fresh load that uses g_slot_* state instead of the legacy globals.
@@ -724,6 +769,10 @@ extern "C" int sentai_load_model_slot(int slot, const char* path) {
                          / 1024),
          coralmicro::kSlotArenaSize / 1024);
 
+  if (path) {
+    strncpy(g_slot_model_path[slot], path, sizeof(g_slot_model_path[slot]) - 1);
+    g_slot_model_path[slot][sizeof(g_slot_model_path[slot]) - 1] = '\0';
+  }
   coralmicro::g_slot_ready[slot] = true;
   return 0;
 }

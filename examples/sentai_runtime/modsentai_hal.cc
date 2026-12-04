@@ -40,8 +40,15 @@ extern "C" {
 
 extern "C" {
 
+static volatile int g_sentai_led_state = 0;
+
 void sentai_led_set(int on) {
+    g_sentai_led_state = on ? 1 : 0;
     coralmicro::LedSet(coralmicro::Led::kUser, on != 0);
+}
+
+int sentai_led_get(void) {
+    return g_sentai_led_state;
 }
 
 void sentai_sleep_ms(uint32_t ms) {
@@ -273,11 +280,19 @@ int sentai_uart_serial_available(void) {
 
 #define LPUART6_CLOCK_FREQ  24000000U
 
+static volatile uint32_t g_sentai_uart_baudrate = 115200U;
+
+uint32_t sentai_uart_get_baudrate(void) {
+    return g_sentai_uart_baudrate;
+}
+
 void sentai_uart_set_baudrate(uint32_t baudrate) {
+    if (baudrate > 0) g_sentai_uart_baudrate = baudrate;
     LPUART_SetBaudRate(LPUART6, baudrate, LPUART6_CLOCK_FREQ);
 }
 
 void sentai_uart_restore_baudrate(void) {
+    g_sentai_uart_baudrate = 115200U;
     LPUART_SetBaudRate(LPUART6, 115200U, LPUART6_CLOCK_FREQ);
 }
 
@@ -503,6 +518,10 @@ static void sentai_imu_event_task(void* p) {
     coralmicro::LedSet(coralmicro::Led::kUser, false);
     s_imu_ev_task = nullptr;
     vTaskDelete(nullptr);
+}
+
+int sentai_imu_tap_is_running(void) {
+    return s_imu_ev_task != nullptr ? 1 : 0;
 }
 
 int sentai_imu_tap_start(void) {

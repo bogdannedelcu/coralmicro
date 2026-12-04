@@ -279,6 +279,8 @@ extern "C" {
 #define SERR_SYS_PWR_ARM_FAIL   (SERR_MOD_SYS | 0x21)   // power_off refused, nothing torn down (val: 2 IMU, 3 mic, 4 SRTC alarm, 5 WAKEUP pin already low, 6 LPCR write did not synchronise)
 #define SERR_SYS_PWR_STILL_ON   (SERR_MOD_SYS | 0x22)   // Board still running after the power-off request; controlled reset follows (val=SNVS LPCR)
 #define SERR_SYS_WAKE           (SERR_MOD_SYS | 0x23)   // This boot is a wake from power_off (info; val: 1 rtc, 2 motion, 3 sound, 4 unknown)
+#define SERR_SYS_SLEEP_SAVE_FAIL    (SERR_MOD_SYS | 0x24) // Persist-on-sleep snapshot write failed on microSD (val=stage: 1 unmounted, 2 mkdir, 3 write, 4 sync, 5 rename)
+#define SERR_SYS_SLEEP_RESTORE_FAIL (SERR_MOD_SYS | 0x25) // Wakeup peripheral restore failed or snapshot corrupt (val=(subsys<<8)|code: 1 SD/CRC, 2 cam, 3 TPU, 4 UART2, 5 IMU, 6 HTTP)
 #define SERR_SYS_RECOVERY_MODE  (SERR_MOD_SYS | 0xF0)   // Recovery mode entered (val=attempts)
 #define SERR_SYS_STACK_OVF      (SERR_MOD_SYS | 0xF1)   // Stack overflow
 #define SERR_SYS_MALLOC_FAIL    (SERR_MOD_SYS | 0xF2)   // Malloc failed

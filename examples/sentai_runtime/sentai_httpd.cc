@@ -343,10 +343,15 @@ class SentaiHttpServer : public coralmicro::HttpServer {
 
 }  // namespace
 
+static bool g_httpd_started = false;
+
+extern "C" int sentai_httpd_is_started(void) {
+  return g_httpd_started ? 1 : 0;
+}
+
 extern "C" void sentai_httpd_start(void) {
-  static bool started = false;
-  if (started) return;
-  started = true;
+  if (g_httpd_started) return;
+  g_httpd_started = true;
 
   // LFS task must be started before we can serve GET requests.
   sentai_fs_task_start();

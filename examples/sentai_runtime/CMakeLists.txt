@@ -269,6 +269,7 @@ add_executable_m7(sentai_runtime
     sentai_explore.cc
     modsentai_hal.cc
     sentai_power.cc              # EXP-s279: sentai.sys.power_off (SNVS deep power-down, SRTC wake)
+    sentai_sleep_state.cc        # OP-S10-W27: persist-on-sleep peripheral snapshot & two-wave wakeup restore
     sentai_sdcard_glue.cc        # sentai.sdcard — C shim over libs/sdcard (USDHC1 microSD)
     sentai_mesh.cc
     sentai_link.cc

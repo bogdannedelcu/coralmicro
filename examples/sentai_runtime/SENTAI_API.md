@@ -587,6 +587,37 @@ really updates `/default.elf` on a board that cannot boot from flash.
 Volatile 32-bit write.  **Bring-up diagnostic only** (pad / GPIO polarity
 checks): a wrong address can crash or hang the running image.  ARM only.
 
+### `sentai.sys.power_off(wake_s=10, motion_mg=0, sound_db=0, dry=0, persist=1)` → int
+Enters SNVS deep power-down (PMIC rails off, ~0.03 W). Does not return on
+success; returns a negative error code before any teardown if refused.
+- `wake_s`: SRTC alarm delay in seconds (max 86400; `0` = motion/sound only
+  with a 3600 s liveness bound).
+- `motion_mg`: IMU wake-up threshold in mg (`0` = off).
+- `sound_db`: microphone AAD threshold 60..95 dB SPL (`0` = off).
+- `dry=1`: arm sources and print SNVS + persist preview without cutting rails.
+- `persist=1` (default): snapshots active hardware peripherals (camera geometry/
+  fps/yuv/packed420/flip/genlock/ratio/active_cam, Edge TPU clock + all 3 model
+  slots, mutually exclusive UART2 owner `crazy`/`link`/`mesh`/`uart`, IMU tap,
+  USB HTTP, LED, verbose) to microSD `/sys/sleep_state.bin` (CRC32, atomic
+  write-on-change — 0 SD writes when unchanged; system SPI NAND stays 100%
+  read-only) plus a 12-bit fast camera hint in `SNVS->LPGPR[0]`. On sleep wake,
+  C automatically restores peripherals in two waves (Wave 1 camera init at ~263 ms
+  overlapped with TPU DFU; Wave 2 remaining peripherals + TPU slots after SD
+  mount) and matching init calls from `/main.py` become 0 ms idempotent no-ops.
+  `persist=0` (and cold boot / `sys.reset()` / recovery / storage mode) wakes
+  with a clean peripheral slate. Active actuators (`servo.*`, `crazy.fly`) and
+  active loops (`pipeline.start`, `mic.start`) are never auto-started.
+
+### `sentai.sys.sleep_restored()` → dict (also exposed as global `SLEEP_RESTORED`)
+Returns what C automatically restored on this wakeup (`active`, `source`,
+`crc_ok`, `camera`, `tpu`, `tpu_slots`, `tpu_mode`, `imu_tap`, `uart_owner`,
+`usb_ip`, `led`, `verbose`, `restore_ms`). On cold boot / `sys.reset()` /
+`persist=0`, `active` is `False`. Also injected as global `SLEEP_RESTORED`
+before `/main.py` runs.
+
+### `sentai.sys.sleep_state()` → dict or None / `sentai.sys.sleep_state_clear()` → bool
+Inspects or deletes the CRC-verified `/sys/sleep_state.bin` snapshot on microSD.
+
 ---
 
 ## sentai.camera — Camera

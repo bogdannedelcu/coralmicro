@@ -145,17 +145,21 @@ static mp_obj_t mod_sentai_sys_poke32(mp_obj_t addr_obj, mp_obj_t val_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mod_sentai_sys_poke32_obj, mod_sentai_sys_poke32);
 
-// sentai.sys.power_off(wake_s=10, motion_mg=0, sound_db=0, dry=0) -> int.  SNVS deep power-down
-// (PMIC rails off, ~0.03 W at the USB input); the wake is a cold boot from flash.  Wake sources, any
-// combination: wake_s = SRTC alarm in seconds, motion_mg = IMU wake-up threshold in mg (0 = off),
-// sound_db = microphone AAD threshold 60..95 dB SPL (0 = off).  wake_s = 0 means "motion / sound
-// only"; the board then still wakes after 1 h, so it can never stay off for good.
+// sentai.sys.power_off(wake_s=10, motion_mg=0, sound_db=0, dry=0, persist=1) -> int.
+// SNVS deep power-down (PMIC rails off, ~0.03 W at the USB input); the wake is a cold boot from
+// flash.  Wake sources, any combination: wake_s = SRTC alarm in seconds, motion_mg = IMU wake-up
+// threshold in mg (0 = off), sound_db = microphone AAD threshold 60..95 dB SPL (0 = off).
+// wake_s = 0 means "motion / sound only"; the board then still wakes after 1 h, so it can never
+// stay off for good.  persist=1 (default) snapshots active hardware peripherals to microSD
+// (/sys/sleep_state.bin, write-on-change) + SNVS LPGPR0 fast camera hint so C restores them
+// automatically on wakeup; persist=0 wakes with a clean peripheral slate.
 // Does not return when it powers off.  Negative = refused, nothing changed (also logged as
 // E:0F21): -1 nothing armed, -2 IMU, -3 microphone, -4 SRTC alarm, -5 WAKEUP pin already low,
 // -6 SNVS register write did not synchronise.
-// dry=1: arm the sources, print the SNVS state on the console and return 0 without powering off.
+// dry=1: arm the sources, print the SNVS + persist state and return 0 without powering off.
 #ifndef SENTAI_PLATFORM_SIM
-extern int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry);
+#include "sentai_sleep_state.h"
+extern int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry, int persist);
 extern const char *sentai_wake_reason(void);
 #endif
 static mp_obj_t mod_sentai_sys_power_off(size_t n_args, const mp_obj_t *args) {
@@ -167,10 +171,122 @@ static mp_obj_t mod_sentai_sys_power_off(size_t n_args, const mp_obj_t *args) {
     int mg = n_args > 1 ? mp_obj_get_int(args[1]) : 0;
     int db = n_args > 2 ? mp_obj_get_int(args[2]) : 0;
     int dry = n_args > 3 ? mp_obj_get_int(args[3]) : 0;
-    return mp_obj_new_int(sentai_power_off(s, mg, db, dry));
+    int persist = n_args > 4 ? (mp_obj_is_true(args[4]) ? 1 : 0) : 1;
+    return mp_obj_new_int(sentai_power_off(s, mg, db, dry, persist));
 #endif
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_sys_power_off_obj, 0, 4, mod_sentai_sys_power_off);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_sys_power_off_obj, 0, 5, mod_sentai_sys_power_off);
+
+// Helper to store a C-string key into a MicroPython dict (avoids extra QSTR churn).
+static void sys_dict_set(mp_obj_t d, const char* key, mp_obj_t val) {
+    mp_obj_dict_store(d, mp_obj_new_str(key, strlen(key)), val);
+}
+
+// sentai.sys.sleep_restored() -> dict
+// Reports which hardware peripherals were automatically restored in C on this wakeup.
+// On cold boot / sys.reset() / persist=0: active=False, all flags False.
+static mp_obj_t mod_sentai_sys_sleep_restored(void) {
+    mp_obj_t d = mp_obj_new_dict(12);
+#ifdef SENTAI_PLATFORM_SIM
+    sys_dict_set(d, "active", mp_const_false);
+    sys_dict_set(d, "source", mp_obj_new_str("none", 4));
+    sys_dict_set(d, "crc_ok", mp_const_false);
+    sys_dict_set(d, "camera", mp_const_false);
+    sys_dict_set(d, "tpu", mp_const_false);
+    sys_dict_set(d, "tpu_slots", mp_obj_new_int(0));
+    sys_dict_set(d, "tpu_mode", mp_obj_new_int(3));
+    sys_dict_set(d, "imu_tap", mp_const_false);
+    sys_dict_set(d, "uart_owner", mp_obj_new_str("none", 4));
+    sys_dict_set(d, "usb_ip", mp_const_false);
+    sys_dict_set(d, "led", mp_const_false);
+    sys_dict_set(d, "verbose", mp_const_false);
+    sys_dict_set(d, "restore_ms", mp_obj_new_int(0));
+#else
+    sentai_sleep_restored_t r;
+    sentai_sleep_get_restored(&r);
+    const char* src = "none";
+    if (r.from_lp && r.from_sd) src = "lp+sd";
+    else if (r.from_lp) src = "lp";
+    else if (r.from_sd) src = "sd";
+    const char* uo = sentai_sleep_uart_owner_name(r.uart_owner);
+    sys_dict_set(d, "active", mp_obj_new_bool(r.active != 0));
+    sys_dict_set(d, "source", mp_obj_new_str(src, strlen(src)));
+    sys_dict_set(d, "crc_ok", mp_obj_new_bool(r.crc_ok != 0));
+    sys_dict_set(d, "camera", mp_obj_new_bool(r.camera_ok != 0));
+    sys_dict_set(d, "tpu", mp_obj_new_bool(r.tpu_slots_mask != 0));
+    sys_dict_set(d, "tpu_slots", mp_obj_new_int(r.tpu_slots_mask));
+    sys_dict_set(d, "tpu_mode", mp_obj_new_int(r.tpu_mode));
+    sys_dict_set(d, "imu_tap", mp_obj_new_bool(r.imu_tap_ok != 0));
+    sys_dict_set(d, "uart_owner", mp_obj_new_str(uo, strlen(uo)));
+    sys_dict_set(d, "usb_ip", mp_obj_new_bool(r.usb_ip_ok != 0));
+    sys_dict_set(d, "led", mp_obj_new_bool(r.led_on != 0));
+    sys_dict_set(d, "verbose", mp_obj_new_bool(r.verbose != 0));
+    sys_dict_set(d, "restore_ms", mp_obj_new_int_from_uint(r.restore_ms));
+#endif
+    return d;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sys_sleep_restored_obj, mod_sentai_sys_sleep_restored);
+
+// sentai.sys.sleep_state() -> dict or None
+// Reads and CRC-verifies /sys/sleep_state.bin from microSD (diagnostic inspection).
+static mp_obj_t mod_sentai_sys_sleep_state(void) {
+#ifdef SENTAI_PLATFORM_SIM
+    return mp_const_none;
+#else
+    sentai_sleep_state_t st;
+    if (!sentai_sleep_read_persisted(&st)) return mp_const_none;
+    mp_obj_t d = mp_obj_new_dict(16);
+    sys_dict_set(d, "version", mp_obj_new_int(st.version));
+    sys_dict_set(d, "crc32", mp_obj_new_int_from_uint(st.crc32));
+    sys_dict_set(d, "cam_init", mp_obj_new_bool(st.cam_initialized != 0));
+    sys_dict_set(d, "cam_hw", mp_obj_new_tuple(2, (mp_obj_t[]){
+        mp_obj_new_int(st.cam_hw_w), mp_obj_new_int(st.cam_hw_h) }));
+    sys_dict_set(d, "cam_out", mp_obj_new_tuple(2, (mp_obj_t[]){
+        mp_obj_new_int(st.cam_out_w), mp_obj_new_int(st.cam_out_h) }));
+    sys_dict_set(d, "cam_fps", mp_obj_new_int(st.cam_fps));
+    sys_dict_set(d, "cam_streaming", mp_obj_new_bool(st.cam_streaming != 0));
+    sys_dict_set(d, "cam_yuv", mp_obj_new_bool(st.cam_yuv_mode != 0));
+    sys_dict_set(d, "cam_packed420", mp_obj_new_bool(st.cam_packed420 != 0));
+    sys_dict_set(d, "cam_flip", mp_obj_new_tuple(2, (mp_obj_t[]){
+        mp_obj_new_int(st.cam_hflip), mp_obj_new_int(st.cam_vflip) }));
+    sys_dict_set(d, "cam_genlock", mp_obj_new_int(st.cam_genlock_auto));
+    sys_dict_set(d, "cam_active", mp_obj_new_int(st.cam_active_id));
+    sys_dict_set(d, "cam_ratio", mp_obj_new_tuple(2, (mp_obj_t[]){
+        mp_obj_new_int(st.cam_ratio_a), mp_obj_new_int(st.cam_ratio_b) }));
+    sys_dict_set(d, "tpu_mode", mp_obj_new_int(st.tpu_mode));
+    sys_dict_set(d, "tpu_slots_mask", mp_obj_new_int(st.tpu_slots_mask));
+    mp_obj_t slots = mp_obj_new_list(0, NULL);
+    for (int i = 0; i < SENTAI_SLEEP_TPU_SLOTS; ++i) {
+        if ((st.tpu_slots_mask & (1u << i)) && st.tpu_slot_path[i][0]) {
+            size_t len = strnlen(st.tpu_slot_path[i], SENTAI_SLEEP_PATH_MAX);
+            mp_obj_list_append(slots, mp_obj_new_str(st.tpu_slot_path[i], len));
+        } else {
+            mp_obj_list_append(slots, mp_const_none);
+        }
+    }
+    sys_dict_set(d, "tpu_slots", slots);
+    const char* uo = sentai_sleep_uart_owner_name(st.uart_owner);
+    sys_dict_set(d, "uart_owner", mp_obj_new_str(uo, strlen(uo)));
+    sys_dict_set(d, "uart_baud", mp_obj_new_int_from_uint(st.uart_baudrate));
+    sys_dict_set(d, "imu_tap", mp_obj_new_bool(st.imu_tap_active != 0));
+    sys_dict_set(d, "usb_ip", mp_obj_new_bool(st.usb_httpd_active != 0));
+    sys_dict_set(d, "led", mp_obj_new_bool(st.io_led_on != 0));
+    sys_dict_set(d, "verbose", mp_obj_new_bool(st.sys_verbose != 0));
+    return d;
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sys_sleep_state_obj, mod_sentai_sys_sleep_state);
+
+// sentai.sys.sleep_state_clear() -> bool
+// Deletes /sys/sleep_state.bin from microSD and clears the in-RAM cache.
+static mp_obj_t mod_sentai_sys_sleep_state_clear(void) {
+#ifdef SENTAI_PLATFORM_SIM
+    return mp_const_true;
+#else
+    return mp_obj_new_bool(sentai_sleep_clear_persisted() != 0);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sys_sleep_state_clear_obj, mod_sentai_sys_sleep_state_clear);
 
 // sentai.sys.wake_reason() -> str: "rtc", "motion", "sound" (woken from power_off by that source),
 // "unknown" (woken, source not identified) or "power" (ordinary power-up or reset).
@@ -259,6 +375,9 @@ static const mp_rom_map_elem_t sentai_sys_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_wake_info),      MP_ROM_PTR(&mod_sentai_sys_wake_info_obj) },
     { MP_ROM_QSTR(MP_QSTR_boot_stamps),    MP_ROM_PTR(&mod_sentai_sys_boot_stamps_obj) },
     { MP_ROM_QSTR(MP_QSTR_fs_wait),        MP_ROM_PTR(&mod_sentai_sys_fs_wait_obj) },
+    { MP_ROM_QSTR(MP_QSTR_sleep_restored),    MP_ROM_PTR(&mod_sentai_sys_sleep_restored_obj) },
+    { MP_ROM_QSTR(MP_QSTR_sleep_state),       MP_ROM_PTR(&mod_sentai_sys_sleep_state_obj) },
+    { MP_ROM_QSTR(MP_QSTR_sleep_state_clear), MP_ROM_PTR(&mod_sentai_sys_sleep_state_clear_obj) },
 };
 static MP_DEFINE_CONST_DICT(sentai_sys_globals, sentai_sys_globals_table);
 static const mp_obj_module_t sentai_sys_module = {

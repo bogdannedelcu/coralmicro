@@ -38,6 +38,7 @@ extern "C" size_t FxUserReadFile(const char* path, uint8_t* buf, size_t size);
 #include "libs/base/ipc_m7.h"
 #include "libs/base/led.h"
 #include "examples/sentai_runtime/flow_shared.h"
+#include "examples/sentai_runtime/sentai_sleep_state.h"
 #include "libs/base/reset.h"
 #include "libs/camera/camera.h"
 #include "libs/pmic/pmic.h"
@@ -1210,6 +1211,8 @@ void logf(const char* fmt, ...) {
   va_end(args);
 }
 
+volatile int g_sentai_tpu_open_done = 0;
+
 void Main() {
   logf("SentAI MicroPython Runtime\r\n");
 
@@ -1240,6 +1243,7 @@ void Main() {
   } else {
     logf("Edge TPU opened (mode %d)\r\n", static_cast<int>(tpu_mode));
   }
+  g_sentai_tpu_open_done = 1;
 
   // Park this task forever - model loading happens from Python
   vTaskSuspend(NULL);
@@ -1247,6 +1251,23 @@ void Main() {
 
 }  // namespace
 }  // namespace coralmicro
+
+extern "C" int sentai_tpu_wait_open_done(uint32_t timeout_ms) {
+  for (uint32_t waited = 0; !coralmicro::g_sentai_tpu_open_done && waited < timeout_ms; waited += 5u) {
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+  return coralmicro::g_sentai_tpu_open_done;
+}
+
+extern "C" int sentai_tpu_get_mode(void) {
+  switch (coralmicro::g_tpu_mode) {
+    case coralmicro::PerformanceMode::kLow:    return 0;
+    case coralmicro::PerformanceMode::kMedium: return 1;
+    case coralmicro::PerformanceMode::kHigh:   return 2;
+    case coralmicro::PerformanceMode::kMax:
+    default:                                   return 3;
+  }
+}
 
 // Enter RECOVERY MODE: minimal USB + REPL only, no application code.
 // Called when boot_attempts >= 3 (consecutive crash/hang loop detected).
@@ -1549,6 +1570,12 @@ extern "C" void app_main(void* param) {
     sentai_health_periph(PERIPH_IMU, sentai_imu_init() == 0 ? 1 : 0);
     sentai_boot_stamp(7);   // IMU probed
     sentai_health_led_start();
+    // OP-S10-W27: Wave-2 sleep wakeup restore (SD snapshot -> cam regs/switch/ratio,
+    // UART2 owner, IMU tap, USB HTTP, LED, verbose, TPU clock + all model slots).
+    // Runs before g_sentai_fs_boot_done = 1 so peripherals are ready before /main.py.
+    if (sentai_sleep_restore_pending() && !sentai_is_recovery_mode()) {
+      sentai_sleep_run_wave2();
+    }
   }
   };
   if (sentai_storage_mode_active()) {
@@ -1617,6 +1644,12 @@ extern "C" void app_main(void* param) {
     for (;;) {
       vTaskDelay(pdMS_TO_TICKS(1000));
     }
+  }
+
+  // OP-S10-W27: Wave-1 wakeup restore (from SNVS->LPGPR[0] hint) launches
+  // camera init immediately at ~263 ms in parallel with Edge TPU DFU and SD mount.
+  if (sentai_sleep_restore_pending() && !sentai_is_recovery_mode()) {
+    sentai_sleep_start_wave1();
   }
 
   sentai_boot_stamp(5);   // before the REPL task
@@ -3288,8 +3321,11 @@ extern "C" int sentai_cam_set_res(int w, int h) {
 // camera is initialised (the receiver cannot be re-initialised; sys.reset()).
 // Returns 0, -1 bad geometry, -2 camera already initialised.
 extern "C" int sentai_cam_set_hw(int w, int h) {
+  sentai_sleep_wait_camera(5000u);
   if (!((w == 640 && h == 480) || (w == 1280 && h == 960))) return -1;
-  if (g_cam_initialized) return -2;
+  if (g_cam_initialized) {
+    return (g_runtime_cam_w == (uint32_t)w && g_runtime_cam_h == (uint32_t)h) ? 0 : -2;
+  }
   g_runtime_cam_w = (uint32_t)w;
   g_runtime_cam_h = (uint32_t)h;
   g_cam_width = w;
@@ -3770,9 +3806,11 @@ extern "C" void sentai_cam_chase_stats(uint32_t* out3) {
 volatile int g_sentai_cam_packed420 = 0;
 extern "C" int sentai_camera_set_csi_mode(uint32_t bus, uint32_t cr18_or, uint32_t cr20_or, uint32_t wdiv);
 extern "C" int sentai_cam_set_packed420(int on) {
-  if (g_cam_initialized) return -2;
-  g_sentai_cam_packed420 = on ? 1 : 0;
-  return sentai_camera_set_csi_mode(24u, 0u, 0u, on ? 2u : 1u);
+  sentai_sleep_wait_camera(5000u);
+  const int want = on ? 1 : 0;
+  if (g_cam_initialized) return (g_sentai_cam_packed420 == want) ? 0 : -2;
+  g_sentai_cam_packed420 = want;
+  return sentai_camera_set_csi_mode(24u, 0u, 0u, want ? 2u : 1u);
 }
 extern "C" int sentai_cam_get_packed420(void) { return g_sentai_cam_packed420; }
 
@@ -4531,8 +4569,19 @@ extern "C" void sentai_cam_genlock_stats(int32_t* phase_us, uint32_t* valid,
   if (drift) *drift = g_cam_phase_drift_cnt;
 }
 
+static volatile int g_cam_last_streaming = 1;
+static volatile int g_cam_last_hflip     = 0;
+static volatile int g_cam_last_vflip     = 1;
+
+extern "C" void sentai_cam_get_init_params(int* streaming, int* hflip, int* vflip) {
+  if (streaming) *streaming = g_cam_last_streaming;
+  if (hflip)     *hflip     = g_cam_last_hflip;
+  if (vflip)     *vflip     = g_cam_last_vflip;
+}
+
 extern "C" __attribute__((section(".sdram_text"))) int sentai_cam_init_full(
     int streaming, int fps, int hflip, int vflip) {
+  sentai_sleep_wait_camera(5000u);
   /* Validate fps against the patched fsl_ov5640.c VGA table. */
   if (fps != 15 && fps != 30 && fps != 45 && fps != 60 && fps != 90 &&
       fps != 22 /* SXGA only: the 22.6 fps PLL-672 row (legacy 4 B/px capture) */) {
@@ -4576,6 +4625,9 @@ extern "C" __attribute__((section(".sdram_text"))) int sentai_cam_init_full(
     return -2;
   }
   g_cam_initialized = true;
+  g_cam_last_streaming = streaming ? 1 : 0;
+  g_cam_last_hflip = hflip;
+  g_cam_last_vflip = vflip;
   {
     const uint8_t dm = cam->DetectedMask();
     // Apply optional orientation override only on detected sensors; end with
@@ -5536,6 +5588,7 @@ extern "C" int sentai_cam_apply_regs_file(int cam_id, const char* path) {
 }
 // Called at the end of camera init for every detected connector.
 static void cam_apply_module_regs(coralmicro::CameraTask* cam) {
+  if (!FxUserIsMounted()) return;   // Wave-1 wakeup runs before SD mount; Wave 2 reapplies
   for (int c = 0; c < 2; ++c) {
     if (!(cam->DetectedMask() & (1u << c))) continue;
     char path[20];
@@ -5549,6 +5602,11 @@ static void cam_apply_module_regs(coralmicro::CameraTask* cam) {
       printf("[cam] cam%d: register set %s NOT applied (%d)\r\n", c, path, rc);
     }
   }
+}
+
+extern "C" void sentai_cam_reapply_module_regs(void) {
+  if (!g_cam_initialized) return;
+  cam_apply_module_regs(coralmicro::CameraTask::GetSingleton());
 }
 
 // ───────────────────────────────────────────────────────────────────

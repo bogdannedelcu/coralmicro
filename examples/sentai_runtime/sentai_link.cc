@@ -40,6 +40,7 @@ extern uint32_t sentai_mesh_my_node_num(void);
 
 // ===================== Module state =====================
 static volatile int      g_link_running = 0;
+static volatile uint32_t g_link_baudrate = 0;
 static volatile int      g_link_debug = 0;  // 0=off, 1=summary, 2=hex
 static TaskHandle_t      g_link_rx_task = nullptr;
 static QueueHandle_t     g_link_rx_queue = nullptr;
@@ -169,6 +170,7 @@ static void link_rx_task(void* param) {
 extern "C" int sentai_link_init(uint32_t baudrate, uint8_t sysid, uint8_t compid) {
     if (g_link_running) return 0;  // already running
 
+    g_link_baudrate = (baudrate > 0) ? baudrate : 115200u;
     g_link_sysid = sysid;
     g_link_compid = compid;
 
@@ -229,6 +231,13 @@ extern "C" int sentai_link_stop(void) {
 
 extern "C" int sentai_link_is_running(void) {
     return g_link_running;
+}
+
+extern "C" void sentai_link_get_params(uint32_t* baud, uint8_t* sysid, uint8_t* compid, int* debug) {
+    if (baud)   *baud   = g_link_baudrate;
+    if (sysid)  *sysid  = g_link_sysid;
+    if (compid) *compid = g_link_compid;
+    if (debug)  *debug  = g_link_debug;
 }
 
 extern "C" int sentai_link_available(void) {

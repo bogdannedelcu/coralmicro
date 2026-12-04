@@ -2,11 +2,16 @@
 // This file is #include'd from modsentai.c — do NOT compile separately.
 
 // sentai.uart.open(baudrate=38400) -> bool
+extern uint32_t sentai_uart_get_baudrate(void);
 static mp_obj_t mod_sentai_uart_serial_open(size_t n_args, const mp_obj_t *args) {
     int baudrate = (n_args > 0) ? mp_obj_get_int(args[0]) : 38400;
     if (sentai_console_get_target() != 0) {
         mp_raise_msg(&mp_type_OSError,
             MP_ERROR_TEXT("REPL must be on USB: call sentai.console('usb')"));
+    }
+    if (sentai_uart_serial_is_open() &&
+        (uint32_t)(baudrate > 0 ? baudrate : 115200) == sentai_uart_get_baudrate()) {
+        return mp_const_true;
     }
     if (baudrate != 115200 && baudrate > 0) {
         sentai_uart_set_baudrate((uint32_t)baudrate);

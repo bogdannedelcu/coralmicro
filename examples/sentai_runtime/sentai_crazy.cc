@@ -108,6 +108,7 @@ extern void sentai_uart_restore_baudrate(void);
 
 // ===================== Module State =====================
 static volatile int      g_crazy_running = 0;
+static volatile uint32_t g_crazy_baudrate = 0;
 static volatile int      g_crazy_debug   = 0;   // 0=off, 1=summary, 2=hex
 static TaskHandle_t      g_crazy_rx_task = nullptr;
 static SemaphoreHandle_t g_crazy_tx_mutex = nullptr;  // serializes UART writes
@@ -1082,8 +1083,16 @@ static int cpx_send_system(uint8_t subcmd, uint8_t value) {
 
 // ===================== Public API: Init / Stop =====================
 
+extern "C" uint32_t sentai_crazy_get_baudrate(void) {
+    return g_crazy_running ? g_crazy_baudrate : 0u;
+}
+
 extern "C" int sentai_crazy_init(uint32_t baudrate) {
-    // If already running, do a full stop+reinit (resync UART)
+    // Idempotent no-op if already running at the same baudrate (OP-S10-W27).
+    if (g_crazy_running && baudrate == g_crazy_baudrate) {
+        return 0;
+    }
+    // If already running at a different baudrate, do a full stop+reinit (resync UART).
     if (g_crazy_running) {
         printf("[crazy] re-init: stopping first...\r\n");
         sentai_crazy_stop();
@@ -1094,6 +1103,7 @@ extern "C" int sentai_crazy_init(uint32_t baudrate) {
     if (baudrate != 115200 && baudrate > 0) {
         sentai_uart_set_baudrate(baudrate);
     }
+    g_crazy_baudrate = (baudrate > 0) ? baudrate : 115200u;
 
     // Open UART
     if (!sentai_uart_serial_open()) {
