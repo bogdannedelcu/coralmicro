@@ -155,6 +155,31 @@ Still to look at: the loader (550 ms) and main() before app_main (233 ms); the 3
 Not yet examined: the FlexSPI NAND read mode / clock behind the 3 MB/s, how the 115 ms of
 `BOARD_InitHardware` splits, and what the 40 ms before the scheduler does.
 
+### Boot complete at 407 ms (build 1824, `boot_timeline_b1824.log`, ms after loader start)
+
+| at | step | what | was (1817) |
+|---:|---:|---|---:|
+| 2 | 2 | loader: LittleFS mounted | 9 |
+| 4 | 2 | loader: no USB on a fast boot | 52 |
+| 161 | 157 | loader: ELF read, NAND on four data lines (self-tested against the single-line read) | 460 |
+| 194 | 33 | loader: ELF segments copied | 30 |
+| 310 | 115 | main(): BOARD_InitHardware = clocks 34 + zeroing 17.2 MB of `.sdram_bss` 79 | 115 |
+| 323 | 13 | main(): LittleFS mounted again | 19 |
+| 330 | 7 | main(): USB device + host (5 ms delay instead of 50) | 56 |
+| 375 | 45 | main(): I2C, camera / PMIC task init, scheduler start | 40 |
+| 407 | 32 | app_main to boot complete (IMU probe 30) | 32 |
+| 485 | 78 | SD mounted (own task) | 77 |
+
+What is in the zeroed 16.5 MB (nm): `s_buf` 4.0 MB, `tensor_arena` 2.0, `g_draw_rgb` 1.17, MicroPython
+`gc_heap` 1.0, `g_resp_buf` 1.0, `g_post_buf` 1.0, `s_jpeg_rgb_buf` 0.88, `s_buf_tpu_rgb` 0.88, ... 246
+symbols.  Most are scratch buffers; none has been moved out of the zeroed region yet.
+
+Not done: FlexSPI1 clock still 24 MHz (JEDEC ID of the NAND not read); the build is `-Os
+-fno-builtin` with newlib-nano, so memcpy/memset are the small byte-loop versions (segment copy
+1.4 MB in 33 ms, zeroing 218 MB/s); clocks are initialised twice (loader and application).
+Safety: the fast-boot path has no USB; WDOG1 (20 s) is armed there, and it did bring the board back
+on its own in the one case it was needed (1823).
+
 ## iter1–3: SNVS deep power-down (L3) — did not stay off (cause found later, see RESULT)
 
 Same register sequence as `examples/camera_streaming_http` `shutdown_system()`: SRTC on, LPTAR = now+N,
