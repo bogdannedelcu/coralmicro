@@ -200,28 +200,36 @@ bool PmicTask::Write(uint16_t reg, uint8_t val) {
   transfer.subaddressSize = 2;
   transfer.data           = payload;
   transfer.dataSize       = sizeof(payload);
-  if (!Transfer(&transfer)) return false;
+  // MCP16701 requires a dummy read after every write.  Retry once if the
+  // dummy read does not match what we wrote (handles one-transaction pipeline
+  // desync seen on MCP16701 volatile CFG1 writes).
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (!Transfer(&transfer)) return false;
 
-  // MCP16701 requires a dummy read after every write.
-  // Read both the data byte and its CRC byte.
-  uint8_t dummy[2] = {0x00, 0x00};
-  lpi2c_master_transfer_t dummy_xfer;
-  dummy_xfer.flags          = kLPI2C_TransferDefaultFlag;
-  dummy_xfer.slaveAddress   = kPmicAddress;
-  dummy_xfer.direction      = kLPI2C_Read;
-  dummy_xfer.subaddress     = subaddr;
-  dummy_xfer.subaddressSize = 2;
-  dummy_xfer.data           = dummy;
-  dummy_xfer.dataSize       = sizeof(dummy);
-  bool ret = Transfer(&dummy_xfer);
+    vTaskDelay(pdMS_TO_TICKS(2));
 
-  if (dummy[0] != payload[0]) {
-    printf("[PMIC] Dummy read mismatch after Write reg=0x%03X data=0x%02X "
-           "got=0x%02X\r\n",
-           reg, payload[0], dummy[0]);
+    uint8_t dummy[2] = {0x00, 0x00};
+    lpi2c_master_transfer_t dummy_xfer;
+    dummy_xfer.flags          = kLPI2C_TransferDefaultFlag;
+    dummy_xfer.slaveAddress   = kPmicAddress;
+    dummy_xfer.direction      = kLPI2C_Read;
+    dummy_xfer.subaddress     = subaddr;
+    dummy_xfer.subaddressSize = 2;
+    dummy_xfer.data           = dummy;
+    dummy_xfer.dataSize       = sizeof(dummy);
+    if (!Transfer(&dummy_xfer)) return false;
+
+    if (dummy[0] == payload[0]) {
+      return true;
+    }
+    if (attempt == 1) {
+      printf("[PMIC] Dummy read mismatch after Write reg=0x%03X data=0x%02X "
+             "got=0x%02X (crc=0x%02X)\r\n",
+             reg, payload[0], dummy[0], dummy[1]);
+    }
   }
 
-  return ret;
+  return false;
 }
   
 bool PmicTask::Transfer(lpi2c_master_transfer_t* transfer) {
@@ -275,17 +283,25 @@ void PmicTask::HandleStatusDump() {
   printf("[PMIC] B5:F=%02X S=%02X  B6:F=%02X S=%02X  B7:F=%02X S=%02X  B8:F=%02X S=%02X\r\n",
          bf[4], bs[4], bf[5], bs[5], bf[6], bs[6], bf[7], bs[7]);
 
-  // LDO 1-4 status
+  // LDO 1-4 status + volatile/NVM CFG1
   // Fault bits: FAULT[7] ILIM[5]
   // State bits: POK[5] SSDONE[2] ENS[0]
-  uint8_t lf[4], ls[4];
+  uint8_t lf[4], ls[4], lcfg[4], lnvm[4];
+  static constexpr uint16_t kLdoCfgRegs[4] = {
+      PmicRegisters::kLdo1Cfg1, PmicRegisters::kLdo2Cfg1,
+      PmicRegisters::kLdo3Cfg1, PmicRegisters::kLdo4Cfg1,
+  };
   for (int i = 0; i < 4; ++i) {
-    lf[i] = 0; ls[i] = 0;
+    lf[i] = 0; ls[i] = 0; lcfg[i] = 0; lnvm[i] = 0;
     Read(static_cast<uint16_t>(PmicRegisters::kStsL1F + i * 2), &lf[i]);
     Read(static_cast<uint16_t>(PmicRegisters::kStsL1S + i * 2), &ls[i]);
+    Read(kLdoCfgRegs[i], &lcfg[i]);
+    Read(static_cast<uint16_t>(kLdoCfgRegs[i] - 0x200U), &lnvm[i]);
   }
-  printf("[PMIC] L1:F=%02X S=%02X  L2:F=%02X S=%02X  L3:F=%02X S=%02X  L4:F=%02X S=%02X\r\n",
-         lf[0], ls[0], lf[1], ls[1], lf[2], ls[2], lf[3], ls[3]);
+  printf("[PMIC] L1:F=%02X S=%02X(C=%02X/%02X)  L2:F=%02X S=%02X(C=%02X/%02X)  "
+         "L3:F=%02X S=%02X(C=%02X/%02X)  L4:F=%02X S=%02X(C=%02X/%02X)\r\n",
+         lf[0], ls[0], lcfg[0], lnvm[0], lf[1], ls[1], lcfg[1], lnvm[1],
+         lf[2], ls[2], lcfg[2], lnvm[2], lf[3], ls[3], lcfg[3], lnvm[3]);
 
   // LDO Controller status and Watchdog
   uint8_t lcf = 0, lcs = 0, wdcnt = 0;
@@ -325,17 +341,23 @@ void PmicTask::HandleRailRequest(const pmic::RailRequest& rail) {
   // from camera power sequencing.  A PMIC that does not answer is a
   // degraded board, not a reason to reboot it (2026-10-31 audit, W23-T8):
   // report once per call and leave the rail as it is.
-  if (reg == PmicRegisters::kUnknown || !Read(reg, &val)) {
+  // Read the immutable NVM template (reg - 0x200) rather than the volatile
+  // copy so any corrupted bits in volatile CFG1 self-heal back to factory
+  // defaults, and skip the write if volatile already matches the target.
+  uint8_t nvm_val = 0;
+  if (reg == PmicRegisters::kUnknown ||
+      !Read(static_cast<uint16_t>(reg - 0x200U), &nvm_val) ||
+      !Read(reg, &val)) {
     printf("[pmic] rail %d: read failed, rail left unchanged\r\n",
            static_cast<int>(rail.rail));
     return;
   }
-  if (rail.enable) {
-    val |= 1;
-  } else {
-    val &= ~1;
+  const uint8_t target = rail.enable ? static_cast<uint8_t>(nvm_val | 1U)
+                                     : static_cast<uint8_t>(nvm_val & ~1U);
+  if (val == target) {
+    return;
   }
-  if (!Write(reg, val)) {
+  if (!Write(reg, target)) {
     printf("[pmic] rail %d: write failed, rail left unchanged\r\n",
            static_cast<int>(rail.rail));
   }

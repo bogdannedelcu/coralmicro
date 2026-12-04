@@ -48,7 +48,11 @@ void I2cInit(I2cConfig& config, bool controller) {
   NVIC_SetPriority(static_cast<IRQn_Type>(config.interrupt), 3);
   config.controller = controller;
   if (controller) {
+    const uint32_t saved_baud = config.controller_config.baudRate_Hz;
     LPI2C_MasterGetDefaultConfig(&config.controller_config);
+    if (saved_baud != 0U) {
+      config.controller_config.baudRate_Hz = saved_baud;
+    }
     // Bound every transfer: a slave that clock-stretches forever (or a lost
     // LPI2C IRQ) otherwise parks LPI2C_RTOS_Transfer at portMAX_DELAY
     // (2026-10-30 audit M3).  Hardware limit ~43 ms at 24 MHz; 20 ms.
@@ -67,14 +71,16 @@ I2cConfig I2cGetDefaultConfig(I2c bus) {
       config.sda = {IOMUXC_GPIO_AD_33_LPI2C1_SDA};
       config.scl = {IOMUXC_GPIO_AD_32_LPI2C1_SCL};
       config.interrupt = LPI2C1_IRQn;
-      config.clk_freq = CLOCK_GetFreqFromObs(CCM_OBS_LPI2C1_CLK_ROOT);
+      // Avoid CLOCK_GetFreqFromObs() (~31 ms hardware frequency counter wait);
+      // CLOCK_GetRootClockFreq() returns the configured root clock immediately.
+      config.clk_freq = CLOCK_GetRootClockFreq(kCLOCK_Root_Lpi2c1);
       break;
     case I2c::kI2c6:
       config.base = LPI2C6;
       config.sda = {IOMUXC_GPIO_LPSR_06_LPI2C6_SDA};
       config.scl = {IOMUXC_GPIO_LPSR_07_LPI2C6_SCL};
       config.interrupt = LPI2C6_IRQn;
-      config.clk_freq = CLOCK_GetFreqFromObs(CCM_OBS_LPI2C6_CLK_ROOT);
+      config.clk_freq = CLOCK_GetRootClockFreq(kCLOCK_Root_Lpi2c6);
       break;
     default:
       CHECK(false);

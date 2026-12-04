@@ -159,3 +159,28 @@ and it attaches twice per bring-up (DFU device, then the runtime device).
 
 **What:** an `#ifndef` around the define, nothing else.  The value used by SentAI is set in
 `third_party/modified/nxp/rt1176-sdk/usb_host_config.h`.
+
+### `0012-sd-polling-busy-bound.patch`
+
+**Why (audit C6, 2026-12-04, EXP-s279):** `SD_PollingCardStatusBusy()` in
+`middleware/sdmmc/sd/fsl_sd.c` only decrements `statusTimeoutUs` in the `else` branch (when DAT0 is
+held low).  On microSD card bounce, vibration dropout, or brown-out with DAT0 high, `SD_SendCardStatus`
+returns a CMD13 transfer error or `kStatus_SDMMC_CardStatusBusy` without ever advancing the timeout,
+spinning forever while holding `card->lock` and `g_fx_mutex`.  In addition, `SDMMC_OSADelayUs(125U)`
+rounds up to 1000 us under FreeRTOS, so an unguarded subtraction can underflow `uint32_t`.
+
+**What:** guards `timeoutMs * 1000U` against `uint32_t` overflow, breaks immediately on any CMD13
+return other than `kStatus_SDMMC_CardStatusBusy`, and advances `statusTimeoutUs` on both DAT0-high
+and DAT0-low branches with underflow clamping.  Normal idle-card hot path returns on the first CMD13
+with zero added delay.
+
+### `0013-flexspi-nand-wait-busy-timeout.patch`
+
+**Why (audit C6, 2026-12-04, EXP-s279):** `flexspi_nand_wait_bus_busy()` in
+`components/flash/nand/flexspi/fsl_flexspi_nand_flash.c` polls the SPI NAND status register in an
+unbounded `do { ... } while (isBusy);` loop.  A stuck status bit or bus glitch during `BOARD_InitNAND()`
+(before WDOG1 is armed) or runtime NAND I/O hangs indefinitely.
+
+**What:** adds a bounded poll ceiling (`FLEXSPI_NAND_WAIT_BUSY_MAX_POLLS = 100000U`, ~100-250 ms at
+24-50 MHz SPI, >10x worst-case `tBERS` block erase) and returns `kStatus_Timeout` if the NAND stays
+busy past the bound.  Touches lines 47-85 only, cleanly disjoint from patch `0010`.

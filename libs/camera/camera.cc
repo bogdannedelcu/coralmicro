@@ -585,23 +585,66 @@ bool CameraTask::Write(uint16_t reg, uint8_t val) {
 }
 
 bool CameraTask::Write(uint16_t reg, const uint8_t *val, int size) {
-  lpi2c_master_transfer_t transfer;
-  transfer.flags = kLPI2C_TransferDefaultFlag;
-  transfer.slaveAddress = kCameraAddress;
-  transfer.direction = kLPI2C_Write;
-  transfer.subaddress = static_cast<uint16_t>(reg);
-  transfer.subaddressSize = sizeof(reg);
-  transfer.data = (void *)val;
-  transfer.dataSize = size;
+  lpi2c_master_transfer_t transfer1{};
+  transfer1.flags = kLPI2C_TransferDefaultFlag;
+  transfer1.slaveAddress = kCameraAddress;
+  transfer1.direction = kLPI2C_Write;
+  transfer1.subaddress = static_cast<uint16_t>(reg);
+  transfer1.subaddressSize = sizeof(reg);
+  transfer1.data = (void *)val;
+  transfer1.dataSize = size;
 
   // Write to every detected camera; success requires each of them to ACK
-  // (2026-10-30 audit M2: the old code returned bus-1 status only, so a
-  // half-programmed cam1 looked like a successful init).
+  // (2026-10-30 audit M2).  When both cameras are present, drive LPI2C1 and
+  // LPI2C6 concurrently: they are independent hardware buses, so this halves
+  // OV5640_Init SCCB time at rock-solid 100 kHz and aligns 0x3008=0x02 start
+  // edges between cam0 and cam1 to within a few microseconds.
   const uint8_t mask = detected_mask_ ? detected_mask_ : 0x3u;
-  status_t status1 = (mask & 1u) ? LPI2C_RTOS_Transfer(i2c_handle_, &transfer)
-                                 : kStatus_Success;
-  status_t status2 = (mask & 2u) ? LPI2C_RTOS_Transfer(i2c_handle2_, &transfer)
-                                 : kStatus_Success;
+  const bool do1 = (mask & 1u) && (i2c_handle_ != nullptr);
+  const bool do2 = (mask & 2u) && (i2c_handle2_ != nullptr);
+
+  status_t status1 = kStatus_Success;
+  status_t status2 = kStatus_Success;
+
+  if (do1 && do2) {
+    lpi2c_master_transfer_t transfer2 = transfer1;
+    // Consistent lock order (handle1 then handle2) prevents deadlock.
+    if (LPI2C_RTOS_Lock(i2c_handle_) != pdTRUE) {
+      status1 = kStatus_LPI2C_Busy;
+    } else if (LPI2C_RTOS_Lock(i2c_handle2_) != pdTRUE) {
+      (void)LPI2C_RTOS_Unlock(i2c_handle_);
+      status2 = kStatus_LPI2C_Busy;
+    } else {
+      status1 = LPI2C_MasterTransferNonBlocking(
+          i2c_handle_->base, &i2c_handle_->drv_handle, &transfer1);
+      status2 = LPI2C_MasterTransferNonBlocking(
+          i2c_handle2_->base, &i2c_handle2_->drv_handle, &transfer2);
+
+      const TickType_t kTimeout = pdMS_TO_TICKS(50);
+      if (status1 == kStatus_Success) {
+        if (xSemaphoreTake(i2c_handle_->semaphore, kTimeout) == pdTRUE) {
+          status1 = i2c_handle_->async_status;
+        } else {
+          LPI2C_MasterTransferAbort(i2c_handle_->base, &i2c_handle_->drv_handle);
+          status1 = kStatus_LPI2C_Timeout;
+        }
+      }
+      if (status2 == kStatus_Success) {
+        if (xSemaphoreTake(i2c_handle2_->semaphore, kTimeout) == pdTRUE) {
+          status2 = i2c_handle2_->async_status;
+        } else {
+          LPI2C_MasterTransferAbort(i2c_handle2_->base, &i2c_handle2_->drv_handle);
+          status2 = kStatus_LPI2C_Timeout;
+        }
+      }
+
+      (void)LPI2C_RTOS_Unlock(i2c_handle2_);
+      (void)LPI2C_RTOS_Unlock(i2c_handle_);
+    }
+  } else {
+    if (do1) status1 = LPI2C_RTOS_Transfer(i2c_handle_, &transfer1);
+    if (do2) status2 = LPI2C_RTOS_Transfer(i2c_handle2_, &transfer1);
+  }
 
   DBG_OUTPUT("Tx|0x%04X=0x%02X|(s1: %ld)(s2:%ld)\n", reg, val[0], status1, status2);
   if (status1 != kStatus_Success || status2 != kStatus_Success) {
@@ -628,7 +671,10 @@ bool CameraTask::WriteToCam(int cam_id, uint16_t reg, uint8_t val) {
   transfer.dataSize = 1;
 
   status_t status = LPI2C_RTOS_Transfer(handle, &transfer);
-  printf("[CAM%d] W 0x%04X=0x%02X (%ld)\r\n", cam_id, reg, val, status);
+  if (status != kStatus_Success) {
+    printf("[CAM%d] W 0x%04X=0x%02X FAIL (%ld)\r\n", cam_id, reg, val,
+           (long)status);
+  }
   return status == kStatus_Success;
 }
 
@@ -978,13 +1024,6 @@ camera::EnableResponse CameraTask::HandleEnableRequest(const CameraMode& mode) {
   // BOARD_InitCamera re-armed every framebuffer: nothing is held any more.
   frames_held_ = 0;
 
-  for(int n=0; n<10; n++)
-  {
-    uint8_t val;
-    Read(0x3008, &val);
-    vTaskDelay(pdMS_TO_TICKS(10));
-  }
-
   BOARD_PxpConfig();
 
   // Leave 0x3820 / 0x3821 at whatever the NXP OV5640 init driver
@@ -1014,14 +1053,11 @@ camera::EnableResponse CameraTask::HandleEnableRequest(const CameraMode& mode) {
   resp.success = (status == kStatus_Success);
 
   if (status == kStatus_Success) {
-    /* Self-measure true sensor fps over 1 s — grounded on
-     * g_camera_sensor_frames (fb1_done OR fb2_done in CSI ISR).
-     * Lets us catch silent fps regressions without REPL probing. */
-    uint32_t s0 = g_camera_sensor_frames;
-    vTaskDelay(pdMS_TO_TICKS(1000));
-    uint32_t s1 = g_camera_sensor_frames;
-    printf("[CAM] sensor_fps=%lu (1 s sample, target=%d)\r\n",
-           (unsigned long)(s1 - s0), DEMO_CAMERA_FRAME_RATE);
+    // Removed blocking 1000 ms fps-sampling delay from init hot path;
+    // CSI liveness is monitored continuously by CombinedWatchdogTask and
+    // queryable via sentai.camera.sensor_frames().
+    printf("[CAM] streaming started (target=%d fps)\r\n",
+           DEMO_CAMERA_FRAME_RATE);
   }
 
   return resp;
@@ -1097,15 +1133,15 @@ camera::PowerResponse CameraTask::HandlePowerRequest(
 
 
   if (power.enable) {
+    // Release both OV5640 sensors in parallel per datasheet power-up timing
+    // (t2 >= 1 ms PWDN->RESET, t3 >= 20 ms RESET->SCCB ready).
     coralmicro::GpioSet((coralmicro::Gpio) Gpio::kCamMux, 0);
     coralmicro::GpioSet((coralmicro::Gpio) Gpio::kCamPwrDn, 0);
-    vTaskDelay(pdMS_TO_TICKS(2));
-    coralmicro::GpioSet((coralmicro::Gpio) Gpio::kCamReset, 1);
-    vTaskDelay(pdMS_TO_TICKS(40));
     coralmicro::GpioSet((coralmicro::Gpio) Gpio::kCamPwrDn2, 0);
     vTaskDelay(pdMS_TO_TICKS(2));
+    coralmicro::GpioSet((coralmicro::Gpio) Gpio::kCamReset, 1);
     coralmicro::GpioSet((coralmicro::Gpio) Gpio::kCamReset2, 1);
-    vTaskDelay(pdMS_TO_TICKS(40));
+    vTaskDelay(pdMS_TO_TICKS(20));
     // Set MUX on front camera by default
     coralmicro::GpioSet((coralmicro::Gpio) Gpio::kCamMux, MUX_FRONT_CAMERA);
     // Per-bus, status-checked detect (2026-10-30 audit M1).  The legacy
@@ -1115,18 +1151,19 @@ camera::PowerResponse CameraTask::HandlePowerRequest(
     detected_mask_ = (cam0_ok ? 1u : 0u) | (cam1_ok ? 2u : 0u);
     printf("%s: cam0 (bus 1): %s, cam1 (bus 2): %s\n", __func__,
            cam0_ok ? "OK" : "NO ANSWER", cam1_ok ? "OK" : "NO ANSWER");
+    if (detected_mask_ != 0x3u) {
+      PmicTask::GetSingleton()->DumpStatus();
+    }
     SERR_LOG(SERR_CAM_DETECT, detected_mask_);
     resp.success = (detected_mask_ != 0u);  // at least one sensor present
   } else {
-    // Power down: assert power-down and reset pins with same delays as enable
+    // Power down both sensors in parallel.
     coralmicro::GpioSet((coralmicro::Gpio)Gpio::kCamPwrDn, 1);
-    vTaskDelay(pdMS_TO_TICKS(2));
-    coralmicro::GpioSet((coralmicro::Gpio)Gpio::kCamReset, 0);
-    vTaskDelay(pdMS_TO_TICKS(40));
     coralmicro::GpioSet((coralmicro::Gpio)Gpio::kCamPwrDn2, 1);
     vTaskDelay(pdMS_TO_TICKS(2));
+    coralmicro::GpioSet((coralmicro::Gpio)Gpio::kCamReset, 0);
     coralmicro::GpioSet((coralmicro::Gpio)Gpio::kCamReset2, 0);
-    vTaskDelay(pdMS_TO_TICKS(40));
+    vTaskDelay(pdMS_TO_TICKS(20));
   }
 
   return resp;

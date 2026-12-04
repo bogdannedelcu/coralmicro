@@ -353,6 +353,48 @@ void BOARD_BootClockRUN(void)
     {
     }
 
+    /* OP-S10-W27-T6: if elf_loader already ran BOARD_BootClockRUN() and all 5
+     * PLLs are still locked at their exact target configuration with M7 on
+     * ARM_PLL, skip the 24 MHz down-shift + PLL re-lock (~34 ms saved).  Module
+     * clock roots below are still re-applied unconditionally. */
+#if __CORTEX_M == 7
+    const bool plls_already_locked =
+        ((ANADIG_OSC->OSC_24M_CTRL & ANADIG_OSC_OSC_24M_CTRL_OSC_24M_STABLE_MASK) != 0UL) &&
+        (CLOCK_GetRootClockMux(kCLOCK_Root_M7) == (uint32_t)kCLOCK_M7_ClockRoot_MuxArmPllOut) &&
+        ((ANADIG_PLL->ARM_PLL_CTRL &
+          (ANADIG_PLL_ARM_PLL_CTRL_ARM_PLL_STABLE_MASK |
+           ANADIG_PLL_ARM_PLL_CTRL_ENABLE_CLK_MASK |
+           ANADIG_PLL_ARM_PLL_CTRL_DIV_SELECT_MASK |
+           ANADIG_PLL_ARM_PLL_CTRL_POST_DIV_SEL_MASK)) ==
+         (ANADIG_PLL_ARM_PLL_CTRL_ARM_PLL_STABLE_MASK |
+          ANADIG_PLL_ARM_PLL_CTRL_ENABLE_CLK_MASK |
+          ANADIG_PLL_ARM_PLL_CTRL_DIV_SELECT(armPllConfig_BOARD_BootClockRUN.loopDivider) |
+          ANADIG_PLL_ARM_PLL_CTRL_POST_DIV_SEL(armPllConfig_BOARD_BootClockRUN.postDivider))) &&
+        ((ANADIG_PLL->SYS_PLL1_CTRL &
+          (ANADIG_PLL_SYS_PLL1_CTRL_SYS_PLL1_STABLE_MASK |
+           ANADIG_PLL_SYS_PLL1_CTRL_ENABLE_CLK_MASK)) ==
+         (ANADIG_PLL_SYS_PLL1_CTRL_SYS_PLL1_STABLE_MASK |
+          ANADIG_PLL_SYS_PLL1_CTRL_ENABLE_CLK_MASK)) &&
+        ((ANADIG_PLL->SYS_PLL2_CTRL &
+          (ANADIG_PLL_SYS_PLL2_CTRL_SYS_PLL2_STABLE_MASK |
+           ANADIG_PLL_SYS_PLL2_CTRL_ENABLE_CLK_MASK)) ==
+         (ANADIG_PLL_SYS_PLL2_CTRL_SYS_PLL2_STABLE_MASK |
+          ANADIG_PLL_SYS_PLL2_CTRL_ENABLE_CLK_MASK)) &&
+        ((ANADIG_PLL->SYS_PLL3_CTRL &
+          (ANADIG_PLL_SYS_PLL3_CTRL_SYS_PLL3_STABLE_MASK |
+           ANADIG_PLL_SYS_PLL3_CTRL_ENABLE_CLK_MASK)) ==
+         (ANADIG_PLL_SYS_PLL3_CTRL_SYS_PLL3_STABLE_MASK |
+          ANADIG_PLL_SYS_PLL3_CTRL_ENABLE_CLK_MASK)) &&
+        ((ANADIG_PLL->PLL_AUDIO_CTRL &
+          (ANADIG_PLL_PLL_AUDIO_CTRL_PLL_AUDIO_STABLE_MASK |
+           ANADIG_PLL_PLL_AUDIO_CTRL_ENABLE_CLK_MASK)) ==
+         (ANADIG_PLL_PLL_AUDIO_CTRL_PLL_AUDIO_STABLE_MASK |
+          ANADIG_PLL_PLL_AUDIO_CTRL_ENABLE_CLK_MASK));
+#else
+    const bool plls_already_locked = false;
+#endif
+
+    if (!plls_already_locked) {
     /* Swicth both core, M7 Systick and Bus_Lpsr to OscRC48MDiv2 first */
 #if __CORTEX_M == 7
     rootCfg.mux = kCLOCK_M7_ClockRoot_MuxOscRc48MDiv2;
@@ -420,6 +462,7 @@ void BOARD_BootClockRUN(void)
 
     /* DeInit Video Pll. */
     CLOCK_DeinitVideoPll();
+    }
 
     /* Module clock root configurations. */
     /* Configure M7 using ARM_PLL_CLK */

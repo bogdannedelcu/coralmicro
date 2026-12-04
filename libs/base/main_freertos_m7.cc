@@ -285,6 +285,12 @@ extern "C" int sentai_storage_mode_active(void) {
   return g_sentai_storage_mode ? 1 : 0;
 }
 
+// Health query (audit C1): 1 if system NAND LittleFS mounted cleanly at boot,
+// 0 if running in degraded mode after mount retries failed without auto-format.
+extern "C" int sentai_lfs_is_mounted(void) {
+  return coralmicro::LfsIsMounted() ? 1 : 0;
+}
+
 // Captured at boot for diagnostic logging once boot_log is up.  We snapshot
 // the SRAM struct and several GPRs BEFORE clearing them, so the [boot-mode]
 // log line can show which mechanism(s) carried the magic across the reset.
@@ -426,8 +432,15 @@ extern "C" int real_main(int argc, char** argv, bool init_console_tx,
   }
   sentai_boot_progress_mark(0x02);
 
-  CHECK(coralmicro::LfsInit());
-  SENTAI_BOOT_STAMP(11);   // LittleFS (NAND) mounted
+  if (!coralmicro::LfsInit()) {
+    // Anti-brick (embeded.md §10 / audit C1): never CHECK() here.  The
+    // application is already running in RAM and the user filesystem lives on
+    // microSD; keep booting so USB CDC, REPL, and WDOG1 come up cleanly in
+    // degraded mode instead of bricking on a transient system NAND fault.
+    // Numeric code 0x0722 = SERR_FS_MOUNT_FAIL (pre-scheduler safe log).
+    printf("[boot] ERROR E:0722:0 LfsInit failed -- system NAND unmounted (degraded mode)\r\n");
+  }
+  SENTAI_BOOT_STAMP(11);   // LittleFS (NAND) init done
   sentai_boot_progress_mark(0x03);
   // 2026-10-30: the user filesystem lives on the microSD card (FileX over
   // fx_sd_driver).  Its mount — and, in storage mode, the raw block-layer
@@ -588,9 +601,7 @@ extern "C" int real_main(int argc, char** argv, bool init_console_tx,
   // path as I2C5/I2C6 above.
   g_i2c1_cam_config = coralmicro::I2cGetDefaultConfig(coralmicro::I2c::kI2c1);
   // Same source clock the I2C5/I2C6 inits use: LPI2C1_CLK_ROOT is
-  // OSC_RC_48M_DIV2 = 24 MHz (clock_config.c).  I2cGetDefaultConfig()
-  // derives it from the CCM observation mux, which is not guaranteed to be
-  // set up this early; a wrong value here means a wrong SCCB baud rate.
+  // OSC_RC_48M_DIV2 = 24 MHz (clock_config.c).
   g_i2c1_cam_config.clk_freq = CLOCK_GetFreq(kCLOCK_OscRc48MDiv2);
   if (!coralmicro::I2cInitController(g_i2c1_cam_config)) {
     printf("[i2c] LPI2C1 (camera 1) init FAILED\r\n");

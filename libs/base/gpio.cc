@@ -640,6 +640,21 @@ void GpioInit() {
 #if (__CORTEX_M == 4)
         break;  // Do not initialize tpu or ethernet gpios for the m4.
 #endif
+#if (__CORTEX_M == 7)
+        // OP-S10-W27-T6: if elf_loader already raised the Edge TPU rail/reset
+        // on fast_boot, preserve the HIGH output state instead of glitching it
+        // low and restarting the TPU Boot ROM.
+        if (i == Gpio::kEdgeTpuPmic || i == Gpio::kEdgeTpuReset) {
+          GPIO_Type* mod = PinNameToModule[i];
+          const uint32_t mask = 1U << PinNameToPin[i];
+          gpio_pin_config_t cfg = PinNameToConfig[i];
+          if ((mod->GDIR & mask) && (mod->DR & mask)) {
+            cfg.outputLogic = 1;
+          }
+          GPIO_PinInit(mod, PinNameToPin[i], &cfg);
+          break;
+        }
+#endif
       default:
         GPIO_PinInit(PinNameToModule[i], PinNameToPin[i], &PinNameToConfig[i]);
     }

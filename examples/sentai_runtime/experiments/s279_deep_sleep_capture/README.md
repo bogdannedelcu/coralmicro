@@ -247,6 +247,53 @@ boot complete 379 ms after the alarm.
 Still in the 298 ms: ELF read 115, segment copy 33, clocks 34, `.sdram_bss` zeroing 26, LittleFS 12,
 USB 6, I2C / task init before the scheduler 33, IMU probe 29.
 
+### Build 1854: 181 ms boot, 634 ms Edge TPU, 238 ms dual-camera init, field robustness (OP-S10-W27-T5/T6/T7)
+
+Four coordinated improvements verified on persistent flash on 58eb (`boot_timeline_b1854_reset.log`,
+`tpu_timeline.log`, real `sentai.sys.power_off(5)` RTC wake):
+
+1. **Edge TPU 8051 firmware 4-byte patch (`libs/tpu/apex_latest_single_ep_bin.c`, `edgetpu_dfu_task.cc`)**:
+   - Disassembled the Keil C51 8051 binary (`review_tpu_boot_agent.md`); `single_ep` (10,783 B) and
+     `multi_ep` (12,117 B) share identical boot code including a 300,000-iteration busy-wait loop
+     at `0x24CC` (`~1.40 ms / 1,000 iters`). Patched loop limit `0x000493E0` (300,000) → `0x00002710`
+     (10,000) preserving ~14 ms USB soft-disconnect pulse.
+   - Reconnect after DFU detach: **613 ms → 209 ms (−404 ms)**. Fixed post-DFU `kStatus_USB_TransferFailed`
+     (11) race when `class_handle() == nullptr` and reset DFU state cleanly on all transitions.
+   - Edge TPU usable: **1157 ms → 634 ms** after loader start (**716 ms** from RTC alarm).
+2. **Remaining MCU boot cuts (`OP-S10-W27-T6`)**:
+   - `libs/base/i2c.cc`: `CLOCK_GetFreqFromObs()` (~31.25 ms hardware frequency counter) → `CLOCK_GetRootClockFreq()` (**−32 ms**).
+   - `libs/nxp/rt1176-sdk/board_hardware.c` + `apps/elf_loader/elf_loader.cc`: 64-bit unrolled copy/zero
+     for ELF `PT_LOAD` segments (`33 ms → 1 ms`) and `.sdram_bss` (`26 ms → ~3 ms`).
+   - `libs/nxp/rt1176-sdk/clock_config.c`: skip redundant 24 MHz drop + 5× PLL re-lock when `elf_loader`
+     already locked all 5 PLLs at target (**−34 ms**; `BOARD_InitHardware` 85 → **27 ms**).
+   - `examples/sentai_runtime/sentai_runtime.cc`: moved `sentai_imu_init()` (~29 ms) into `fs_boot`.
+   - `apps/elf_loader/elf_loader.cc` + `libs/base/gpio.cc`: early TPU rail-on on `fast_boot` with HIGH preservation in `GpioInit()`.
+   - **Boot complete: 298 ms → 181 ms** after loader start (**263 ms** after RTC alarm).
+3. **Dual-camera init optimization (`libs/camera/camera.cc`, `sentai_runtime.cc`, `libs/pmic/pmic.cc`)**:
+   - Removed blocking 1,000 ms `sensor_fps` delay and dead 100 ms `0x3008` read loop in `HandleEnableRequest`.
+   - Parallelized `PwrDn`/`Reset` for both OV5640 sensors (`84 → 22 ms`) and silenced per-register `printf` on success in `WriteToCam`.
+   - Parallelized `CameraTask::Write()` across independent `LPI2C1` and `LPI2C6` buses at rock-solid 100 kHz
+     (bounded 50 ms waits): halves `OV5640_Init` SCCB time and aligns `0x3008=0x02` start edges to **−6..−8 µs**
+     native phase (0 genlock steps needed).
+   - Set default `g_cam_genlock_auto = 1` with safe-start `dirty_consecutive_n = 1` / `ratio_unit = 2`
+     (zero corrupted frames from frame 0; background phase monitor auto-promotes to 1:1 full-rate on first flips).
+   - Fixed `PmicTask::HandleRailRequest()` / `Write()` to template from immutable NVM (`reg - 0x200`) with
+     2 ms settle + 1 retry on dummy-read mismatch, and dump PMIC LDO1..4 status when a sensor fails to answer.
+   - **`sentai.camera.init(1, 30)` (both cameras + 218 colour regs): ~1,500–5,000 ms → 238 ms.**
+4. **Field-robustness audit fixes (`review_boot_path_agent.md`: C1–C6, M1–M2, M7, M10)**:
+   - **C1**: No auto-format in `LfsInit()`; 3× mount retry with 24 MHz 1-bit `BOARD_NandFallbackSafe()`, non-fatal `SERR_FS_MOUNT_FAIL` (`0x0722`).
+   - **C2**: Full ELF32 header/bounds/RAM-range validation before suspending USB; fault/OOM/stack-overflow reset handlers in `elf_loader`.
+   - **C3 / M10**: Bounded SRTC rollover-safe read (`srtc_now_s_checked`), 24 h max explicit sleep, post-write `LPTAR` verification, pre-TOP wake-pending check, bounded LP-domain `LPGPR0` sync.
+   - **C4**: Arm WDOG1 (20 s) before `BOARD_InitHardware` on flash boots (refreshed in `elfloader_recv`); remove 3 s delay and call `WDOG_Refresh` right after `WDOG_Init` in `CombinedWatchdogTask`; check `xTaskCreate`.
+   - **C5**: Shrink `elf_loader` `HEAP_SIZE` 16 → 13 MB (eliminates 2 MB overlap with `sentai_runtime` `m_sdram`); quiesce USB/SysTick/GPT2/NVIC, clean/disable D-Cache & I-Cache, switch PSP → MSP before jumping.
+   - **C6**: Retry `BOARD_InitSEMC()` 3× then reset on failure; SDK patches `0012-sd-polling-busy-bound.patch` and `0013-flexspi-nand-wait-busy-timeout.patch`.
+   - **M1 / M2**: SDRAM refresh 64 → 32 ms (>85 °C spec); FlexSPI1 NAND fast clock moved from uncalibrated `OSC_RC_400M/8` to crystal-locked `SYS_PLL3/10 = 48.0 MHz`.
+
+**Live RTC deep-sleep wake (`sentai.sys.power_off(5)`) → dual-camera detection (`c2f_thick`, 951 KB from SD) on build #1854:**
+- RTC alarm → `elf_loader` **82 ms** → jump **197 ms** → **`BOOT COMPLETE` 263 ms** → TPU usable **716 ms** → SD mounted **739 ms**.
+- `camera.init(1, 30)` **238 ms** → `tpu.load` **50 ms** → `cam0` capture+invoke+detect **119 ms** → `cam1` switch+capture+invoke+detect **45 ms**.
+- Total from RTC alarm to both cameras detected: **1.19 s sequential** (or **0.95 s** when `camera.init` overlaps TPU DFU).
+
 ## iter1–3: SNVS deep power-down (L3) — did not stay off (cause found later, see RESULT)
 
 Same register sequence as `examples/camera_streaming_http` `shutdown_system()`: SRTC on, LPTAR = now+N,

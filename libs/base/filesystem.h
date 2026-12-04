@@ -32,6 +32,7 @@ lfs_t* Lfs();
 
 // @cond Do not generate docs
 bool LfsInit(bool force_format = false);
+bool LfsIsMounted();
 // @endcond
 
 // Creates directory, similar to `mkdir -p <path>`.

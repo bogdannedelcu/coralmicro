@@ -21,6 +21,7 @@
 #include <cstring>
 #include <memory>
 
+#include "libs/nxp/rt1176-sdk/board_hardware.h"
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
 #include "third_party/freertos_kernel/include/semphr.h"
 #include "third_party/nxp/rt1176-sdk/components/flash/nand/fsl_nand_flash.h"
@@ -32,6 +33,7 @@ namespace {
 lfs_t g_lfs;
 lfs_config g_lfs_config;
 SemaphoreHandle_t g_lfs_mutex;
+bool g_lfs_mounted = false;
 
 constexpr int kPagesPerBlock = 64;
 constexpr int kFilesystemBaseBlock = 12;
@@ -111,7 +113,10 @@ int LfsUnlock(const struct lfs_config* c) {
 
 lfs_t* Lfs() { return &g_lfs; }
 
+bool LfsIsMounted() { return g_lfs_mounted; }
+
 bool LfsInit(bool force_format) {
+  g_lfs_mounted = false;
   if (g_lfs_mutex) vSemaphoreDelete(g_lfs_mutex);
 
   g_lfs_mutex = xSemaphoreCreateMutex();
@@ -139,22 +144,33 @@ bool LfsInit(bool force_format) {
     }
   }
 
-  int ret = lfs_mount(&g_lfs, &g_lfs_config);
-  if (ret < 0) {
-    // No filesystem detected, go ahead and format.
-    ret = lfs_format(&g_lfs, &g_lfs_config);
-    if (ret < 0) {
-      return false;
-    }
-
-    // Filesystem should exist now, mount up.
-    // If this fails, return an error.
+  // Never auto-format on mount failure (audit C1 / embeded.md §10): a single
+  // transient NAND read/ECC glitch would wipe /default.elf and brick the board.
+  // Retry boundedly, downgrading FlexSPI1 to 24 MHz single-line after the first
+  // failure, and return false into degraded mode on persistent failure.
+  constexpr int kMaxMountAttempts = 3;
+  constexpr uint32_t kMountRetryDelayUs = 10000U;  // 10 ms, pre-scheduler safe
+  int ret = LFS_ERR_IO;
+  for (int attempt = 0; attempt < kMaxMountAttempts; ++attempt) {
     ret = lfs_mount(&g_lfs, &g_lfs_config);
-    if (ret < 0) {
-      return false;
+    if (ret >= 0) {
+      g_lfs_mounted = true;
+      return true;
+    }
+    printf("[lfs] mount attempt %d/%d failed (err=%d)\r\n", attempt + 1,
+           kMaxMountAttempts, ret);
+    if (attempt == 0) {
+      printf("[lfs] downgrading FlexSPI1 NAND to 24 MHz single-line\r\n");
+      BOARD_NandFallbackSafe();
+    }
+    if (attempt + 1 < kMaxMountAttempts) {
+      SDK_DelayAtLeastUs(kMountRetryDelayUs, SystemCoreClock);
     }
   }
-  return true;
+  printf("[lfs] ERROR: system NAND mount failed after %d attempts (err=%d); "
+         "refusing auto-format\r\n",
+         kMaxMountAttempts, ret);
+  return false;
 }
 
 // Matches the specification of
@@ -184,6 +200,7 @@ std::string LfsDirname(const char* path) {
 }
 
 bool LfsMakeDirs(const char* path) {
+  if (!g_lfs_mounted) return false;
   int ret;
   size_t path_len = strlen(path);
   if (path_len > g_lfs.name_max) {
@@ -213,6 +230,7 @@ bool LfsMakeDirs(const char* path) {
 }
 
 ssize_t LfsSize(const char* path) {
+  if (!g_lfs_mounted) return -1;
   lfs_file_t file;
   if (lfs_file_open(&g_lfs, &file, path, LFS_O_RDONLY) < 0) return -1;
   AutoClose close{&file};
@@ -220,6 +238,7 @@ ssize_t LfsSize(const char* path) {
 }
 
 bool LfsDirExists(const char* path) {
+  if (!g_lfs_mounted) return false;
   lfs_dir_t dir;
   if (lfs_dir_open(&g_lfs, &dir, path) < 0) return false;
   lfs_dir_close(&g_lfs, &dir);
@@ -227,6 +246,7 @@ bool LfsDirExists(const char* path) {
 }
 
 bool LfsFileExists(const char* path) {
+  if (!g_lfs_mounted) return false;
   lfs_file_t file;
   if (lfs_file_open(&g_lfs, &file, path, LFS_O_RDONLY) < 0) return false;
   lfs_file_close(&g_lfs, &file);
@@ -234,6 +254,7 @@ bool LfsFileExists(const char* path) {
 }
 
 bool LfsReadFile(const char* path, std::vector<uint8_t>* buf) {
+  if (!g_lfs_mounted) return false;
   lfs_file_t file;
   if (lfs_file_open(&g_lfs, &file, path, LFS_O_RDONLY) < 0) return false;
   AutoClose close{&file};
@@ -247,6 +268,7 @@ bool LfsReadFile(const char* path, std::vector<uint8_t>* buf) {
 }
 
 bool LfsReadFile(const char* path, std::string* str) {
+  if (!g_lfs_mounted) return false;
   lfs_file_t file;
   if (lfs_file_open(&g_lfs, &file, path, LFS_O_RDONLY) < 0) return false;
   AutoClose close{&file};
@@ -260,6 +282,7 @@ bool LfsReadFile(const char* path, std::string* str) {
 }
 
 size_t LfsReadFile(const char* path, uint8_t* buf, size_t size) {
+  if (!g_lfs_mounted) return 0;
   lfs_file_t file;
   if (lfs_file_open(&g_lfs, &file, path, LFS_O_RDONLY) < 0) return 0;
   AutoClose close{&file};
@@ -275,6 +298,7 @@ size_t LfsReadFile(const char* path, uint8_t* buf, size_t size) {
 }
 
 bool LfsWriteFile(const char* path, const uint8_t* buf, size_t size) {
+  if (!g_lfs_mounted) return false;
   lfs_file_t file;
   if (lfs_file_open(&g_lfs, &file, path,
                     LFS_O_WRONLY | LFS_O_TRUNC | LFS_O_CREAT) < 0)

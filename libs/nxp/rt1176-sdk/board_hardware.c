@@ -43,6 +43,8 @@ static caam_job_ring_interface_t caam_job_ring_3;
 
 static nand_handle_t nand_handle;
 nand_handle_t *BOARD_GetNANDHandle(void) { return &nand_handle; }
+static flexspi_device_config_t s_nand_dev_cfg;
+static bool s_nand_dev_cfg_valid = false;
 
 void BOARD_ENETFlexibleConfigure(enet_config_t *config) {
   config->miiMode = kENET_RgmiiMode;
@@ -90,7 +92,9 @@ bool BOARD_InitSEMC(void) {
   sdramconfig.tRefresh2Refresh_Ns = 60;
   sdramconfig.tAct2Act_Ns = 30; /* tRC/tRDD */
   sdramconfig.tPrescalePeriod_Ns = 160 * (1000000000 / clockFrq);
-  sdramconfig.refreshPeriod_nsPerRow = 64 * 1000000 / 8192; /* 64ms/8192 */
+  /* Audit M2: use 32 ms/8192 rows (high-temperature >85 C SDRAM retention
+   * spec) unconditionally for outdoor thermal margin (<2% bandwidth cost). */
+  sdramconfig.refreshPeriod_nsPerRow = 32 * 1000000 / 8192; /* 32ms/8192 */
   sdramconfig.refreshUrgThreshold = sdramconfig.refreshPeriod_nsPerRow;
   sdramconfig.refreshBurstLen = 1;
   sdramconfig.delayChain = 2;
@@ -151,12 +155,15 @@ static void BOARD_NandSelectReadMode(void) {
   g_board_nand_quad_read = -1;
 }
 
-/* OP-S10-W27-T6: FlexSPI1 clock for the SPI NAND.  clock_config.c leaves the root on OSC_RC_48M / 2 =
- * 24 MHz.  OSC_RC_400M / 8 = 50 MHz stays inside the 60 MHz limit of the internally looped-back sample
- * clock (SDR) that FLEXSPI_GetDefaultConfig selects.  Same rule as the read mode: the faster clock is
- * kept only if page 0 then reads back identical to the reference, three times in a row; otherwise the
- * 24 MHz setting is restored. */
-#define BOARD_NAND_FAST_CLOCK_DIV 8U
+/* OP-S10-W27-T6 / audit M1: FlexSPI1 clock for the SPI NAND.  clock_config.c leaves the root on
+ * OSC_RC_48M / 2 = 24 MHz.  Use crystal-locked SYS_PLL3_OUT (480 MHz, initialized by clock_config.c
+ * and never re-gated post-boot unlike SYS_PLL2_PFD2 in BOARD_USDHC1ClockConfiguration) / 10 =
+ * 48.0 MHz instead of uncalibrated, gated OSC_RC_400M / 8, keeping ppm frequency stability across
+ * -40 C..+85 C well inside the 60 MHz internal-loopback SDR sample-clock limit.  Same rule as the
+ * read mode: the faster clock is kept only if page 0 reads back identical to the reference three
+ * times in a row; otherwise the 24 MHz setting is restored. */
+#define BOARD_NAND_FAST_CLOCK_MUX kCLOCK_FLEXSPI1_ClockRoot_MuxSysPll3Out
+#define BOARD_NAND_FAST_CLOCK_DIV 10U
 int g_board_nand_clock_hz = 0;   /* FlexSPI1 root in use; negative = fast clock tried and rejected */
 static void BOARD_NandSetRootClock(flexspi_device_config_t *dev, uint8_t mux, uint8_t div) {
   clock_root_config_t root = {0};
@@ -172,7 +179,7 @@ static void BOARD_NandSetRootClock(flexspi_device_config_t *dev, uint8_t mux, ui
 static void BOARD_NandSelectClock(flexspi_device_config_t *dev) {
   g_board_nand_clock_hz = (int)dev->flexspiRootClk;
   if (!s_nand_ref_valid) return;                       /* nothing to compare against */
-  BOARD_NandSetRootClock(dev, kCLOCK_FLEXSPI1_ClockRoot_MuxOscRc400M, BOARD_NAND_FAST_CLOCK_DIV);
+  BOARD_NandSetRootClock(dev, BOARD_NAND_FAST_CLOCK_MUX, BOARD_NAND_FAST_CLOCK_DIV);
   int ok = 1;
   for (int i = 0; i < 3 && ok; ++i) {
     ok = Nand_Flash_Read_Page(&nand_handle, 0, s_nand_probe_b, sizeof(s_nand_probe_b)) == kStatus_Success &&
@@ -225,7 +232,86 @@ void BOARD_InitNAND(void) {
   Nand_Flash_Init(&nand_config, &nand_handle);
   BOARD_NandSelectReadMode();
   BOARD_NandSelectClock(&mem_config.deviceConfig);
+  s_nand_dev_cfg = mem_config.deviceConfig;
+  s_nand_dev_cfg_valid = true;
 }
+
+void BOARD_NandFallbackSafe(void) {
+  Nand_Flash_Set_Quad_Read(false);
+  g_board_nand_quad_read = -1;
+  if (s_nand_dev_cfg_valid) {
+    BOARD_NandSetRootClock(&s_nand_dev_cfg,
+                           kCLOCK_FLEXSPI1_ClockRoot_MuxOscRc48MDiv2, 1U);
+    g_board_nand_clock_hz = -(int)s_nand_dev_cfg.flexspiRootClk;
+  } else {
+    FLEXSPI_SoftwareReset(FLEXSPI1);
+  }
+}
+
+#if __CORTEX_M == 7
+/* OP-S10-W27-T6: 64-bit aligned copy/zero for multi-MB SDRAM init regions.
+ * newlib-nano memcpy/memset use byte-by-byte loops (~26 ms for .sdram_bss). */
+static void board_fast_copy(void *dst, const void *src, uint32_t bytes) {
+  uint8_t *d = (uint8_t *)dst;
+  const uint8_t *s = (const uint8_t *)src;
+  if ((((uintptr_t)d | (uintptr_t)s) & 7U) == 0U) {
+    uint64_t *d64 = (uint64_t *)d;
+    const uint64_t *s64 = (const uint64_t *)s;
+    while (bytes >= 32U) {
+      d64[0] = s64[0];
+      d64[1] = s64[1];
+      d64[2] = s64[2];
+      d64[3] = s64[3];
+      d64 += 4;
+      s64 += 4;
+      bytes -= 32U;
+    }
+    while (bytes >= 8U) {
+      *d64++ = *s64++;
+      bytes -= 8U;
+    }
+    d = (uint8_t *)d64;
+    s = (const uint8_t *)s64;
+  } else if ((((uintptr_t)d | (uintptr_t)s) & 3U) == 0U) {
+    uint32_t *d32 = (uint32_t *)d;
+    const uint32_t *s32 = (const uint32_t *)s;
+    while (bytes >= 4U) {
+      *d32++ = *s32++;
+      bytes -= 4U;
+    }
+    d = (uint8_t *)d32;
+    s = (const uint8_t *)s32;
+  }
+  while (bytes--) {
+    *d++ = *s++;
+  }
+}
+
+static void board_fast_zero(void *dst, uint32_t bytes) {
+  uint8_t *d = (uint8_t *)dst;
+  while (bytes && (((uintptr_t)d & 7U) != 0U)) {
+    *d++ = 0;
+    --bytes;
+  }
+  uint64_t *d64 = (uint64_t *)d;
+  while (bytes >= 32U) {
+    d64[0] = 0ULL;
+    d64[1] = 0ULL;
+    d64[2] = 0ULL;
+    d64[3] = 0ULL;
+    d64 += 4;
+    bytes -= 32U;
+  }
+  while (bytes >= 8U) {
+    *d64++ = 0ULL;
+    bytes -= 8U;
+  }
+  d = (uint8_t *)d64;
+  while (bytes--) {
+    *d++ = 0;
+  }
+}
+#endif  /* __CORTEX_M == 7 */
 
 /* EXP-s279 boot profiling: SRTC ticks (1/32768 s) after each step of BOARD_InitHardware.
  * 0 entry, 1 MCMGR, 2 pins, 3 clocks, 4 MPU/caches, 5 console, 6 SEMC (SDRAM), 7 .sdram_data copy,
@@ -248,8 +334,25 @@ void BOARD_InitHardware(bool init_console) {
   }
   BOARD_INIT_TICK(5);
 #if __CORTEX_M == 7
-  if (!BOARD_InitSEMC()) {
-    printf("Failed to initialize SDRAM.\r\n");
+  /* Audit C6 (embeded.md §2.5 / §10): never dereference unmapped SDRAM after a
+   * failed SEMC init.  Retry up to 3 times; if SDRAM still fails to initialize,
+   * reset cleanly instead of BusFaulting inside memcpy/memset below. */
+  bool semc_ok = false;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    if (BOARD_InitSEMC()) {
+      semc_ok = true;
+      break;
+    }
+    printf("Failed to initialize SDRAM (attempt %d/3).\r\n", attempt + 1);
+    if (attempt < 2) {
+      SDK_DelayAtLeastUs(10000U, SystemCoreClock);
+    }
+  }
+  if (!semc_ok) {
+    printf("FATAL: SDRAM initialization failed after 3 attempts; resetting.\r\n");
+    __DSB();
+    __ISB();
+    NVIC_SystemReset();
   }
 
   BOARD_INIT_TICK(6);
@@ -262,9 +365,9 @@ void BOARD_InitHardware(bool init_console) {
   uint32_t sdram_bss_start = (uint32_t)(&__sdram_bss_start__);
   uint32_t sdram_data_size = sdram_data_end - sdram_data_start;
   uint32_t sdram_bss_size = sdram_bss_end - sdram_bss_start;
-  memcpy(sdram_data, sdram_rom, sdram_data_size);
+  board_fast_copy(sdram_data, sdram_rom, sdram_data_size);
   BOARD_INIT_TICK(7);
-  memset((uint8_t *)sdram_bss, 0x0, sdram_bss_size);
+  board_fast_zero(sdram_bss, sdram_bss_size);
   BOARD_INIT_TICK(8);
 
   BOARD_InitCAAM();

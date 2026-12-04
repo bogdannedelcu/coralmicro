@@ -6,11 +6,14 @@ metadata:
 ---
 
 OP-S10-W27, EXP-s279 (`experiments/s279_deep_sleep_capture/README.md`), contract in
-`ideas/objects_plan/OP-S10-W27_sleep_wake_fast_boot.md`. Build 1832 on 58eb.
+`ideas/objects_plan/OP-S10-W27_sleep_wake_fast_boot.md`. Build 1854 on 58eb.
 
 `sentai.sys.power_off(wake_s, motion_mg, sound_db, dry)`: 0.03 W at the USB input, cold boot on wake.
-`wake_reason()`, `wake_info()`, `boot_stamps()`, `fs_wait()`. Boot complete 298 ms after loader start
-(379 ms after the alarm), SD mounted ~455 ms, Edge TPU usable ~1.16 s (~0.79 s is the TPU's own boot).
+`wake_reason()`, `wake_info()`, `boot_stamps()`, `fs_wait()`. Boot complete **181 ms** after loader start
+(**263 ms** after the RTC alarm), Edge TPU usable **634 ms** (**716 ms** from alarm, 4-byte 8051 firmware patch
+cuts reconnect 613 → 209 ms), SD mounted **739 ms**, `camera.init(1, 30)` **238 ms** (parallel 100 kHz SCCB,
+native −6..−8 µs phase, safe-start `genlock_auto=1`), `tpu.load` **50 ms**, `cam0` detect **119 ms**, `cam1` **45 ms**
+(total RTC wake → both cameras detected: **1.19 s** sequential / **0.95 s** with camera init overlapped).
 
 Root causes (all firmware): GPIO13 is in the SNVS domain and its enabled pin interrupts restart the PMIC
 at once; `ENABLE_TEMP_SENSOR=0` made the wake ignore the alarm (mechanism unknown); loader 1 s USB wait;

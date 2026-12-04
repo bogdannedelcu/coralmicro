@@ -63,6 +63,7 @@ CODE,MODULE,NAME,DESCRIPTION,VERSION_ADDED,STATUS
 0x0701,FS,MUTEX_TIMEOUT,LFS mutex timeout,v1.0,ACTIVE
 0x0720,FS,READ_FAIL,File read error,v1.0,ACTIVE
 0x0721,FS,WRITE_FAIL,File write error,v1.0,ACTIVE
+0x0722,FS,MOUNT_FAIL,System NAND LittleFS mount failed after retries and 24 MHz fallback - entered degraded mode without auto-format (val=0),v1.9,ACTIVE
 # === Module 0x08: MicroPython ===
 # (reserved for future use)
 # === Module 0x09: Audio ===

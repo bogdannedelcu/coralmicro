@@ -59,7 +59,7 @@ reached the system resets within 2 s; it never stays half torn down.
 | W27-A4 | `FX_MAX_SECTOR_CACHE` 8, sized for the retired 2 KB-sector NAND backend | 256 |
 | W27-A5 | SD init slept 400 ms (SDK power-on default) + 100 ms (debounce of a card-detect switch the board does not have) | 5 ms / 0 ms |
 | W27-A6 | FileX fault-tolerant enable recounts the whole FAT at every mount | skipped on a clean volume (FAT32 clean-shutdown bit) |
-| W27-A7 | SPI NAND read on one data line at 24 MHz | quad read, self-tested; clock still 24 MHz |
+| W27-A7 | SPI NAND read on one data line at 24 MHz | quad read + crystal-locked 48 MHz (`SYS_PLL3/10`), self-tested with 24 MHz 1-bit fallback |
 | W27-A8 | `UsbDeviceTask::Init` slept 50 ms; `EdgeTpuManager::OpenDevice` polled every 100 ms | 5 ms; 2 ms |
 | W27-A9 | The tick clock loses time while the SD host is busy (1.05 s reported for 1.58 s) | mount timed with GPT1; cause not investigated |
 | W27-A10 | `power_off` did not sync the card | clean dismount added |
@@ -67,9 +67,10 @@ reached the system resets within 2 s; it never stays half torn down.
 
 ## 6. SOUP impact (s.6.2)
 
-Three idempotent patches, applied at configure by `scripts/apply_sdk_patches.sh`, each documented in
+Five idempotent patches, applied at configure by `scripts/apply_sdk_patches.sh`, each documented in
 the README of its patch directory: `patches/coralmicro-rt1176-sdk/0010-flexspi-nand-quad-read.patch`,
-`0011-ehci-connect-debounce-overridable.patch`, `patches/filex/0001-fault-tolerant-enable-trust-clean-fsinfo.patch`
+`0011-ehci-connect-debounce-overridable.patch`, `0012-sd-polling-busy-bound.patch`,
+`0013-flexspi-nand-wait-busy-timeout.patch`, `patches/filex/0001-fault-tolerant-enable-trust-clean-fsinfo.patch`
 (submodules pinned at rt1176-sdk c1e45c83 and filex bb6e295).  No new SOUP component.
 
 ## 7. Residual risks and what is not covered

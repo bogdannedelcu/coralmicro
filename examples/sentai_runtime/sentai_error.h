@@ -210,6 +210,7 @@ extern "C" {
 #define SERR_FS_MUTEX_TIMEOUT   (SERR_MOD_FS | 0x01)    // LFS mutex timeout
 #define SERR_FS_READ_FAIL       (SERR_MOD_FS | 0x20)    // Read error
 #define SERR_FS_WRITE_FAIL      (SERR_MOD_FS | 0x21)    // Write error
+#define SERR_FS_MOUNT_FAIL      (SERR_MOD_FS | 0x22)    // System NAND LittleFS mount failed after retries; degraded mode (audit C1)
 
 // ===================== FileX/LevelX Errors (0x0Dxx) =====================
 // Stage codes returned by libs/base/fx_user_fs.cc::fx_smoke_run().

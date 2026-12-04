@@ -767,13 +767,10 @@ static void CombinedWatchdogTask(void* param) {
     wdog_config.workMode.enableDebug = false;  // IMPORTANT: Don't stop in debugger
     wdog_config.enableInterrupt = false;       // No interrupt, just reset
     
-    // Brief settling delay — USB CDC is already up after main_freertos init,
-    // and most subsystems are fully started well within 3 s.  The old 10 s
-    // delay left a window where a runaway task could hang the board without
-    // any hardware watchdog active.
-    vTaskDelay(pdMS_TO_TICKS(3000));
-    
-    // Initialize activity timestamps to now
+    // Audit C4: arm/re-arm WDOG1 immediately without a 3 s unwatched startup
+    // gap, and refresh right after WDOG_Init (RT1176 RM: writing WCR.WT when
+    // WDOG1 is already enabled from elf_loader does not reload the counter
+    // until the next service sequence).
     uint32_t boot_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
     g_http_last_activity = boot_time;
     g_repl_last_activity = boot_time;
@@ -781,6 +778,7 @@ static void CombinedWatchdogTask(void* param) {
     // Enable hardware watchdog (EXP-s279: -DSENTAI_HW_WDOG=OFF test builds skip it)
 #if SENTAI_HW_WDOG
     WDOG_Init(WDOG1, &wdog_config);
+    WDOG_Refresh(WDOG1);
     g_hw_watchdog_enabled = true;
 #else
     printf("WDOG1 NOT started (SENTAI_HW_WDOG=OFF test build)\r\n");
@@ -985,8 +983,11 @@ static void RecoveryWatchdogTask(void* param) {
 // Priority should be just below ISRs (configMAX_PRIORITIES - 2)
 // This ensures the task runs even if other tasks are starved
 static void start_network_watchdog(void) {
-    xTaskCreate(CombinedWatchdogTask, "hw_wdog", 2048, nullptr, 
-                configMAX_PRIORITIES - 2, &s_wdog_task_handle);
+    if (xTaskCreate(CombinedWatchdogTask, "hw_wdog", 2048, nullptr,
+                    configMAX_PRIORITIES - 2, &s_wdog_task_handle) != pdPASS) {
+        printf("FATAL: failed to create hw_wdog task; resetting\r\n");
+        NVIC_SystemReset();
+    }
 }
 
 }  // anonymous namespace
@@ -1540,6 +1541,15 @@ extern "C" void app_main(void* param) {
   }
 
   sentai_boot_stamp(4);   // crash record handled
+  // OP-S10-W27-T6: probe the IMU (~29 ms exit-deep-power-down delay) inside
+  // fs_boot so it overlaps with TPU bring-up and REPL startup instead of
+  // sitting on the app_main critical path.
+  if (!sentai_storage_mode_active()) {
+    extern int sentai_imu_init(void);
+    sentai_health_periph(PERIPH_IMU, sentai_imu_init() == 0 ? 1 : 0);
+    sentai_boot_stamp(7);   // IMU probed
+    sentai_health_led_start();
+  }
   };
   if (sentai_storage_mode_active()) {
     fs_boot_steps();
@@ -1618,14 +1628,6 @@ extern "C" void app_main(void* param) {
   // Start combined watchdog (monitors HTTP + REPL, auto-resets if both dead)
   start_network_watchdog();
   coralmicro::logf("Watchdog started (WDOG1 30 s; resets only if the scheduler stalls — idle is not a fault)\r\n");
-
-  // Board bring-up (2026-10-31): probe the IMU once (wake + WHO_AM_I, ~60 ms)
-  // so the STAT LED can report it, then start the peripheral indicator:
-  // blink code per missing peripheral for 60 s (1 SD, 2 cam0, 3 cam1, 4 IMU,
-  // 5 TPU), three short flashes when everything answered.
-  { extern int sentai_imu_init(void); sentai_health_periph(PERIPH_IMU, sentai_imu_init() == 0 ? 1 : 0); }
-  sentai_boot_stamp(7);   // IMU probed
-  sentai_health_led_start();
 
   // Mark boot complete — transitions from BOOTING to NORMAL (if healthy)
   sentai_health_boot_complete();
@@ -3878,9 +3880,11 @@ static volatile uint32_t g_cam_genlock_busy    = 0;   // monitor must not judge 
 // (audit F16: FRMCNT frozen, CSI2RX SoT/ECC errors, only a SoC reset
 // recovers).  Until the flip-free phase measurement (STROBE pads, W23-T10)
 // exists, the operator enables it per mission: sentai.camera.genlock_auto(1).
-// 0 = nothing at init; 1 = open-loop PRE-TRIM only (no flips);
-// 2 (default) = pre-trim + measured genlock (flips at an already-aligned phase).
-static volatile uint32_t g_cam_genlock_auto    = 2;   // operator decision 2026-10-31: best mode by default
+// 0 = nothing at init; 1 (default) = safe-start fullrate (parallel SCCB starts
+// sensors ~-8 us apart; arms dirty-skip protection until background phase
+// monitor confirms |phi| < clear_us and auto-promotes to 1:1 fullrate);
+// 2 = pre-trim + upfront measured genlock verify (+2.1 s blocking).
+static volatile uint32_t g_cam_genlock_auto    = 1;   // operator strategy 2026-12-04: fast init, zero corrupt frames, adapt on the fly
 // On-the-fly closed loop (operator goal 2026-10-31: "self-calibrate while
 // running, no initial calibration").  The watchdog phase monitor derives
 // phi from the production flips; two consecutive excursions wake the
@@ -3896,9 +3900,10 @@ static volatile uint32_t g_cam_phase_T_us       = 22288;  // last measured senso
 static volatile uint32_t g_cam_phase_excursions = 0;
 static TaskHandle_t      s_cam_autotune_task    = nullptr;
 static constexpr uint32_t kAutotuneMinGapMs     = 10000;
-// As-found phase after camera.init(): cam0 is started one SCCB write before
-// cam1 (EXP-s251 iter7/8/10/11/14: +391..+438 us on every boot).
-static constexpr uint32_t kSccbStartGapUs       = 410;
+// As-found phase after camera.init(): CameraTask::Write() now drives LPI2C1
+// and LPI2C6 concurrently, so 0x3008=0x02 hits both OV5640 sensors within a
+// few microseconds (measured -6 us on 58eb build #1851; was ~410 us serial).
+static constexpr uint32_t kSccbStartGapUs       = 0;
 static constexpr int32_t  kGenlockTolUs       = 60;
 static constexpr uint32_t kGenlockMaxSteps    = 3;
 static constexpr uint32_t kGenlockMaxLines    = 200;  // one correction < 1/4 frame
@@ -4291,19 +4296,31 @@ extern "C" int sentai_cam_pretrim(void) {
   uint32_t T_us = 1000000u / g_runtime_fps;                // nominal period
   uint32_t line_ns = (T_us * 1000u) / vts0;
   uint32_t lines = (kSccbStartGapUs * 1000u + line_ns / 2u) / line_ns;
-  if (lines == 0 || lines > kGenlockMaxLines) return -30;
-  g_cam_genlock_busy = 1;
-  int rc = cam_vts_tweak_one_frame(0, vts0, lines, T_us);
-  g_cam_genlock_busy = 0;
-  if (rc != 0) { SERR_LOG(SERR_CAM_GENLOCK_FAIL, (uint32_t)(-rc)); return rc; }
+  if (lines > kGenlockMaxLines) return -30;
+  if (lines > 0) {
+    g_cam_genlock_busy = 1;
+    int rc = cam_vts_tweak_one_frame(0, vts0, lines, T_us);
+    g_cam_genlock_busy = 0;
+    if (rc != 0) { SERR_LOG(SERR_CAM_GENLOCK_FAIL, (uint32_t)(-rc)); return rc; }
+  }
   g_cam_pretrim_lines = lines;
   g_cam_fullrate = 1;
   g_cam_switch_drain_threshold = 0;
-  g_cam_dirty_consecutive_n = 0;
-  g_cam_ratio_unit = 1;                      // T14: true frame interleave
+  // Safe-start: keep dirty-skip protection armed (zero corrupted/mixed frames)
+  // until sentai_cam_phase_monitor_note() observes |phi| < clear_us on real
+  // production flips and auto-promotes to dirty=0 / ratio_unit=1 (or triggers
+  // cam_tune if out of phase).  Single-camera capture has no MUX flips and
+  // pays zero overhead.
+  g_cam_phase_drifting = 1;
+  g_cam_dirty_consecutive_n = 1;
+  g_cam_ratio_unit = 2;
   SERR_LOG(SERR_CAM_PRETRIM, lines);
-  printf("[cam] pre-trim: cam0 delayed %lu lines (%lu us) -> alternation at full rate\r\n",
-         (unsigned long)lines, (unsigned long)((lines * line_ns) / 1000u));
+  if (lines > 0) {
+    printf("[cam] pre-trim: cam0 delayed %lu lines (%lu us) -> safe-start autotune\r\n",
+           (unsigned long)lines, (unsigned long)((lines * line_ns) / 1000u));
+  } else {
+    printf("[cam] pre-trim: parallel SCCB start (0 lines) -> safe-start autotune\r\n");
+  }
   return (int)lines;
 }
 
@@ -4368,9 +4385,10 @@ static int sentai_cam_genlock_run(coralmicro::CameraTask* cam, int sync_start) {
     if (a <= kGenlockTolUs) {
       g_cam_genlock_ok = 1;
       g_cam_genlock_steps = step;
-      // Proposal B: with the sensors in phase the per-flip skip is no longer
-      // needed -- alternation runs at the full sensor rate.
+      // Proposal B: with the sensors verified in phase, clear safe-start
+      // protection so alternation runs at the full sensor rate immediately.
       g_cam_fullrate = 1;
+      g_cam_phase_drifting = 0;
       g_cam_switch_drain_threshold = 0;
       g_cam_dirty_consecutive_n = 0;
       g_cam_ratio_unit = 1;                  // T14: true frame interleave
@@ -4558,23 +4576,26 @@ extern "C" __attribute__((section(".sdram_text"))) int sentai_cam_init_full(
     return -2;
   }
   g_cam_initialized = true;
-  /* Touch each camera in turn so the OV5640 init driver runs against
-   * each silicon, then optionally apply orientation override.  Order
-   * matters: end on cam 0 so the next pipeline read sees front. */
-  cam->SwitchCamera(coralmicro::SwitchCameraId::kCameraBack);
-  g_cam_current_id = 1;
-  if (hflip >= 0 && vflip >= 0) {
-    int deg = sentai_flip_to_degrees(hflip, vflip);
-    (void)cam->SetCameraRotation(1, deg);   /* best-effort; logs on failure */
-  }
-  cam->SwitchCamera(coralmicro::SwitchCameraId::kCameraFront);
-  g_cam_current_id = 0;
-  if (hflip >= 0 && vflip >= 0) {
-    int deg = sentai_flip_to_degrees(hflip, vflip);
-    (void)cam->SetCameraRotation(0, deg);
-  }
   {
-    uint8_t dm = cam->DetectedMask();
+    const uint8_t dm = cam->DetectedMask();
+    // Apply optional orientation override only on detected sensors; end with
+    // the MUX on cam0 when present, or cam1 in degraded single-camera mode.
+    if (dm & 2u) {
+      cam->SwitchCamera(coralmicro::SwitchCameraId::kCameraBack);
+      g_cam_current_id = 1;
+      if (hflip >= 0 && vflip >= 0) {
+        int deg = sentai_flip_to_degrees(hflip, vflip);
+        (void)cam->SetCameraRotation(1, deg);   /* best-effort; logs on failure */
+      }
+    }
+    if (dm & 1u) {
+      cam->SwitchCamera(coralmicro::SwitchCameraId::kCameraFront);
+      g_cam_current_id = 0;
+      if (hflip >= 0 && vflip >= 0) {
+        int deg = sentai_flip_to_degrees(hflip, vflip);
+        (void)cam->SetCameraRotation(0, deg);
+      }
+    }
     sentai_health_periph(PERIPH_CAM0, (dm & 1u) ? 1 : 0);
     sentai_health_periph(PERIPH_CAM1, (dm & 2u) ? 1 : 0);
   }

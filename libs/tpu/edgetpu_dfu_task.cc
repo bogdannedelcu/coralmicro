@@ -75,6 +75,11 @@ usb_status_t EdgeTpuDfuTask::USB_DFUHostEvent(
     default:
       if (uint8_t usb_status = event_code >> 16;
           usb_status == kStatus_USB_TransferFailed) {
+        if (class_handle() == nullptr) {
+          // Expected when USB_HostTriggerReEnumeration() races the TPU's
+          // post-DFU soft-disconnect after DFU has already completed.
+          return kStatus_USB_Success;
+        }
         printf("%s failed: %u\r\n", __func__, usb_status);
         SetNextState(DfuState::kError);
         return static_cast<usb_status_t>(usb_status);
@@ -232,9 +237,19 @@ void EdgeTpuDfuTask::HandleNextState(NextStateRequest &req) {
   DfuState next_state = req.state;
   switch (next_state) {
     case DfuState::kUnattached:
+      SetBytesTransferred(0);
+      SetBytesToTransfer(apex_firmware_bin_len);
+      SetCurrentBlockNumber(0);
+      if (read_back_data()) {
+        free(read_back_data());
+        SetReadBackData(nullptr);
+      }
       break;
     case DfuState::kAttached:
       sentai_tpu_boot_tick(2);
+      SetBytesTransferred(0);
+      SetBytesToTransfer(apex_firmware_bin_len);
+      SetCurrentBlockNumber(0);
       ret = USB_HostDfuInit(device_handle(), &class_handle_);
       if (ret == kStatus_USB_Success) {
         SetNextState(DfuState::kSetInterface);
@@ -279,8 +294,12 @@ void EdgeTpuDfuTask::HandleNextState(NextStateRequest &req) {
       break;
     case DfuState::kReadBack:
       if (!read_back_data()) {
-        SetReadBackData(
-            static_cast<uint8_t *>(malloc(apex_firmware_bin_len)));
+        uint8_t *buf = static_cast<uint8_t *>(malloc(apex_firmware_bin_len));
+        if (!buf) {
+          SetNextState(DfuState::kError);
+          break;
+        }
+        SetReadBackData(buf);
       }
       transfer_length =
           std::min(256U /* get from descriptor */,
@@ -317,6 +336,10 @@ void EdgeTpuDfuTask::HandleNextState(NextStateRequest &req) {
       }
       break;
     case DfuState::kComplete:
+      if (read_back_data()) {
+        free(read_back_data());
+        SetReadBackData(nullptr);
+      }
       USB_HostEhciResetBus(static_cast<usb_host_ehci_instance_t *>(
           host_instance()->controllerHandle));
       ret = USB_HostDfuDeinit(device_handle(), class_handle());
@@ -327,6 +350,10 @@ void EdgeTpuDfuTask::HandleNextState(NextStateRequest &req) {
       USB_HostTriggerReEnumeration(device_handle());
       break;
     case DfuState::kError:
+      if (read_back_data()) {
+        free(read_back_data());
+        SetReadBackData(nullptr);
+      }
       EdgeTpuManager::GetSingleton()->NotifyError();
       break;
     default:

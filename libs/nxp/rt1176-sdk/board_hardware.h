@@ -25,6 +25,11 @@ extern "C" {
 
 void BOARD_InitHardware(bool init_console);
 
+/* Downgrade FlexSPI1 NAND to conservative single-line 24 MHz read mode and
+ * reset the controller. Safe to call pre- or post-scheduler on read/mount
+ * errors to recover from high-speed/quad timing margin loss (audit C1). */
+void BOARD_NandFallbackSafe(void);
+
 #if defined(__cplusplus)
 }
 #endif
