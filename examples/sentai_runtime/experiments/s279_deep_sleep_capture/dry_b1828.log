@@ -1,0 +1,21 @@
+>>> import sentai
+import sentai
+>>> 
+>>> print("V", sentai.version())
+print("V", sentai.version())
+V SentAI v1.1 build 1828 (2026-12-04 07:32:02) board 58eb
+>>> 
+>>> print("RC", sentai.sys.power_off(0, 0, 0, 1))
+print("RC", sentai.sys.power_off(0, 0, 0, 1))
+RC -1
+>>> 
+>>> print("RC", sentai.sys.power_off(10, 0, 0, 1))
+print("RC", sentai.sys.power_off(10, 0, 0, 1))
+[POWER] dry run: LPCR 0x01000023 LPSR 0x40000008 LPTAR 1242 now 1232 armed 0x1 WAKEUP pin 1
+RC 0
+>>> 
+>>> print("RC", sentai.sys.power_off(0, 300, 70, 1))
+print("RC", sentai.sys.power_off(0, 300, 70, 1))
+[POWER] dry run: LPCR 0x01000023 LPSR 0x40000008 LPTAR 4832 now 1232 armed 0x7 WAKEUP pin 1
+RC 0
+>>> 

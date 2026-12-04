@@ -1,5 +1,7 @@
 # s279 — sleep between captures (one capture every 10 s), board rev 1.1 unit 58eb, build 1783
 
+**WBS**: `OP-S10-W27` (tasks T1–T9 in `ideas/wbs.md`) · contract and anomaly list: `ideas/objects_plan/OP-S10-W27_sleep_wake_fast_boot.md`
+
 **Started** 2026-12-03 · operator request: put the board to sleep between captures and check on the
 FNB48S that power really drops.  No new build: everything through `sentai.sys.peek32/poke32` and the
 existing REPL API.  Power log: `../s274_tpu_instruction_loop/power/power_b1782.jsonl` (5 V USB input).

@@ -17,11 +17,14 @@
 #include "task.h"
 #include <cstdio>
 
+#include "examples/sentai_runtime/sentai_error.h"
+
 // Wake sources (modsentai_hal.cc): 0 = armed.
 extern "C" int sentai_power_arm_motion(int mg);
 extern "C" int sentai_power_arm_sound(int db);
 extern "C" int sentai_power_motion_latched(void);
 extern "C" void sentai_fs_prepare_poweroff(void);   // sentai_runtime.cc
+extern "C" int sentai_detection_stop(void);          // detection_task.cc
 extern "C" void sentai_boot_stamp_at(int i, uint32_t tick);   // defined below
 
 namespace {
@@ -39,10 +42,15 @@ const char* s_reason = "power";
 // LPCR lives in the 32 kHz LP domain: a write is visible to a read only after it has synchronised.
 // Two read-modify-writes in a row can therefore drop the first one (build 1800 lost LPTA_EN this
 // way and never woke).  Every update goes through here and waits for the read-back.
-void lpcr_update(uint32_t clear, uint32_t set) {
+// Bounded: 2,000,000 polls is tens of milliseconds, a 32 kHz synchronisation takes well under 1 ms.
+// Returns false if the bits never read back as written.
+bool lpcr_update(uint32_t clear, uint32_t set) {
   const uint32_t want = (SNVS->LPCR & ~clear) | set;
   SNVS->LPCR = want;
-  for (uint32_t i = 0; i < 2000000u && ((SNVS->LPCR ^ want) & (clear | set)); ++i) {}
+  for (uint32_t i = 0; i < 2000000u; ++i) {
+    if (((SNVS->LPCR ^ want) & (clear | set)) == 0u) return true;
+  }
+  return false;
 }
 uint32_t srtc_now_s() { return (SNVS->LPSRTCMR << 17) | (SNVS->LPSRTCLR >> 15); }
 }  // namespace
@@ -53,7 +61,8 @@ uint32_t srtc_now_s() { return (SNVS->LPSRTCMR << 17) | (SNVS->LPSRTCLR >> 15); 
 // wake is recognised by the SRTC having reached the alarm time.
 extern "C" void sentai_power_boot_snapshot(void) {
   // The SRTC is the time base for wake_info(); after a loss of VBUS it is stopped (LPCR reset).
-  if (!(SNVS->LPCR & SNVS_LPCR_SRTC_ENV_MASK)) lpcr_update(0, SNVS_LPCR_SRTC_ENV_MASK);
+  // Result not needed: a stopped SRTC only loses the boot timing, wake_info() then reports zeros.
+  if (!(SNVS->LPCR & SNVS_LPCR_SRTC_ENV_MASK)) (void)lpcr_update(0, SNVS_LPCR_SRTC_ENV_MASK);
   s_t_app = SNVS->LPSRTCLR;
   s_t_loader = SNVS->LPGPR[1];
   s_t_jump = SNVS->LPGPR[2];
@@ -68,16 +77,23 @@ extern "C" void sentai_power_boot_snapshot(void) {
   s_boot_lpsr = SNVS->LPSR;
   const uint32_t now_s = srtc_now_s();
   const uint32_t alarm_s = SNVS->LPTAR;
-  lpcr_update(SNVS_LPCR_LPTA_EN_MASK | SNVS_LPCR_LPWUI_EN_MASK, 0);
+  // Best effort at boot: if the disarm does not synchronise the alarm stays armed, which costs one
+  // spurious wake-interrupt flag, not a reset (LPWUI only matters with the rails off).
+  (void)lpcr_update(SNVS_LPCR_LPTA_EN_MASK | SNVS_LPCR_LPWUI_EN_MASK, 0);
   if ((s_boot_gpr & kMagicMask) != kMagic) return;         // normal power-up / reset
   SNVS->LPGPR[0] = 0;
   const uint32_t armed = s_boot_gpr & 0xFFu;
   if (armed == 0) return;                                  // only the boot-ok marker: an ordinary reset
-  if ((armed & kArmRtc) && now_s >= alarm_s) { s_reason = "rtc"; s_t_alarm = alarm_s << 15; return; }
+  if ((armed & kArmRtc) && now_s >= alarm_s) {
+    s_reason = "rtc"; s_t_alarm = alarm_s << 15;
+    SERR_LOG(SERR_SYS_WAKE, 1);
+    return;
+  }
   if (armed & kArmMotion) s_boot_motion = sentai_power_motion_latched();   // before imu.init() resets the part
   if (s_boot_motion == 1) s_reason = "motion";
   else if (armed & kArmSound) s_reason = "sound";
   else s_reason = "unknown";
+  SERR_LOG(SERR_SYS_WAKE, s_reason[0] == 'm' ? 2 : (s_reason[0] == 's' ? 3 : 4));
 }
 extern "C" const char* sentai_wake_reason(void) { return s_reason; }
 // Milliseconds after the reference: [0] loader start, [1] jump into the app, [2] app_main entry,
@@ -97,88 +113,120 @@ extern "C" int sentai_boot_stamp_ms(int i) {
 // Boot complete and healthy: stamp the time and let the loader skip its 1 s USB window next time.
 extern "C" void sentai_power_mark_boot_ok(void) {
   s_t_ready = SNVS->LPSRTCLR;
-  lpcr_update(0, SNVS_LPCR_GPR_Z_DIS_MASK);
+  // If GPR_Z_DIS does not take, the marker write below reads back 0 and the next boot simply takes
+  // the normal path with the USB window: safe by construction, so the status is not checked.
+  (void)lpcr_update(0, SNVS_LPCR_GPR_Z_DIS_MASK);
   SNVS->LPGPR[0] = kMagic | kFastBoot;
 }
 
-// wake_s: SRTC alarm in seconds (0 = none).  motion_mg: IMU wake-up threshold (0 = off).
-// sound_db: T5838 AAD-A threshold 60..95 dB SPL (0 = off).  Motion and sound share the WAKEUP pin
-// (GPIO13_IO00, active low).  Returns <0 if a source could not be armed; no return on success.
-// dry != 0: arm everything, print the SNVS state and return 0 WITHOUT powering off (the sources
-// stay armed until the next boot or power_off call).
-extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry) {
-  uint32_t armed = 0;
-  if (motion_mg > 0) { if (sentai_power_arm_motion(motion_mg) != 0) return -2; armed |= kArmMotion; }
-  if (sound_db > 0)  { if (sentai_power_arm_sound(sound_db) != 0)  return -3; armed |= kArmSound; }
-  // The microphone shares the WAKEUP pin.  Left out of AAD mode it pulls the pin as the rails drop
-  // and the board wakes at once (wake_motion300 run, build 1803); in AAD mode at 95 dB it stays
-  // quiet (25 s off with the IMU armed).  So with motion alone the mic is parked at 95 dB.
-  else if (motion_mg > 0) { if (sentai_power_arm_sound(95) != 0) return -3; }
-  if (wake_s == 0 && armed == 0) return -1;                // nothing would ever wake the board
+namespace {
+// Liveness bound for a sleep that waits only on motion / sound: the board always comes back by
+// itself (embeded.md s.2 bounded behaviour, s.10 never needs a hand on the plug).
+constexpr uint32_t kMaxSleepS = 3600u;
+// How long the board may keep running after the power-off request before it is treated as a fault.
+constexpr uint32_t kOffConfirmMs = 2000u;
+constexpr uint32_t kWakeupPinMask = 1u;                    // GPIO13_IO00
 
-  // Ensure SRTC is running before reading its time (no SNVS_LP_Init: it may reset the SRTC).
-  SNVS_LP_SRTC_StartTimer(SNVS);
-  SNVS_LP_SRTC_DisableInterrupts(SNVS, kSNVS_SRTC_AlarmInterrupt);
-  SNVS_LP_SRTC_ClearStatusFlags(SNVS, kSNVS_SRTC_AlarmInterruptFlag);
-  if (wake_s > 0) {
-    if (wake_s < 2) wake_s = 2;
-    snvs_lp_srtc_datetime_t alarm_dt;
-    SNVS_LP_SRTC_GetDatetime(SNVS, &alarm_dt);
-    uint32_t total_s = alarm_dt.second + wake_s;
-    alarm_dt.second  = total_s % 60u;
-    uint32_t total_m = alarm_dt.minute + total_s / 60u;
-    alarm_dt.minute  = total_m % 60u;
-    uint32_t total_h = alarm_dt.hour + total_m / 60u;
-    alarm_dt.hour    = static_cast<uint8_t>(total_h % 24u);
-    alarm_dt.day    += static_cast<uint8_t>(total_h / 24u);
-    if (SNVS_LP_SRTC_SetAlarm(SNVS, &alarm_dt) != kStatus_Success) return -4;
-    SNVS_LP_SRTC_EnableInterrupts(SNVS, kSNVS_SRTC_AlarmInterrupt);
-    lpcr_update(0, SNVS_LPCR_LPTA_EN_MASK);   // wait until LPTA_EN reads back before the next LPCR write
-    armed |= kArmRtc;
+// sentai_power_off() return values (also the val of SERR_SYS_PWR_ARM_FAIL, sign dropped).
+enum : int { kPwrNothingArmed = -1, kPwrImu = -2, kPwrMic = -3, kPwrAlarm = -4, kPwrWakeLow = -5,
+             kPwrLpcr = -6, kPwrStillOn = -7 };
+
+// IMU wake-up engine and microphone AAD.  The two share the WAKEUP pin.  A microphone left out of
+// AAD mode pulls the pin as the rails drop (build 1803 woke at once), so with motion alone it is
+// parked at 95 dB.
+int arm_sensors(int motion_mg, int sound_db, uint32_t* armed) {
+  if (motion_mg > 0) {
+    if (sentai_power_arm_motion(motion_mg) != 0) return kPwrImu;
+    *armed |= kArmMotion;
   }
-  printf("[POWER] off: rtc %lu s, motion %d mg, sound %d dB\r\n", (unsigned long)wake_s, motion_mg, sound_db);
-  // LPGPR is held at zero while the power-glitch flag (LPSR.PGD) is set, and PGD comes back at every
-  // power-down; GPR_Z_DIS keeps the register usable (measured: write reads back 0 without it).
-  lpcr_update(0, SNVS_LPCR_GPR_Z_DIS_MASK);
-  SNVS->LPGPR[0] = kMagic | kFastBoot | armed;
-
-  // The alarm must really be armed and in the future before the rails go: a board that powers off
-  // with no wake source needs a hand on the USB plug.
-  const bool alarm_ok = !(armed & kArmRtc) ||
-      ((SNVS->LPCR & SNVS_LPCR_LPTA_EN_MASK) && SNVS->LPTAR > srtc_now_s());
-  if (dry || !alarm_ok) {
-    printf("[POWER] %s: LPCR 0x%08lX LPSR 0x%08lX LPTAR %lu now %lu LPGPR0 0x%08lX WAKEUP pin %lu\r\n",
-           alarm_ok ? "dry run" : "ALARM NOT ARMED, staying on", (unsigned long)SNVS->LPCR,
-           (unsigned long)SNVS->LPSR, (unsigned long)SNVS->LPTAR, (unsigned long)srtc_now_s(),
-           (unsigned long)SNVS->LPGPR[0], (unsigned long)(GPIO13->PSR & 1u));
-    if (!alarm_ok) { SNVS->LPGPR[0] = 0; return -4; }
-    return 0;
+  if (sound_db > 0) {
+    if (sentai_power_arm_sound(sound_db) != 0) return kPwrMic;
+    *armed |= kArmSound;
+  } else if (motion_mg > 0) {
+    if (sentai_power_arm_sound(95) != 0) return kPwrMic;
   }
+  return 0;
+}
 
-  // Nothing is written after this point: boot log flushed, card dismounted and marked clean.
-  sentai_fs_prepare_poweroff();
+// SRTC alarm `after_s` seconds from now, in SRTC seconds (no calendar arithmetic).  True only if
+// the alarm reads back enabled and in the future.
+bool arm_alarm(uint32_t after_s) {
+  if (!lpcr_update(0, SNVS_LPCR_SRTC_ENV_MASK)) return false;
+  if (!lpcr_update(SNVS_LPCR_LPTA_EN_MASK, 0)) return false;
+  SNVS->LPSR = SNVS_LPSR_LPTA_MASK;                        // write-1-to-clear
+  SNVS->LPTAR = srtc_now_s() + after_s;
+  if (!lpcr_update(0, SNVS_LPCR_LPTA_EN_MASK)) return false;
+  return (SNVS->LPCR & SNVS_LPCR_LPTA_EN_MASK) != 0u && SNVS->LPTAR > srtc_now_s();
+}
 
-  // GPIO13 is in the SNVS domain: every enabled pin interrupt is a wake source.  Leave only what was
-  // asked for: IO00 (WAKEUP, falling edge) when motion or sound is armed, nothing otherwise.
+// GPIO13 is in the SNVS domain: every enabled pin interrupt is a wake source.  All are masked; the
+// USER button pad is handed to the SNVS tamper function with its SNVS-domain pull-up, as the vendor
+// shutdown does.  Returns the LPWUI_EN status.
+bool quiesce_snvs_pins(void) {
   GPIO13->IMR = 0;
   GPIO13->ISR = 0xFFFFFFFFu;
-  // Then the vendor order: re-mux + clear + LPWUI_EN, 300 ms wait, TOP.
   IOMUXC_SetPinMux(IOMUXC_GPIO_SNVS_00_DIG_SNVS_TAMPER0, 0U);
   IOMUXC_SetPinConfig(IOMUXC_GPIO_SNVS_00_DIG_SNVS_TAMPER0, 0x0CU);
   SNVS_LP_ClearExternalTamperStatus(SNVS, kSNVS_ExternalTamper1);
-  lpcr_update(0, SNVS_LPCR_LPWUI_EN_MASK);
-  vTaskDelay(pdMS_TO_TICKS(300));  // allow log to flush (and the SNVS_00 pad to settle)
-  GPIO13->ISR = 0xFFFFFFFFu;       // anything latched during the wait
-  if (armed & (kArmMotion | kArmSound)) {
-    if (!(GPIO13->PSR & 1u)) {     // WAKEUP already low: it would wake at once
-      SNVS->LPGPR[0] = 0;
-      printf("[POWER] WAKEUP pin already asserted -- not powering off\r\n");
-      return -5;
-    }
-    GPIO13->ICR1 = (GPIO13->ICR1 & ~3u) | 3u;   // IO00 falling edge
-    GPIO13->IMR = 1u;
+  return lpcr_update(0, SNVS_LPCR_LPWUI_EN_MASK);
+}
+}  // namespace
+
+// Planned power-off (embeded.md s.9 decommissioning).  Order: arm and verify the wake sources,
+// refuse here if anything is wrong (nothing has been torn down yet), then stop the pipeline,
+// dismount the card cleanly, quiesce the SNVS pins and cut the rails.
+//   wake_s    SRTC alarm in seconds.  0 = wake on motion / sound only; the board still wakes
+//             after kMaxSleepS (1 h) so that a quiet sensor can never leave it off for good.
+//   motion_mg IMU wake-up threshold, 0 = off.     sound_db  T5838 AAD-A threshold 60..95, 0 = off.
+//   dry       arm, print the SNVS state and return 0 without powering off.
+// Returns a negative code (and logs SERR_SYS_PWR_ARM_FAIL) when it refuses.  On success it does
+// not return: either the rails drop, or - wake already pending, or the PMIC did not switch off
+// within kOffConfirmMs (SERR_SYS_PWR_STILL_ON) - the chip is reset and boots as from a wake.
+extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry) {
+  uint32_t armed = 0;
+  int rc = arm_sensors(motion_mg, sound_db, &armed);
+  if (rc == 0 && wake_s == 0 && armed == 0) return kPwrNothingArmed;
+  if (rc == 0) {
+    uint32_t alarm_s = (wake_s == 0) ? kMaxSleepS : wake_s;
+    if (alarm_s < 2u) alarm_s = 2u;
+    if (!arm_alarm(alarm_s)) rc = kPwrAlarm; else armed |= kArmRtc;
   }
-  SNVS->LPCR |= SNVS_LPCR_DP_EN_MASK | SNVS_LPCR_TOP_MASK;
-  while (true) {}
-  return -1;
+  // LPGPR is held at zero while LPSR.PGD is set, and PGD returns at every power-down; GPR_Z_DIS
+  // keeps the register usable (a write read back 0 without it, build 1799).
+  if (rc == 0 && !lpcr_update(0, SNVS_LPCR_GPR_Z_DIS_MASK)) rc = kPwrLpcr;
+  const bool pin_armed = (armed & (kArmMotion | kArmSound)) != 0u;
+  if (rc == 0 && pin_armed && !(GPIO13->PSR & kWakeupPinMask)) rc = kPwrWakeLow;
+  if (rc != 0) {
+    SERR_LOG(SERR_SYS_PWR_ARM_FAIL, (uint32_t)(-rc));
+    return rc;
+  }
+  if (dry) {
+    printf("[POWER] dry run: LPCR 0x%08lX LPSR 0x%08lX LPTAR %lu now %lu armed 0x%lX WAKEUP pin %lu\r\n",
+           (unsigned long)SNVS->LPCR, (unsigned long)SNVS->LPSR, (unsigned long)SNVS->LPTAR,
+           (unsigned long)srtc_now_s(), (unsigned long)armed, (unsigned long)(GPIO13->PSR & kWakeupPinMask));
+    return 0;
+  }
+
+  // ---- point of no return: from here the function ends in a power-off or in a reset ----
+  SERR_LOG(SERR_SYS_PWR_OFF, armed);
+  SNVS->LPGPR[0] = kMagic | kFastBoot | armed;
+  (void)sentai_detection_stop();   // status not needed: stopped or never started, both are fine here
+  sentai_fs_prepare_poweroff();    // boot log flushed, card dismounted and marked clean
+  const bool pins_ok = quiesce_snvs_pins();
+  vTaskDelay(pdMS_TO_TICKS(300));  // console drains, SNVS_00 pad settles
+  GPIO13->ISR = 0xFFFFFFFFu;
+  if (pin_armed) {
+    GPIO13->ICR1 = (GPIO13->ICR1 & ~3u) | 3u;              // IO00 falling edge
+    GPIO13->IMR = kWakeupPinMask;
+  }
+  // A wake that arrived during the teardown would be missed by the edge detector: treat it as an
+  // immediate wake (reset; the boot reports the reason from the record in LPGPR0).
+  const bool wake_pending = pin_armed && !(GPIO13->PSR & kWakeupPinMask);
+  if (pins_ok && !wake_pending) {
+    SNVS->LPCR |= SNVS_LPCR_DP_EN_MASK | SNVS_LPCR_TOP_MASK;
+    for (uint32_t waited = 0; waited < kOffConfirmMs; waited += 10u) vTaskDelay(pdMS_TO_TICKS(10));
+    SERR_LOG(SERR_SYS_PWR_STILL_ON, SNVS->LPCR);            // the rails should be gone by now
+  }
+  NVIC_SystemReset();
+  return kPwrStillOn;                                       // not reached
 }

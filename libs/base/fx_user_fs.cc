@@ -380,6 +380,7 @@ UINT try_mount_existing() {
     }
     /* Volume-dirty handling before FileX opens the media (see fat32_clean_bit above). */
     const int was_clean = fat32_clean_bit(/*set=*/0);
+    if (was_clean < 0) SERR_LOG(SERR_LFX_CLEAN_BIT_IO, 1);   /* not fatal: treated as dirty */
     const uint32_t t0 = now_us();
     UINT fx = fx_media_open(&g_fx_media, (CHAR*)"sentai_sd",
                             fx_user_media_driver(), FX_NULL,
@@ -651,11 +652,14 @@ extern "C" int FxUserUnmountClean(void) {
     g_mounted = false;
     g_unflushed_writes = 0;
     if (fl != FX_SUCCESS || cl != FX_SUCCESS) {
-        printf("[fx_user] clean unmount: flush %u close %u -- volume left marked dirty\r\n",
-               (unsigned)fl, (unsigned)cl);
+        SERR_LOG(SERR_LFX_CLEAN_UNMOUNT_FAIL, ((uint32_t)fl << 8) | (uint32_t)cl);
+        return 0;                              /* volume stays marked dirty: next mount recounts */
+    }
+    if (fat32_clean_bit(/*set=*/1) < 0) {
+        SERR_LOG(SERR_LFX_CLEAN_BIT_IO, 2);
         return 0;
     }
-    return fat32_clean_bit(/*set=*/1) >= 0 ? 1 : 0;
+    return 1;
 }
 
 extern "C" int FxUserIsMounted(void) { return g_mounted ? 1 : 0; }

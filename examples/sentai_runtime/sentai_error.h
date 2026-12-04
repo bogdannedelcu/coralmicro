@@ -257,6 +257,8 @@ extern "C" {
 #define SERR_LFX_SD_LOST        (SERR_MOD_LFX | 0x36)  // N consecutive SD command failures -> card considered removed; FS unmounted, SAFE MODE (val=consecutive_errors)
 #define SERR_LFX_STORAGE_NO_CARD (SERR_MOD_LFX | 0x37) // storage mode: SD block layer unavailable, MSC reports no medium (val=0)
 #define SERR_LFX_LOCK_RECLAIMED (SERR_MOD_LFX | 0x38)  // fs lock already owned by the calling task: a binding leaked it via an exception; reclaimed (val=task handle)
+#define SERR_LFX_CLEAN_UNMOUNT_FAIL (SERR_MOD_LFX | 0x39) // FxUserUnmountClean: flush or close failed, volume left marked dirty (val=flush_status<<8 | close_status)
+#define SERR_LFX_CLEAN_BIT_IO   (SERR_MOD_LFX | 0x3A)  // FAT32 clean-shutdown bit could not be read or written (val=1 at mount, 2 at dismount); the next mount recounts the FAT
 #define SERR_LFX_LXONLY_FAIL_SAFE (SERR_MOD_LFX | 0x2D) // FxUserOpenLxOnly: failed; refusing implicit format (val=lx_status)
 #define SERR_LFX_RESTORE_LFS    (SERR_MOD_LFX | 0xF0)  // LfsUserInit re-format failed after smoke
 
@@ -272,6 +274,10 @@ extern "C" {
 #define SERR_SYS_BOOT_ATTEMPT   (SERR_MOD_SYS | 0x01)   // Boot attempt N (val=attempt_count)
 #define SERR_SYS_PERIPH_MISSING (SERR_MOD_SYS | 0x11)  // A probed peripheral did not answer (val=PeripheralId: 1 SD, 2 cam0, 3 cam1, 4 IMU, 5 TPU); STAT LED blinks the code for 60 s
 #define SERR_SYS_FR_LOCK_TIMEOUT (SERR_MOD_SYS | 0x10)  // sentai.fr channel mutex not acquired within the bound; push dropped (val=timeouts so far)
+#define SERR_SYS_PWR_OFF        (SERR_MOD_SYS | 0x20)   // Planned SNVS power-off (info; val=armed wake sources: 1 rtc, 2 motion, 4 sound)
+#define SERR_SYS_PWR_ARM_FAIL   (SERR_MOD_SYS | 0x21)   // power_off refused, nothing torn down (val: 2 IMU, 3 mic, 4 SRTC alarm, 5 WAKEUP pin already low, 6 LPCR write did not synchronise)
+#define SERR_SYS_PWR_STILL_ON   (SERR_MOD_SYS | 0x22)   // Board still running after the power-off request; controlled reset follows (val=SNVS LPCR)
+#define SERR_SYS_WAKE           (SERR_MOD_SYS | 0x23)   // This boot is a wake from power_off (info; val: 1 rtc, 2 motion, 3 sound, 4 unknown)
 #define SERR_SYS_RECOVERY_MODE  (SERR_MOD_SYS | 0xF0)   // Recovery mode entered (val=attempts)
 #define SERR_SYS_STACK_OVF      (SERR_MOD_SYS | 0xF1)   // Stack overflow
 #define SERR_SYS_MALLOC_FAIL    (SERR_MOD_SYS | 0xF2)   // Malloc failed

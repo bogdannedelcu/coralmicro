@@ -79,7 +79,9 @@
 /*    Application Code                                                    */
 /*                                                                        */
 /**************************************************************************/
-/* SentAI change (EXP-s279, 2026-12-03) -- the only difference from the upstream file:
+/* SOUP provenance: copy of third_party/eclipse-threadx/filex/common/src/fx_fault_tolerant_enable.c
+   at submodule commit bb6e295 (MIT).  Re-derive from upstream when the submodule moves.
+   SentAI change (OP-S10-W27-T4 / EXP-s279, 2026-12-03) -- the only difference from the upstream file:
    when the caller knows the volume was closed cleanly (FAT32 ClnShut bit, see libs/base/fx_user_fs.cc)
    the FSINFO free-cluster count read by fx_media_open is trusted and the full scan of the first FAT
    below is skipped.  On the 64 GB card that scan is 7.8 MB per mount (0.48 s with 128 KB reads,

@@ -145,11 +145,14 @@ static mp_obj_t mod_sentai_sys_poke32(mp_obj_t addr_obj, mp_obj_t val_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mod_sentai_sys_poke32_obj, mod_sentai_sys_poke32);
 
-// sentai.sys.power_off(wake_s=10, motion_mg=0, sound_db=0, dry=0) -> int.  EXP-s279: SNVS deep power-down
+// sentai.sys.power_off(wake_s=10, motion_mg=0, sound_db=0, dry=0) -> int.  SNVS deep power-down
 // (PMIC rails off, ~0.03 W at the USB input); the wake is a cold boot from flash.  Wake sources, any
-// combination: wake_s = SRTC alarm in seconds (0 = none), motion_mg = IMU wake-up threshold in mg
-// (0 = off), sound_db = microphone AAD threshold 60..95 dB SPL (0 = off).  Does not return on
-// success; negative = not powered off (-1 nothing armed, -2 IMU, -3 mic, -4 alarm, -5 WAKEUP low).
+// combination: wake_s = SRTC alarm in seconds, motion_mg = IMU wake-up threshold in mg (0 = off),
+// sound_db = microphone AAD threshold 60..95 dB SPL (0 = off).  wake_s = 0 means "motion / sound
+// only"; the board then still wakes after 1 h, so it can never stay off for good.
+// Does not return when it powers off.  Negative = refused, nothing changed (also logged as
+// E:0F21): -1 nothing armed, -2 IMU, -3 microphone, -4 SRTC alarm, -5 WAKEUP pin already low,
+// -6 SNVS register write did not synchronise.
 // dry=1: arm the sources, print the SNVS state on the console and return 0 without powering off.
 #ifndef SENTAI_PLATFORM_SIM
 extern int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry);

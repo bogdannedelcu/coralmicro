@@ -140,7 +140,10 @@ status_t flexspi_nand_unlock_all_blocks(FLEXSPI_Type *base, flexspi_port_t port)
 }
 
 /* Initialize NAND Flash device */
-/* SentAI change (EXP-s279, 2026-12-03) -- differences from the upstream SDK file:
+/* SOUP provenance: copy of third_party/nxp/rt1176-sdk/components/flash/nand/flexspi/
+ * fsl_flexspi_nand_flash.c at submodule commit c1e45c83 (BSD-3-Clause).  Re-derive from upstream when
+ * the submodule moves.
+ * SentAI change (OP-S10-W27-T3 / EXP-s279, 2026-12-03) -- differences from the upstream SDK file:
  * a second read-from-cache sequence on four data lines (0x6B, 8 dummy clocks) in LUT slot 13 and a
  * switch between it and the upstream single-line 0x03 sequence.  The single-line read at the 24 MHz
  * FlexSPI1 clock is 3 MB/s: 460 ms to load the 1.4 MB application at every boot.
