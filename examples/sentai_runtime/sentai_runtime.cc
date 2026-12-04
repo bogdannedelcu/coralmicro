@@ -178,8 +178,24 @@ struct BootLogPersist {
     volatile uint32_t _rsvd;
     char              buf[kBootLogBufSize];
 };
-__attribute__((section(".sdram_boot_log"))) __attribute__((used))
+__attribute__((aligned(32), section(".sdram_boot_log"))) __attribute__((used))
 static volatile BootLogPersist g_boot_log_persist;
+
+static inline void boot_log_cache_clean_range(size_t payload_off, size_t len) {
+#if (__CORTEX_M == 7)
+    // Clean header cache line (magic/check/len) + newly written payload lines.
+    DCACHE_CleanByRange(reinterpret_cast<uint32_t>(&g_boot_log_persist), 32u);
+    if (len > 0) {
+        uintptr_t base = reinterpret_cast<uintptr_t>(g_boot_log_persist.buf + payload_off);
+        uintptr_t start = base & ~31u;
+        uintptr_t end = (base + len + 31u) & ~31u;
+        DCACHE_CleanByRange(static_cast<uint32_t>(start),
+                            static_cast<uint32_t>(end - start));
+    }
+#else
+    (void)payload_off; (void)len;
+#endif
+}
 
 // Crash-text slot (2026-10-31, audit base-M1 / §14 review MAJOR 1).  The
 // fault handlers write their decoded record here, NOT into the live boot
@@ -213,6 +229,11 @@ __attribute__((section(".sdram_bss")))
 static char     s_prev_crash_text[kCrashTextSize];
 static uint32_t s_prev_crash_len = 0;
 static uint32_t s_prev_crash_truncated = 0;
+// Separate rescue buffer for the previous boot's .sdram_boot_log payload
+// (SYS-H1): copied in boot_log_init() BEFORE resetting g_boot_log_persist.len
+// so this boot's early printf output never overwrites /log/boot_prev.log.
+__attribute__((section(".sdram_bss")))
+static char     s_prev_boot_log_buf[kBootLogBufSize];
 // Captured at real_main entry — IF the previous boot crashed mid-log,
 // these hold the magic + payload length we observed before zeroing
 // the header for the current boot's writes.  flushed to
@@ -241,6 +262,11 @@ static void boot_log_init() {
         prev_check == ~kBootLogMagic &&
         prev_len > 0 && prev_len <= kBootLogBufSize) {
         g_prev_boot_log_len = prev_len;
+        // Copy previous boot's log into the separate rescue buffer BEFORE
+        // resetting g_boot_log_persist.len = 0 for this boot (SYS-H1).
+        for (uint32_t i = 0; i < prev_len; i++) {
+            s_prev_boot_log_buf[i] = g_boot_log_persist.buf[i];
+        }
     } else {
         g_prev_boot_log_len = 0;
     }
@@ -273,6 +299,7 @@ static void boot_log_init() {
     g_boot_log_persist.check = ~kBootLogMagic;
     g_boot_log_persist.len   = 0;
     g_boot_log_persist._rsvd = 0;
+    boot_log_cache_clean_range(0, 0);
     g_boot_log_active = true;
     g_boot_log_fs_ready = false;
 }
@@ -293,24 +320,13 @@ static void boot_log_fs_init() {
     // Create /log directory if it doesn't exist
     FxUserMakeDirs("/log");
 
-    // Rescue any pre-crash trace from the previous boot's SDRAM
-    // buffer.  The header was snapshotted in boot_log_init BEFORE we
-    // clobbered it for this boot, so the data is still readable from
-    // the (now-overlapping) buffer at offset kBootLogHdrSize.  Flush
-    // it to /log/boot_prev.log; on success the trace is durable, on
-    // failure we just lose this one (the buffer is gone anyway after
-    // we start writing this boot).
+    // Rescue any pre-crash trace from the previous boot's rescue snapshot
+    // captured in boot_log_init() before this boot started logging (SYS-H1).
     if (g_prev_boot_log_len > 0 &&
         g_prev_boot_log_len <= kBootLogBufSize) {
         FxUserRemove("/log/boot_prev.log");   // best-effort discard older
-        // Direct write: header was already overwritten by boot_log_init
-        // for the current boot, but the data bytes after offset 16
-        // were NOT touched yet (this boot has only printf'd a few
-        // hundred bytes by now, all sitting in the live buffer).
-        // Use FxUserWriteFile (truncating) so the file is exactly the
-        // pre-crash trace size.
         FxUserWriteFile("/log/boot_prev.log",
-                        (const uint8_t*)g_boot_log_persist.buf,
+                        (const uint8_t*)s_prev_boot_log_buf,
                         g_prev_boot_log_len);
     }
 
@@ -410,6 +426,7 @@ static void boot_log_write(const char* data, size_t len) {
     if (to_copy > 0) {
         memcpy((void*)(g_boot_log_persist.buf + pos), data, to_copy);
         g_boot_log_persist.len = pos + to_copy;
+        boot_log_cache_clean_range(pos, to_copy);
     }
 
     // If buffer is getting full and FS ready, flush.
@@ -451,6 +468,7 @@ void boot_log_stop() {
     g_boot_log_persist.magic = 0;
     g_boot_log_persist.check = 0;
     g_boot_log_persist.len   = 0;
+    boot_log_cache_clean_range(0, 0);
 }
 
 // =============================================================================
@@ -727,6 +745,12 @@ extern "C" void sentai_sys_do_reset(void) {
     // NAND and the crash log row is lost.  Same applies to boot_log
     // entries written this boot.
     sentai_fs_prepare_poweroff();
+    // Clean D-cache on persistent NOLOAD SDRAM logs before warm reset (FS-H1).
+    sentai_storage_log_cache_clean();
+#if (__CORTEX_M == 7)
+    DCACHE_CleanByRange(reinterpret_cast<uint32_t>(&g_boot_log_persist),
+                        sizeof(g_boot_log_persist));
+#endif
     vTaskDelay(pdMS_TO_TICKS(50));
     NVIC_SystemReset();
 }
@@ -984,6 +1008,7 @@ static void RecoveryWatchdogTask(void* param) {
     g_hw_watchdog_enabled = true;
 #endif
     for (;;) {
+        sentai_fault_set_uptime(xTaskGetTickCount() * portTICK_PERIOD_MS);
         if (g_hw_watchdog_enabled) WDOG_Refresh(WDOG1);
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
@@ -1220,6 +1245,9 @@ void logf(const char* fmt, ...) {
   va_end(args);
 }
 
+extern "C" int  sentai_fs_boot_wait(uint32_t timeout_ms);
+extern "C" void sentai_power_mark_boot_ok(void);
+
 volatile int g_sentai_tpu_open_done = 0;
 
 void Main() {
@@ -1254,8 +1282,25 @@ void Main() {
   }
   g_sentai_tpu_open_done = 1;
 
-  // Park this task forever - model loading happens from Python
-  vTaskSuspend(NULL);
+  // SYS-C4: Defer boot_complete() (which clears SRC_GPR1) and kFastBoot until
+  // BOTH Edge TPU OpenDevice() AND fs_boot (SD mount + IMU + Wave-2) finish.
+  // g_sentai_tpu_open_done is already set above so Wave-2 never deadlocks.
+  (void)sentai_fs_boot_wait(25000u);
+  sentai_health_boot_complete();
+  if (sentai_health_system_mode() == SYS_MODE_NORMAL) {
+    sentai_power_mark_boot_ok();   // fast next boot (EXP-s279)
+  }
+  logf("Boot complete, system mode: %s\r\n",
+       sentai_health_system_mode() == SYS_MODE_NORMAL ? "NORMAL" :
+       sentai_health_system_mode() == SYS_MODE_DEGRADED ? "DEGRADED" :
+       sentai_health_system_mode() == SYS_MODE_SAFE ? "SAFE" :
+       sentai_health_system_mode() == SYS_MODE_RECOVERY ? "RECOVERY" : "?");
+
+  // Park this task forever - model loading happens from Python.
+  // Loop ensures an accidental vTaskResume can never return out of app_main.
+  for (;;) {
+    vTaskSuspend(NULL);
+  }
 }
 
 }  // namespace
@@ -1278,16 +1323,27 @@ extern "C" int sentai_tpu_get_mode(void) {
   }
 }
 
+// EXP-s279: 1 once the SD mount and the boot steps that depend on it have finished (mounted or not).
+static volatile int g_sentai_fs_boot_done = 0;
+extern "C" int sentai_fs_boot_wait(uint32_t timeout_ms) {
+  for (uint32_t waited = 0; !g_sentai_fs_boot_done && waited < timeout_ms; waited += 10) vTaskDelay(pdMS_TO_TICKS(10));
+  return g_sentai_fs_boot_done;
+}
+
 // Enter RECOVERY MODE: minimal USB + REPL only, no application code.
 // Called when boot_attempts >= 3 (consecutive crash/hang loop detected).
 // USB CDC is already up (initialized by main_freertos before app_main),
 // so the board is ALWAYS reflashable without button press.
-// NEVER returns — parks in coralmicro::Main().
+// NEVER returns — skips coralmicro::Main() / TPU / crazy / main.py (SYS-C4).
 [[noreturn]] static void enter_recovery_mode(uint32_t attempts) {
     s_in_recovery_mode = true;
+    // Unblock mp_repl immediately (fs_boot task is not spawned in recovery, SYS-C4).
+    g_sentai_fs_boot_done = 1;
 
     // Minimal subsystem init — only what REPL needs
     sentai_health_init();
+    // Latch sticky RECOVERY mode before any health updates (HLT-H1).
+    sentai_health_set_recovery_mode();
     boot_log_init();
     coralmicro::app_start_tick = xTaskGetTickCount();
 
@@ -1299,40 +1355,31 @@ extern "C" int sentai_tpu_get_mode(void) {
                      (unsigned long)::sentai_boot_prev_progress(),
                      (unsigned long)::sentai_boot_storage_attempts(),
                      (unsigned long)::sentai_boot_sram_magic());
-    coralmicro::logf("Reflash: python3 scripts/flashtool.py -e sentai_runtime\r\n");
+    coralmicro::logf("Reflash: .venv-flash/bin/python3 scripts/flashtool.py -e sentai_runtime\r\n");
 
-    // Mount LFS + open /log/boot.log (LFS already mounted by main_freertos)
-    boot_log_fs_init();
-
-    // Write recovery event to crash log for post-mortem analysis
-    crash_log_write("RECOVERY_MODE", "Boot loop: 3+ consecutive crashes");
-
-    // Start MicroPython REPL — user can inspect files, check status, reflash
+    // Start MicroPython REPL — user can inspect status and reflash
     micropython_start_repl_task(16384, tskIDLE_PRIORITY + 1);
 
     // Start recovery watchdog (unconditionally kicks — recovery mode never crashes)
     xTaskCreate(RecoveryWatchdogTask, "rcv_wdog", 512, nullptr,
                 configMAX_PRIORITIES - 2, nullptr);
 
-    // Mark boot complete:
-    //   - Clears SRC_GPR boot counter → next boot (after reflash) starts fresh
-    //   - Marks REPL as healthy for diag API
+    // Clear SRC_GPR1 boot counter (RECOVERY mode stays sticky per HLT-H1).
     sentai_health_boot_complete();
 
-    // Override system mode to RECOVERY so sentai.diag.sys_mode() returns "RECOVERY"
-    sentai_health_set_recovery_mode();
+    coralmicro::logf("Recovery: REPL active, boot counter cleared (TPU/crazy/main.py skipped).\r\n");
 
-    coralmicro::logf("Recovery: REPL active, boot counter cleared.\r\n");
-
-    // Park here — REPL task handles all user interaction
-    coralmicro::Main();
-    for (;;) {}  // unreachable — silences [[noreturn]] warning
+    // Park cleanly without calling coralmicro::Main() / OpenDevice() (SYS-C4).
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
 }
 
 // FreeRTOS hook: Called when stack overflow is detected
 extern "C" void vApplicationStackOverflowHook(TaskHandle_t xTask,
                                               char* pcTaskName) {
     (void)xTask;
+    __asm volatile("cpsid i" ::: "memory");
     // Pack first 4 chars of task name into a uint32 for the breadcrumb
     uint32_t name_hash = 0;
     for (int i = 0; i < 4 && pcTaskName[i]; i++) {
@@ -1342,11 +1389,15 @@ extern "C" void vApplicationStackOverflowHook(TaskHandle_t xTask,
     // printf / SERR_LOG / dmesg take task-level critical sections there
     // and trip configASSERT, which re-entered the reset path and lost the
     // record (2026-10-31 audit base-M1).  Breadcrumb + text go through the
-    // fault-safe path instead; the text surfaces in /log/boot_prev.log.
+    // fault-safe path instead; the text surfaces in /log/crash_prev.txt.
     sentai_fault_stack_overflow_record(pcTaskName, name_hash,
                                        (uint32_t)__builtin_return_address(0));
-    // Reset immediately — watchdog/boot counter will handle repeated failures
-    (*(volatile uint32_t*)0xE000ED0CUL) = (0x5FAUL << 16U) | (1UL << 2U);
+    // Reset immediately preserving PRIGROUP + DSB (FLT-H2)
+    __asm volatile("dsb 0xF" ::: "memory");
+    volatile uint32_t* aircr = (volatile uint32_t*)0xE000ED0CUL;
+    uint32_t prigroup = (*aircr) & 0x00000700UL;
+    *aircr = (0x5FAUL << 16U) | prigroup | (1UL << 2U);
+    __asm volatile("dsb 0xF" ::: "memory");
     for (;;) {}
 }
 
@@ -1356,13 +1407,6 @@ extern "C" int  FxUserBootMount(uint32_t deadline_ms);
 extern "C" int  FxUserOpenBlockOnly(void);
 extern "C" int  sentai_storage_log_flush_to_fs(void);
 extern "C" void sentai_msc_set_unit_ready(int on);
-
-// EXP-s279: 1 once the SD mount and the boot steps that depend on it have finished (mounted or not).
-static volatile int g_sentai_fs_boot_done = 0;
-extern "C" int sentai_fs_boot_wait(uint32_t timeout_ms) {
-  for (uint32_t waited = 0; !g_sentai_fs_boot_done && waited < timeout_ms; waited += 10) vTaskDelay(pdMS_TO_TICKS(10));
-  return g_sentai_fs_boot_done;
-}
 
 // EXP-s279: deep power-down support (sentai_power.cc).
 extern "C" void sentai_power_boot_snapshot(void);
@@ -1679,14 +1723,6 @@ extern "C" void app_main(void* param) {
   start_network_watchdog();
   coralmicro::logf("Watchdog started (WDOG1 30 s; resets only if the scheduler stalls — idle is not a fault)\r\n");
 
-  // Mark boot complete — transitions from BOOTING to NORMAL (if healthy)
-  sentai_health_boot_complete();
-  if (sentai_health_system_mode() == SYS_MODE_NORMAL) sentai_power_mark_boot_ok();   // fast next boot (EXP-s279)
-  coralmicro::logf("Boot complete, system mode: %s\r\n",
-      sentai_health_system_mode() == SYS_MODE_NORMAL ? "NORMAL" :
-      sentai_health_system_mode() == SYS_MODE_DEGRADED ? "DEGRADED" :
-      sentai_health_system_mode() == SYS_MODE_SAFE ? "SAFE" : "?");
-
   // M4 offload DISABLED 2026-05-05 (build #1130+): SAD moved to M7
   // entirely (see flow_task.cc header).  M4 had unreliable SysTick
   // calibration without BOARD_InitBootClocks (would have reset M7's
@@ -1694,8 +1730,10 @@ extern "C" void app_main(void* param) {
   // cross-core sync + watchdog complications.
   coralmicro::logf("M4 offload: disabled (flow runs on M7).\r\n");
 
+  // SYS-C4: coralmicro::Main() opens EdgeTPU, waits for fs_boot, then calls
+  // sentai_health_boot_complete() + sentai_power_mark_boot_ok() before parking.
   coralmicro::Main();
-  // Main() parks itself with vTaskSuspend - never returns
+  // Main() parks itself in an infinite vTaskSuspend loop - never returns
 }
 
 // Runtime opt-in for the M4 core.  Called by MicroPython via

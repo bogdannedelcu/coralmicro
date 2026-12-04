@@ -200,11 +200,21 @@ static void LfsTaskFn(void* /*arg*/) {
         // Block until a request arrives (yields CPU — correct FreeRTOS pattern)
         xQueueReceive(s_req_queue, &req, portMAX_DELAY);
 
-        // Acquire application-level mutex.
+        // Acquire application-level mutex with an explicit bound (FS-H1).
         // Blocking is safe here: this is NOT tcpip_thread.
         // Priority inheritance boosts any lower-priority holder (e.g. mp_repl)
         // to our priority (2) while we wait, keeping the system responsive.
-        if (s_lfs_mutex) xSemaphoreTake(s_lfs_mutex, portMAX_DELAY);
+        constexpr TickType_t kLfsTaskMutexTimeoutMs = 5000;
+        if (s_lfs_mutex &&
+            xSemaphoreTake(s_lfs_mutex, pdMS_TO_TICKS(kLfsTaskMutexTimeoutMs)) != pdTRUE) {
+            SERR_LOG(SERR_LFX_LOCK_TIMEOUT, kLfsTaskMutexTimeoutMs);
+            taskENTER_CRITICAL();
+            if (s_slot_state == SLOT_PENDING && req.seq == s_slot_seq) {
+                s_slot_state = SLOT_IDLE;
+            }
+            taskEXIT_CRITICAL();
+            continue;
+        }
 
         size_t len = 0;
         if (req.type == FS_REQ_LS) {

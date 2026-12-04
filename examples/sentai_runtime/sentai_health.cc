@@ -17,6 +17,8 @@
 
 // Health records for all subsystems
 static HealthRecord_t s_health[SUBSYS_COUNT];
+// Consecutive successes per subsystem for recovery hysteresis (HLT-H1)
+static uint32_t s_consec_ok[SUBSYS_COUNT];
 
 // Mutex for thread-safe access
 static SemaphoreHandle_t s_health_mutex = nullptr;
@@ -48,9 +50,10 @@ static void update_subsys_state(SubsystemId_t subsys) {
             if (rec->consecutive_fails >= HEALTH_FAULT_THRESHOLD) {
                 rec->state = HEALTH_FAULTED;
                 rec->fault_entries++;
-            } else if (rec->consecutive_fails == 0) {
-                // Track successful operations needed to recover
-                // Check if last_success_ms indicates recent success
+            } else if (rec->consecutive_fails == 0 &&
+                       s_consec_ok[subsys] >= HEALTH_RECOVER_SUCCESS) {
+                // Recovery hysteresis: require HEALTH_RECOVER_SUCCESS consecutive
+                // successes before returning to HEALTHY (HLT-H1).
                 rec->state = HEALTH_HEALTHY;
             }
             break;
@@ -60,7 +63,8 @@ static void update_subsys_state(SubsystemId_t subsys) {
             break;
             
         case HEALTH_RECOVERING:
-            if (rec->consecutive_fails == 0) {
+            if (rec->consecutive_fails == 0 &&
+                s_consec_ok[subsys] >= HEALTH_RECOVER_SUCCESS) {
                 rec->state = HEALTH_HEALTHY;
             } else if (rec->consecutive_fails >= HEALTH_DEGRADE_THRESHOLD) {
                 rec->state = HEALTH_FAULTED;
@@ -75,6 +79,10 @@ static void update_subsys_state(SubsystemId_t subsys) {
 }
 
 static void update_system_mode(void) {
+    // Keep RECOVERY sticky and protect BOOTING until sentai_health_boot_complete() (HLT-H1).
+    if (s_system_mode == SYS_MODE_RECOVERY || s_system_mode == SYS_MODE_BOOTING) {
+        return;
+    }
     int faulted_count = 0;
     int degraded_count = 0;
     int healthy_count = 0;
@@ -122,6 +130,7 @@ void sentai_health_init(void) {
     for (int i = 0; i < SUBSYS_COUNT; i++) {
         memset(&s_health[i], 0, sizeof(HealthRecord_t));
         s_health[i].state = HEALTH_UNAVAILABLE;
+        s_consec_ok[i] = 0;
     }
     
     s_system_mode = SYS_MODE_BOOTING;
@@ -145,6 +154,7 @@ void sentai_health_success(SubsystemId_t subsys) {
 
     rec->success_count++;
     rec->consecutive_fails = 0;
+    s_consec_ok[subsys]++;
     rec->last_success_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
 
     update_subsys_state(subsys);
@@ -170,6 +180,7 @@ void sentai_health_fail(SubsystemId_t subsys) {
 
     rec->fail_count++;
     rec->consecutive_fails++;
+    s_consec_ok[subsys] = 0;
 
     update_subsys_state(subsys);
     update_system_mode();
@@ -194,6 +205,7 @@ void sentai_health_timeout(SubsystemId_t subsys) {
 
     rec->timeout_count++;
     rec->consecutive_fails++;
+    s_consec_ok[subsys] = 0;
 
     update_subsys_state(subsys);
     update_system_mode();
@@ -226,6 +238,7 @@ void sentai_health_set_unavailable(SubsystemId_t subsys) {
     
     if (xSemaphoreTake(s_health_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
         s_health[subsys].state = HEALTH_UNAVAILABLE;
+        s_consec_ok[subsys] = 0;
         update_system_mode();
         xSemaphoreGive(s_health_mutex);
     }
@@ -238,6 +251,7 @@ void sentai_health_set_recovering(SubsystemId_t subsys) {
     if (xSemaphoreTake(s_health_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
         s_health[subsys].state = HEALTH_RECOVERING;
         s_health[subsys].consecutive_fails = 0;
+        s_consec_ok[subsys] = 0;
         update_system_mode();
         xSemaphoreGive(s_health_mutex);
     }
@@ -250,8 +264,8 @@ int sentai_health_summary(char* buf, int buf_size) {
     int remaining = buf_size - 1; // Leave room for null terminator
     
     // System mode (compact)
-    static const char mode_ids[] = "BNDS?";  // Boot/Normal/Degrad/Safe/?
-    int n = snprintf(buf + pos, remaining, "M:%c\n", mode_ids[s_system_mode < 5 ? s_system_mode : 4]);
+    static const char mode_ids[] = "BNDSR?";  // Boot/Normal/Degrad/Safe/Recovery/?
+    int n = snprintf(buf + pos, remaining, "M:%c\n", mode_ids[s_system_mode <= SYS_MODE_RECOVERY ? s_system_mode : 5]);
     if (n > 0 && n < remaining) { pos += n; remaining -= n; }
     
     // Per-subsystem summary (compact: name:state:ok:fail:to)
@@ -271,23 +285,24 @@ int sentai_health_summary(char* buf, int buf_size) {
 }
 
 void sentai_health_boot_complete(void) {
+    // Phase 8.4 / HLT-H1: Unconditionally clear SRC_GPR1 boot-attempt counter.
+    // Never gate anti-brick counter clearing on a mutex take.
+    SRC_SetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister1, 0);
+
     if (!s_health_mutex) return;
     
     if (xSemaphoreTake(s_health_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-        // Phase 8.4: Clear SRC_GPR boot-attempt counter.
-        // Marks that this boot reached a safe checkpoint (REPL started or recovery active).
-        // Next cold-wake starts with boot_attempts=0 so crash loops can be re-detected.
-        SRC_SetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister1, 0);
-
         // Mark REPL as healthy since it just started
         if (s_health[SUBSYS_REPL].state == HEALTH_UNAVAILABLE) {
             s_health[SUBSYS_REPL].state = HEALTH_HEALTHY;
             s_health[SUBSYS_REPL].success_count = 1;
+            s_consec_ok[SUBSYS_REPL] = 1;
             s_health[SUBSYS_REPL].last_success_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
         }
         
-        // Transition from BOOTING to appropriate mode
+        // Transition from BOOTING to appropriate mode (keep RECOVERY sticky).
         if (s_system_mode == SYS_MODE_BOOTING) {
+            s_system_mode = SYS_MODE_NORMAL;
             update_system_mode();
         }
         
@@ -315,8 +330,17 @@ __attribute__((section(".sdram_bss"))) StackType_t s_led_stack[512];
 TaskHandle_t s_led_task = nullptr;
 
 inline void led(bool on) { coralmicro::LedSet(coralmicro::Led::kStatus, on); }
+inline bool window_open_locked(TickType_t now) {
+    if (s_led_window_open && (int32_t)(s_led_window_end - now) <= 0) {
+        s_led_window_open = 0;
+    }
+    return s_led_window_open != 0;
+}
 inline bool window_open() {
-    return s_led_window_open && (int32_t)(s_led_window_end - xTaskGetTickCount()) > 0;
+    taskENTER_CRITICAL();
+    bool open = window_open_locked(xTaskGetTickCount());
+    taskEXIT_CRITICAL();
+    return open;
 }
 // Sleep in 50 ms slices so a newly reported fault restarts the pattern promptly.
 void led_wait(uint32_t ms) {
@@ -324,13 +348,22 @@ void led_wait(uint32_t ms) {
 }
 void led_task(void*) {
     for (;;) {
+        bool ok_flash = false;
+        bool open = false;
+        uint32_t mask = 0;
+        taskENTER_CRITICAL();
         if (s_led_ok_pending) {
             s_led_ok_pending = 0;
+            ok_flash = true;
+        }
+        open = window_open_locked(xTaskGetTickCount());
+        mask = s_periph_missing;
+        taskEXIT_CRITICAL();
+
+        if (ok_flash) {
             for (int i = 0; i < 3; ++i) { led(true); led_wait(80); led(false); led_wait(120); }
         }
-        if (!window_open()) { led(false); s_led_window_open = 0; vTaskDelay(pdMS_TO_TICKS(200)); continue; }
-        uint32_t mask = s_periph_missing;
-        if (mask == 0) { led(false); vTaskDelay(pdMS_TO_TICKS(200)); continue; }
+        if (!open || mask == 0) { led(false); vTaskDelay(pdMS_TO_TICKS(200)); continue; }
         for (uint32_t id = 1; id < PERIPH_COUNT && window_open(); ++id) {
             if (!(mask & (1u << id))) continue;
             for (uint32_t n = 0; n < id; ++n) { led(true); led_wait(150); led(false); led_wait(150); }
@@ -343,30 +376,62 @@ void led_task(void*) {
 
 void sentai_health_periph(PeripheralId_t id, int present) {
     if (id <= 0 || id >= PERIPH_COUNT) return;
-    uint32_t bit = 1u << id;
+    const uint32_t bit = 1u << id;
+    bool newly = false;
+    taskENTER_CRITICAL();
     s_periph_known |= bit;
     if (present) {
         s_periph_missing &= ~bit;
     } else {
-        bool newly = (s_periph_missing & bit) == 0;
+        newly = (s_periph_missing & bit) == 0;
         s_periph_missing |= bit;
         if (newly) {
-            SERR_LOG(SERR_SYS_PERIPH_MISSING, (uint32_t)id);
             s_led_window_end = xTaskGetTickCount() + pdMS_TO_TICKS(kLedWindowMs);
             s_led_window_open = 1;
         }
     }
+    taskEXIT_CRITICAL();
+    if (newly) {
+        SERR_LOG(SERR_SYS_PERIPH_MISSING, (uint32_t)id);
+    }
 }
-uint32_t sentai_health_periph_missing_mask(void) { return s_periph_missing; }
-uint32_t sentai_health_periph_known_mask(void)   { return s_periph_known; }
+uint32_t sentai_health_periph_missing_mask(void) {
+    taskENTER_CRITICAL();
+    uint32_t v = s_periph_missing;
+    taskEXIT_CRITICAL();
+    return v;
+}
+uint32_t sentai_health_periph_known_mask(void) {
+    taskENTER_CRITICAL();
+    uint32_t v = s_periph_known;
+    taskEXIT_CRITICAL();
+    return v;
+}
 uint32_t sentai_health_led_remaining_ms(void) {
-    if (!window_open()) return 0;
-    return (uint32_t)((s_led_window_end - xTaskGetTickCount()) * portTICK_PERIOD_MS);
+    uint32_t rem_ms = 0;
+    taskENTER_CRITICAL();
+    TickType_t now = xTaskGetTickCount();
+    if (s_led_window_open) {
+        int32_t diff = (int32_t)(s_led_window_end - now);
+        if (diff > 0) {
+            rem_ms = (uint32_t)diff * (uint32_t)portTICK_PERIOD_MS;
+        } else {
+            s_led_window_open = 0;
+        }
+    }
+    taskEXIT_CRITICAL();
+    return rem_ms;
 }
 void sentai_health_led_start(void) {
     if (s_led_task) return;
-    if (s_periph_missing == 0) s_led_ok_pending = 1;
-    else { s_led_window_end = xTaskGetTickCount() + pdMS_TO_TICKS(kLedWindowMs); s_led_window_open = 1; }
+    taskENTER_CRITICAL();
+    if (s_periph_missing == 0) {
+        s_led_ok_pending = 1;
+    } else {
+        s_led_window_end = xTaskGetTickCount() + pdMS_TO_TICKS(kLedWindowMs);
+        s_led_window_open = 1;
+    }
+    taskEXIT_CRITICAL();
     s_led_task = xTaskCreateStatic(led_task, "health_led", 512, nullptr, tskIDLE_PRIORITY + 1,
                                    s_led_stack, &s_led_tcb);
 }
@@ -376,9 +441,11 @@ int sentai_health_is_safe_mode(void) {
 }
 
 void sentai_health_set_recovery_mode(void) {
-    if (!s_health_mutex) return;
-    if (xSemaphoreTake(s_health_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+    // Recovery mode is anti-brick: always latch even if mutex is unavailable (HLT-H1).
+    if (s_health_mutex && xSemaphoreTake(s_health_mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
         s_system_mode = SYS_MODE_RECOVERY;
         xSemaphoreGive(s_health_mutex);
+    } else {
+        s_system_mode = SYS_MODE_RECOVERY;
     }
 }

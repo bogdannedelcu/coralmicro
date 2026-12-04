@@ -85,6 +85,12 @@ void FxUserUnmount(void);
 /* Flush, close and mark the FAT32 volume cleanly shut down (planned power-off / reset). */
 int FxUserUnmountClean(void);
 int  FxUserIsMounted(void);
+int  FxUserIsMscActive(void);
+
+/* Serialized raw single-sector read under g_fx_mutex (for sentai.sdcard
+ * diagnostics so raw USDHC1 reads cannot race with active FileX I/O).
+ * Returns 1 on success, 0 on failure or lock timeout. */
+int  FxUserRawReadSector(uint32_t lba, uint8_t* buf);
 
 /* Force a FAT-table flush so any pending writes hit NAND.  Used as an
  * explicit "save now" — Phase 3.2 dropped the per-call flush from
@@ -246,6 +252,7 @@ void sentai_storage_log_init(void);
  * Called from the default-mode boot path AFTER FxUserInit succeeds.
  * Returns the number of bytes flushed (0 if nothing to flush). */
 int sentai_storage_log_flush_to_fs(void);
+void sentai_storage_log_cache_clean(void);
 
 /* ===== Bench helpers (non-destructive) =============================== */
 

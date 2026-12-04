@@ -146,11 +146,42 @@ static inline void log_sd_error(uint32_t code, uint32_t val) {
   }
 }
 static inline bool lba_range_ok(uint32_t lba, uint32_t count) {
-  const uint32_t total = coralmicro::SDCard::GetBlockCount();
-  if (count > total || lba > total - count) {
+  const uint64_t total = coralmicro::SDCard::GetBlockCount();
+  if (count == 0u || (uint64_t)lba + (uint64_t)count > total) {
     log_sd_error(SERR_LFX_LBA_RANGE, lba);
     return false;
   }
+  return true;
+}
+
+/* Validate logical sector range against partition bounds + physical card size
+ * using 64-bit arithmetic to eliminate 32-bit LBA wraparound (FS-H1). */
+static inline bool driver_sector_range_ok(uint32_t logical_sector,
+                                          uint32_t sectors,
+                                          uint32_t* phys_lba_out) {
+  const uint64_t card_blocks = coralmicro::SDCard::GetBlockCount();
+  const uint64_t log64 = (uint64_t)logical_sector;
+  const uint64_t cnt64 = (uint64_t)sectors;
+  const uint64_t start64 = (uint64_t)s_part_start;
+  if (cnt64 == 0ULL || start64 >= card_blocks) {
+    log_sd_error(SERR_LFX_LBA_RANGE, logical_sector);
+    return false;
+  }
+  const uint64_t max_part = card_blocks - start64;
+  const uint64_t part_limit =
+      (s_part_size != 0u && (uint64_t)s_part_size <= max_part)
+          ? (uint64_t)s_part_size
+          : max_part;
+  if (log64 > part_limit || cnt64 > part_limit - log64) {
+    log_sd_error(SERR_LFX_LBA_RANGE, logical_sector);
+    return false;
+  }
+  const uint64_t phys64 = start64 + log64;
+  if (phys64 > 0xFFFFFFFFULL || phys64 + cnt64 > card_blocks) {
+    log_sd_error(SERR_LFX_LBA_RANGE, logical_sector);
+    return false;
+  }
+  *phys_lba_out = (uint32_t)phys64;
   return true;
 }
 
@@ -236,7 +267,12 @@ void fx_sd_driver(void* fx_media_ptr) {
      * sector at 2*start.  validate_boot_sector() check 10 rejects a VBR
      * whose hidden_sectors disagrees with the MBR start. */
     case FX_DRIVER_READ: {
-      ULONG lba = media_ptr->fx_media_driver_logical_sector + s_part_start;
+      uint32_t lba = 0;
+      if (!driver_sector_range_ok(media_ptr->fx_media_driver_logical_sector,
+                                  media_ptr->fx_media_driver_sectors, &lba)) {
+        media_ptr->fx_media_driver_status = FX_IO_ERROR;
+        break;
+      }
       media_ptr->fx_media_driver_status =
           FxSdRead(lba, buffer, media_ptr->fx_media_driver_sectors)
               ? FX_SUCCESS : FX_IO_ERROR;
@@ -244,7 +280,12 @@ void fx_sd_driver(void* fx_media_ptr) {
     }
 
     case FX_DRIVER_WRITE: {
-      ULONG lba = media_ptr->fx_media_driver_logical_sector + s_part_start;
+      uint32_t lba = 0;
+      if (!driver_sector_range_ok(media_ptr->fx_media_driver_logical_sector,
+                                  media_ptr->fx_media_driver_sectors, &lba)) {
+        media_ptr->fx_media_driver_status = FX_IO_ERROR;
+        break;
+      }
       media_ptr->fx_media_driver_status =
           FxSdWrite(lba, buffer, media_ptr->fx_media_driver_sectors)
               ? FX_SUCCESS : FX_IO_ERROR;
@@ -279,6 +320,13 @@ void fx_sd_driver(void* fx_media_ptr) {
       }
       ULONG start = 0, size = 0;
       if (_fx_partition_offset_calculate(buffer, 0, &start, &size) != FX_SUCCESS) {
+        media_ptr->fx_media_driver_status = FX_IO_ERROR;
+        break;
+      }
+      const uint64_t card_blocks = coralmicro::SDCard::GetBlockCount();
+      if ((uint64_t)start >= card_blocks ||
+          (size != 0u && (uint64_t)start + (uint64_t)size > card_blocks)) {
+        log_sd_error(SERR_LFX_LBA_RANGE, (uint32_t)start);
         media_ptr->fx_media_driver_status = FX_IO_ERROR;
         break;
       }

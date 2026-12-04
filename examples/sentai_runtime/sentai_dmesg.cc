@@ -20,6 +20,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef SENTAI_PLATFORM_SIM
+#include "libs/base/timer.h"
+#endif
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
 #include "third_party/freertos_kernel/include/task.h"
 
@@ -36,29 +39,27 @@ static_assert((DMESG_BUF_SIZE & DMESG_BUF_MASK) == 0,
 #define DMESG_LINE_MAX   256U
 
 static char     g_dmesg_buf[DMESG_BUF_SIZE] __attribute__((section(".sdram_bss")));
-// Producer (write) index — monotonic 32-bit, masked when used.
+// Producer (write) index — strictly monotonic 32-bit, never reset on clear (DMG-H2).
 static volatile uint32_t g_dmesg_head = 0;
+// Clear generation counter — incremented by sentai_dmesg_clear() so sliced
+// readers never splice pre-clear and post-clear data (DMG-H2).
+static volatile uint32_t g_dmesg_gen = 0;
 // Bytes currently held in the buffer (≤ DMESG_BUF_SIZE).
 static volatile uint32_t g_dmesg_count = 0;
-// Total bytes silently dropped by overwrite (informational).
+// Total bytes silently dropped by overwrite or ISR omission (informational).
 static volatile uint32_t g_dmesg_dropped = 0;
+// Count of formatted log calls dropped because they ran in ISR context (DMG-H1).
+static volatile uint32_t g_dmesg_isr_dropped = 0;
 
-// Tick → ms helper that works in either task or ISR context.
-extern volatile uint32_t g_sentai_uptime_ms;  // updated by health task
-
+// Millisecond-resolution monotonic uptime (DMG-H2).
+// Uses GPT1 hardware microseconds on ARM (safe in task and ISR context,
+// immune to SysTick under-counting during TPU invokes and 5 s watchdog steps).
 static inline uint32_t dmesg_now_ms(void) {
-    // Prefer the periodically-updated uptime hint (works in ISR).
-    // Fallback to xTaskGetTickCount (task context) if the hint is zero.
-    uint32_t hint = g_sentai_uptime_ms;
-    if (hint != 0U) return hint;
 #if defined(SENTAI_PLATFORM_SIM)
-    if (true) {
+    return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
 #else
-    if (xPortIsInsideInterrupt() == pdFALSE) {
+    return (uint32_t)(coralmicro::TimerMicros() / 1000ULL);
 #endif
-        return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
-    }
-    return 0U;
 }
 
 const char *sentai_dmesg_basename(const char *path) {
@@ -101,7 +102,10 @@ static void dmesg_append_locked(const char *src, uint32_t n) {
     g_dmesg_count = new_count;
 }
 
-void sentai_dmesg_v(dmesg_level_t level, const char *fmt, va_list ap) {
+// Task-context formatting path: kept noinline so `char line[256]` + vsnprintf
+// stack frame is NEVER allocated on the 1 KiB MSP ISR stack (DMG-H1).
+static __attribute__((noinline)) void sentai_dmesg_v_task(
+    dmesg_level_t level, const char *fmt, va_list ap) {
     static const char level_chars[] = "DIWE";
     char line[DMESG_LINE_MAX];
     uint32_t ts = dmesg_now_ms();
@@ -126,6 +130,24 @@ void sentai_dmesg_v(dmesg_level_t level, const char *fmt, va_list ap) {
     UBaseType_t saved = taskENTER_CRITICAL_FROM_ISR();
     dmesg_append_locked(line, n);
     taskEXIT_CRITICAL_FROM_ISR(saved);
+}
+
+void sentai_dmesg_v(dmesg_level_t level, const char *fmt, va_list ap) {
+#if !defined(SENTAI_PLATFORM_SIM)
+    // Never run 256 B line buffer + vsnprintf on the 1 KiB MSP ISR stack (DMG-H1).
+    if (xPortIsInsideInterrupt() != pdFALSE) {
+        static const char kIsrDropMsg[] = "[ISR] dmesg dropped (use task context)\n";
+        UBaseType_t saved = taskENTER_CRITICAL_FROM_ISR();
+        g_dmesg_isr_dropped++;
+        g_dmesg_dropped++;
+        if (g_dmesg_isr_dropped == 1U || (g_dmesg_isr_dropped & 63U) == 0U) {
+            dmesg_append_locked(kIsrDropMsg, (uint32_t)(sizeof(kIsrDropMsg) - 1U));
+        }
+        taskEXIT_CRITICAL_FROM_ISR(saved);
+        return;
+    }
+#endif
+    sentai_dmesg_v_task(level, fmt, ap);
 }
 
 void sentai_dmesg(dmesg_level_t level, const char *fmt, ...) {
@@ -153,6 +175,7 @@ size_t sentai_dmesg_read(char *out, size_t out_size) {
     UBaseType_t saved = taskENTER_CRITICAL_FROM_ISR();
     uint32_t count = g_dmesg_count;
     uint32_t head0 = g_dmesg_head;
+    uint32_t gen0  = g_dmesg_gen;
     taskEXIT_CRITICAL_FROM_ISR(saved);
 
     uint32_t head = head0 & DMESG_BUF_MASK;
@@ -178,6 +201,12 @@ size_t sentai_dmesg_read(char *out, size_t out_size) {
         if (first > n) first = n;
 
         saved = taskENTER_CRITICAL_FROM_ISR();
+        if (g_dmesg_gen != gen0) {
+            // Clear raced mid-read: stop immediately so pre/post-clear data is
+            // never spliced (DMG-H2).
+            taskEXIT_CRITICAL_FROM_ISR(saved);
+            break;
+        }
         uint32_t appended = g_dmesg_head - head0;
         if (appended > slack + (uint32_t)done) {
             // Writers overtook this slice: what we would copy is no longer
@@ -198,8 +227,10 @@ size_t sentai_dmesg_read(char *out, size_t out_size) {
 
 void sentai_dmesg_clear(void) {
     UBaseType_t saved = taskENTER_CRITICAL_FROM_ISR();
-    g_dmesg_count = 0U;
-    g_dmesg_head  = 0U;
+    g_dmesg_count   = 0U;
+    // Keep g_dmesg_head strictly monotonic and bump generation so concurrent
+    // sliced readers never splice pre/post-clear data (DMG-H2).
+    g_dmesg_gen++;
     g_dmesg_dropped = 0U;
     taskEXIT_CRITICAL_FROM_ISR(saved);
 }

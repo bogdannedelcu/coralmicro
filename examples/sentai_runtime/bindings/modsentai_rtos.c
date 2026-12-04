@@ -53,31 +53,63 @@ static mp_obj_t mod_sentai_cycles(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_cycles_obj, mod_sentai_cycles);
 
 // ===================== FreeRTOS task listing =====================
+// Single shared task-list capacity (SYS-H2): bumped to 40 across all RTOS
+// inspection/control APIs so pipelines with 27+ tasks are never truncated.
+// Static BSS in liblibmicropython.a lands in .sdram_bss (saves ~1.6 KB of
+// mp_repl stack per call; single-threaded MicroPython context).
+#define SENTAI_RTOS_MAX_TASKS 40
+static TaskStatus_t s_rtos_task_buf[SENTAI_RTOS_MAX_TASKS];
+static TaskHandle_t s_rtos_suspended[SENTAI_RTOS_MAX_TASKS];
+static UBaseType_t  s_rtos_suspended_count = 0;
+
+static void rtos_track_suspended(TaskHandle_t h) {
+    for (UBaseType_t i = 0; i < s_rtos_suspended_count; i++) {
+        if (s_rtos_suspended[i] == h) return;
+    }
+    if (s_rtos_suspended_count < SENTAI_RTOS_MAX_TASKS) {
+        s_rtos_suspended[s_rtos_suspended_count++] = h;
+    }
+}
+
+static int rtos_untrack_suspended(TaskHandle_t h) {
+    for (UBaseType_t i = 0; i < s_rtos_suspended_count; i++) {
+        if (s_rtos_suspended[i] == h) {
+            s_rtos_suspended[i] = s_rtos_suspended[--s_rtos_suspended_count];
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int rtos_is_tracked_suspended(TaskHandle_t h) {
+    for (UBaseType_t i = 0; i < s_rtos_suspended_count; i++) {
+        if (s_rtos_suspended[i] == h) return 1;
+    }
+    return 0;
+}
 
 // sentai.rtos.tasks() -> list of (name, state, priority, stack_hwm) tuples
 // Lists all FreeRTOS tasks currently in the system.
 // state: "running", "ready", "blocked", "suspended", "deleted"
 // stack_hwm: minimum free stack (words) since task creation (high water mark)
 static mp_obj_t mod_sentai_tasks(void) {
-    #define MAX_TASKS 32
-    TaskStatus_t task_buf[MAX_TASKS];
     uint32_t total_runtime;
-    UBaseType_t n = uxTaskGetSystemState(task_buf, MAX_TASKS, &total_runtime);
+    UBaseType_t n = uxTaskGetSystemState(s_rtos_task_buf, SENTAI_RTOS_MAX_TASKS, &total_runtime);
 
     // Warn if the system has more tasks than our buffer can hold
-    if (n == MAX_TASKS) {
-        // Buffer may be full (actual count unknown — FreeRTOS returns at most MAX_TASKS)
-        printf("[sentai.rtos] WARNING: task list truncated at %d entries\r\n", MAX_TASKS);
+    if (n == SENTAI_RTOS_MAX_TASKS) {
+        // Buffer may be full (actual count unknown — FreeRTOS returns at most SENTAI_RTOS_MAX_TASKS)
+        printf("[sentai.rtos] WARNING: task list truncated at %d entries\r\n", SENTAI_RTOS_MAX_TASKS);
     }
 
     mp_obj_list_t* result = MP_OBJ_TO_PTR(mp_obj_new_list(0, NULL));
 
     for (UBaseType_t i = 0; i < n; i++) {
         mp_obj_t items[4];
-        items[0] = mp_obj_new_str(task_buf[i].pcTaskName,
-                                  strlen(task_buf[i].pcTaskName));
+        items[0] = mp_obj_new_str(s_rtos_task_buf[i].pcTaskName,
+                                  strlen(s_rtos_task_buf[i].pcTaskName));
         const char* state_str;
-        switch (task_buf[i].eCurrentState) {
+        switch (s_rtos_task_buf[i].eCurrentState) {
             case eRunning:   state_str = "running"; break;
             case eReady:     state_str = "ready"; break;
             case eBlocked:   state_str = "blocked"; break;
@@ -86,11 +118,10 @@ static mp_obj_t mod_sentai_tasks(void) {
             default:         state_str = "?"; break;
         }
         items[1] = mp_obj_new_str(state_str, strlen(state_str));
-        items[2] = mp_obj_new_int(task_buf[i].uxCurrentPriority);
-        items[3] = mp_obj_new_int(task_buf[i].usStackHighWaterMark);
+        items[2] = mp_obj_new_int(s_rtos_task_buf[i].uxCurrentPriority);
+        items[3] = mp_obj_new_int(s_rtos_task_buf[i].usStackHighWaterMark);
         mp_obj_list_append(MP_OBJ_FROM_PTR(result), mp_obj_new_tuple(4, items));
     }
-    #undef MAX_TASKS
     return MP_OBJ_FROM_PTR(result);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_tasks_obj, mod_sentai_tasks);
@@ -142,10 +173,8 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_heap_info_obj, mod_sentai_heap_info)
 // raw GPT1 counters (wrap at 2^32 us) so the host can take deltas over a window.
 static mp_obj_t mod_sentai_cpu_usage(size_t n_args, const mp_obj_t *args) {
     const int raw = (n_args >= 1) ? mp_obj_get_int(args[0]) : 0;
-    #define MAX_TASKS 32   /* 24 was < the 27 tasks of a running pipeline: uxTaskGetSystemState() then returns 0 */
-    TaskStatus_t task_buf[MAX_TASKS];
     uint32_t total_runtime;
-    UBaseType_t n = uxTaskGetSystemState(task_buf, MAX_TASKS, &total_runtime);
+    UBaseType_t n = uxTaskGetSystemState(s_rtos_task_buf, SENTAI_RTOS_MAX_TASKS, &total_runtime);
 
     mp_obj_list_t* result = MP_OBJ_TO_PTR(mp_obj_new_list(0, NULL));
 
@@ -154,10 +183,10 @@ static mp_obj_t mod_sentai_cpu_usage(size_t n_args, const mp_obj_t *args) {
     if (raw) {
         for (UBaseType_t i = 0; i < n; i++) {
             mp_obj_t items[3];
-            items[0] = mp_obj_new_str(task_buf[i].pcTaskName,
-                                      strlen(task_buf[i].pcTaskName));
-            items[1] = mp_obj_new_int(task_buf[i].uxCurrentPriority);
-            items[2] = mp_obj_new_int_from_uint(task_buf[i].ulRunTimeCounter);
+            items[0] = mp_obj_new_str(s_rtos_task_buf[i].pcTaskName,
+                                      strlen(s_rtos_task_buf[i].pcTaskName));
+            items[1] = mp_obj_new_int(s_rtos_task_buf[i].uxCurrentPriority);
+            items[2] = mp_obj_new_int_from_uint(s_rtos_task_buf[i].ulRunTimeCounter);
             mp_obj_list_append(MP_OBJ_FROM_PTR(result), mp_obj_new_tuple(3, items));
         }
         mp_obj_t tot[3] = {mp_obj_new_str("_total", 6), mp_obj_new_int(0),
@@ -168,15 +197,14 @@ static mp_obj_t mod_sentai_cpu_usage(size_t n_args, const mp_obj_t *args) {
 
     for (UBaseType_t i = 0; i < n; i++) {
         mp_obj_t items[2];
-        items[0] = mp_obj_new_str(task_buf[i].pcTaskName,
-                                  strlen(task_buf[i].pcTaskName));
+        items[0] = mp_obj_new_str(s_rtos_task_buf[i].pcTaskName,
+                                  strlen(s_rtos_task_buf[i].pcTaskName));
         // 64-bit: the counter is in us, so x100 overflowed 32 bits after ~43 s of
         // task runtime and the percentages were garbage on any long-running board.
-        uint32_t pct = (uint32_t)(((uint64_t)task_buf[i].ulRunTimeCounter * 100u) / total_runtime);
+        uint32_t pct = (uint32_t)(((uint64_t)s_rtos_task_buf[i].ulRunTimeCounter * 100u) / total_runtime);
         items[1] = mp_obj_new_int(pct);
         mp_obj_list_append(MP_OBJ_FROM_PTR(result), mp_obj_new_tuple(2, items));
     }
-    #undef MAX_TASKS
     return MP_OBJ_FROM_PTR(result);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_cpu_usage_obj, 0, 1, mod_sentai_cpu_usage);
@@ -189,7 +217,8 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_cpu_usage_obj, 0, 1, mod_s
 // board instead of gaining a measurement (audit 2026-10-30, m6).
 static const char* protected_tasks[] = {
     "mp_repl", "IDLE", "Tmr Svc", "ctrlc", "console", "usb",
-    "tcpip", "lfs_task", "fs_task", "hw_wdog", "wdog", "sd_", NULL
+    "tcpip", "lfs_task", "fs_task", "hw_wdog", "wdog", "sd_",
+    "app_main", "btn_usb", "slp_cam", "slp_regs", NULL
 };
 
 static int is_protected_task(const char* name) {
@@ -199,48 +228,53 @@ static int is_protected_task(const char* name) {
     return 0;
 }
 
+static int is_parked_main_task(const char* name) {
+    return (strcmp(name, "app_main") == 0 || strcmp(name, "main") == 0);
+}
+
 // sentai.rtos.suspend(name) -> 1 if suspended, 0 if not found or protected
 static mp_obj_t mod_sentai_task_suspend(mp_obj_t name_obj) {
     const char* name = mp_obj_str_get_str(name_obj);
     
-    if (is_protected_task(name)) {
+    if (is_protected_task(name) || is_parked_main_task(name)) {
         mp_printf(&mp_plat_print, "Cannot suspend protected task: %s\r\n", name);
         return mp_obj_new_int(0);
     }
     
-    #define MAX_TASKS 24
-    TaskStatus_t task_buf[MAX_TASKS];
-    UBaseType_t n = uxTaskGetSystemState(task_buf, MAX_TASKS, NULL);
+    UBaseType_t n = uxTaskGetSystemState(s_rtos_task_buf, SENTAI_RTOS_MAX_TASKS, NULL);
     
     for (UBaseType_t i = 0; i < n; i++) {
-        if (strcmp(task_buf[i].pcTaskName, name) == 0) {
-            vTaskSuspend(task_buf[i].xHandle);
+        if (strcmp(s_rtos_task_buf[i].pcTaskName, name) == 0) {
+            vTaskSuspend(s_rtos_task_buf[i].xHandle);
+            rtos_track_suspended(s_rtos_task_buf[i].xHandle);
             mp_printf(&mp_plat_print, "Suspended: %s\r\n", name);
             return mp_obj_new_int(1);
         }
     }
-    #undef MAX_TASKS
     mp_printf(&mp_plat_print, "Task not found: %s\r\n", name);
     return mp_obj_new_int(0);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mod_sentai_task_suspend_obj, mod_sentai_task_suspend);
 
-// sentai.rtos.resume(name) -> 1 if resumed, 0 if not found
+// sentai.rtos.resume(name) -> 1 if resumed, 0 if not found or parked main
 static mp_obj_t mod_sentai_task_resume(mp_obj_t name_obj) {
     const char* name = mp_obj_str_get_str(name_obj);
     
-    #define MAX_TASKS 24
-    TaskStatus_t task_buf[MAX_TASKS];
-    UBaseType_t n = uxTaskGetSystemState(task_buf, MAX_TASKS, NULL);
+    if (is_parked_main_task(name)) {
+        mp_printf(&mp_plat_print, "Cannot resume parked task: %s\r\n", name);
+        return mp_obj_new_int(0);
+    }
+
+    UBaseType_t n = uxTaskGetSystemState(s_rtos_task_buf, SENTAI_RTOS_MAX_TASKS, NULL);
     
     for (UBaseType_t i = 0; i < n; i++) {
-        if (strcmp(task_buf[i].pcTaskName, name) == 0) {
-            vTaskResume(task_buf[i].xHandle);
+        if (strcmp(s_rtos_task_buf[i].pcTaskName, name) == 0) {
+            vTaskResume(s_rtos_task_buf[i].xHandle);
+            rtos_untrack_suspended(s_rtos_task_buf[i].xHandle);
             mp_printf(&mp_plat_print, "Resumed: %s\r\n", name);
             return mp_obj_new_int(1);
         }
     }
-    #undef MAX_TASKS
     mp_printf(&mp_plat_print, "Task not found: %s\r\n", name);
     return mp_obj_new_int(0);
 }
@@ -249,39 +283,41 @@ static MP_DEFINE_CONST_FUN_OBJ_1(mod_sentai_task_resume_obj, mod_sentai_task_res
 // sentai.rtos.suspend_all() -> count of suspended tasks
 // Suspends all tasks except REPL, IDLE, and other protected tasks
 static mp_obj_t mod_sentai_task_suspend_all(void) {
-    #define MAX_TASKS 24
-    TaskStatus_t task_buf[MAX_TASKS];
-    UBaseType_t n = uxTaskGetSystemState(task_buf, MAX_TASKS, NULL);
+    UBaseType_t n = uxTaskGetSystemState(s_rtos_task_buf, SENTAI_RTOS_MAX_TASKS, NULL);
     int count = 0;
     
     for (UBaseType_t i = 0; i < n; i++) {
-        if (!is_protected_task(task_buf[i].pcTaskName)) {
-            vTaskSuspend(task_buf[i].xHandle);
-            mp_printf(&mp_plat_print, "Suspended: %s\r\n", task_buf[i].pcTaskName);
+        if (!is_protected_task(s_rtos_task_buf[i].pcTaskName) &&
+            !is_parked_main_task(s_rtos_task_buf[i].pcTaskName) &&
+            s_rtos_task_buf[i].eCurrentState != eSuspended) {
+            vTaskSuspend(s_rtos_task_buf[i].xHandle);
+            rtos_track_suspended(s_rtos_task_buf[i].xHandle);
+            mp_printf(&mp_plat_print, "Suspended: %s\r\n", s_rtos_task_buf[i].pcTaskName);
             count++;
         }
     }
-    #undef MAX_TASKS
     mp_printf(&mp_plat_print, "Total suspended: %d\r\n", count);
     return mp_obj_new_int(count);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_task_suspend_all_obj, mod_sentai_task_suspend_all);
 
 // sentai.rtos.resume_all() -> count of resumed tasks
+// Only resumes tasks previously suspended via sentai.rtos.suspend/suspend_all,
+// and NEVER wakes parked app_main / main (SYS-H2).
 static mp_obj_t mod_sentai_task_resume_all(void) {
-    #define MAX_TASKS 24
-    TaskStatus_t task_buf[MAX_TASKS];
-    UBaseType_t n = uxTaskGetSystemState(task_buf, MAX_TASKS, NULL);
+    UBaseType_t n = uxTaskGetSystemState(s_rtos_task_buf, SENTAI_RTOS_MAX_TASKS, NULL);
     int count = 0;
     
     for (UBaseType_t i = 0; i < n; i++) {
-        if (task_buf[i].eCurrentState == eSuspended) {
-            vTaskResume(task_buf[i].xHandle);
-            mp_printf(&mp_plat_print, "Resumed: %s\r\n", task_buf[i].pcTaskName);
+        if (s_rtos_task_buf[i].eCurrentState == eSuspended &&
+            !is_parked_main_task(s_rtos_task_buf[i].pcTaskName) &&
+            rtos_is_tracked_suspended(s_rtos_task_buf[i].xHandle)) {
+            vTaskResume(s_rtos_task_buf[i].xHandle);
+            mp_printf(&mp_plat_print, "Resumed: %s\r\n", s_rtos_task_buf[i].pcTaskName);
             count++;
         }
     }
-    #undef MAX_TASKS
+    s_rtos_suspended_count = 0;
     mp_printf(&mp_plat_print, "Total resumed: %d\r\n", count);
     return mp_obj_new_int(count);
 }

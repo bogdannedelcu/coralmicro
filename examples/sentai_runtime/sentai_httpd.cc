@@ -37,8 +37,9 @@ static size_t g_browser_html_cache_len = 0;
 // NCM path runs at ~5 MB/s).  Bodies above the cap are drained and answered
 // with an explicit JSON error instead of lwIP's generic 404 page.
 static constexpr size_t kPostBufSize = 1024 * 1024;
-static bool g_post_too_large = false;
-static int  g_post_content_len = 0;
+static void* g_post_conn = nullptr;     // active POST connection (FS-C5)
+static bool  g_post_too_large = false;
+static int   g_post_content_len = 0;
 static uint8_t g_post_buf[kPostBufSize]
     __attribute__((section(".sdram_noinit"))); /* EXP-s279: scratch, not zeroed at boot */
 static size_t g_post_buf_len = 0;
@@ -47,20 +48,16 @@ static char   g_post_uri[256] = {};
 // POST result
 static char g_post_result[256] = "{\"ok\":false}";
 
-// ─── pextension sentinel ─────────────────────────────────────────────────
+// Active reader count on mutable g_browser_html_cache_buf (tcpip_thread only).
+static int g_browser_cache_readers = 0;
 
-// Identifies responses that came from the lfs_task SDRAM buffer (g_resp_buf).
-// FsCloseCustom calls sentai_fs_resp_done() only for these.
-static const uint8_t g_resp_tag = 0;
-
-// ─── Browser HTML helpers ─────────────────────────────────────────────────
-
-static const uint8_t* BrowserHtmlData() {
-  return g_browser_html_cache_len ? g_browser_html_cache_buf : browser_html_data;
-}
-static size_t BrowserHtmlSize() {
-  return g_browser_html_cache_len ? g_browser_html_cache_len : browser_html_data_len;
-}
+// ─── pextension sentinels for FsReadCustom (FS-C6) ───────────────────────
+// Returning file->data = nullptr + file->index = 0 forces lwIP httpd to stream
+// through hs->buf (HTTP_IS_DYNAMIC_FILE(hs) == 1 -> TCP_WRITE_FLAG_COPY),
+// eliminating zero-copy UAF on mutable shared buffers after FsCloseCustom().
+static const uint8_t g_resp_tag         = 0;  // lfs_task g_resp_buf
+static const uint8_t g_post_result_tag  = 1;  // mutable g_post_result
+static const uint8_t g_browser_cache_tag = 2; // mutable g_browser_html_cache_buf
 
 // ─── Path validation ──────────────────────────────────────────────────────
 
@@ -95,9 +92,11 @@ static void LoadBrowserHtmlCache() {
 
 // ─── HTTP server ──────────────────────────────────────────────────────────
 
-// Static busy response — returned when lfs_task hasn't finished yet.
-// Browser retries after 600ms (see go() in browser.html).
-static const char kLfsBusy[] = "{\"error\":\"lfs_busy\"}";
+// Immutable .rodata responses — safe for lwIP zero-copy with file->index = file->len.
+static const char kLfsBusy[]    = "{\"error\":\"lfs_busy\"}";
+static const char kTooLarge[]   = "{\"error\":\"too_large\",\"max\":1048576}";
+static const char kPostBusy[]   = "{\"ok\":false,\"error\":\"post_busy\"}";
+static const char kPostBadUri[] = "{\"ok\":false,\"error\":\"invalid_uri\"}";
 
 class SentaiHttpServer : public coralmicro::HttpServer {
  public:
@@ -109,18 +108,48 @@ class SentaiHttpServer : public coralmicro::HttpServer {
         strcmp(name, "/index.shtml") == 0 ||
         strcmp(name, "/browser.html") == 0) {
       sentai_http_activity();
-      file->data  = reinterpret_cast<const char*>(BrowserHtmlData());
-      file->len   = static_cast<int>(BrowserHtmlSize());
+      if (g_browser_html_cache_len > 0) {
+        // Mutable SDRAM cache: stream via FsReadCustom so lwIP uses TCP_WRITE_FLAG_COPY (FS-C6).
+        file->data       = nullptr;
+        file->len        = static_cast<int>(g_browser_html_cache_len);
+        file->index      = 0;
+        file->flags      = FS_FILE_FLAGS_HEADER_PERSISTENT;
+        file->pextension = const_cast<uint8_t*>(&g_browser_cache_tag);
+        g_browser_cache_readers++;
+      } else {
+        // Immutable embedded .rodata: zero-copy is safe.
+        file->data  = reinterpret_cast<const char*>(browser_html_data);
+        file->len   = static_cast<int>(browser_html_data_len);
+        file->index = file->len;
+        file->flags = FS_FILE_FLAGS_HEADER_PERSISTENT;
+      }
+      return 1;
+    }
+
+    // ── POST result (mutable static string -> stream via FsReadCustom, FS-C6)
+    if (strcmp(name, "/api/_pr") == 0) {
+      sentai_http_activity();
+      file->data       = nullptr;
+      file->len        = static_cast<int>(strlen(g_post_result));
+      file->index      = 0;
+      file->flags      = FS_FILE_FLAGS_HEADER_PERSISTENT;
+      file->pextension = const_cast<uint8_t*>(&g_post_result_tag);
+      return 1;
+    }
+
+    // ── Rejected POST immutable replies (FS-C5) ─────────────────────────
+    if (strcmp(name, "/api/_post_busy") == 0) {
+      sentai_http_activity();
+      file->data  = kPostBusy;
+      file->len   = static_cast<int>(sizeof(kPostBusy) - 1);
       file->index = file->len;
       file->flags = FS_FILE_FLAGS_HEADER_PERSISTENT;
       return 1;
     }
-
-    // ── POST result (tiny static string) ────────────────────────────────
-    if (strcmp(name, "/api/_pr") == 0) {
+    if (strcmp(name, "/api/_post_bad_uri") == 0) {
       sentai_http_activity();
-      file->data  = g_post_result;
-      file->len   = static_cast<int>(strlen(g_post_result));
+      file->data  = kPostBadUri;
+      file->len   = static_cast<int>(sizeof(kPostBadUri) - 1);
       file->index = file->len;
       file->flags = FS_FILE_FLAGS_HEADER_PERSISTENT;
       return 1;
@@ -174,15 +203,10 @@ class SentaiHttpServer : public coralmicro::HttpServer {
         return 0;  // 404: file not found or empty
       }
       if (len == FS_RESP_TOO_LARGE) {
-        // Explicit refusal: the old path truncated to the buffer size and
-        // returned 200 OK with a short body.
-        static char too_large[96];
-        int n = snprintf(too_large, sizeof(too_large),
-                         "{\"error\":\"too_large\",\"max\":%u}",
-                         (unsigned)sentai_fs_resp_cap());
-        file->data  = too_large;
-        file->len   = n;
-        file->index = n;
+        // Explicit refusal: immutable .rodata reply (safe for zero-copy).
+        file->data  = kTooLarge;
+        file->len   = static_cast<int>(sizeof(kTooLarge) - 1);
+        file->index = file->len;
         file->flags = FS_FILE_FLAGS_HEADER_PERSISTENT;
         return 1;
       }
@@ -195,12 +219,13 @@ class SentaiHttpServer : public coralmicro::HttpServer {
         return 1;
       }
 
-      // Data ready — stream from lfs_task SDRAM buffer.
-      file->data  = reinterpret_cast<const char*>(sentai_fs_resp_buf());
-      file->len   = static_cast<int>(len);
-      file->index = 0;
-      file->flags = FS_FILE_FLAGS_HEADER_PERSISTENT;
-      // g_resp_tag tells FsCloseCustom to call sentai_fs_resp_done().
+      // Data ready — stream from lfs_task SDRAM buffer via FsReadCustom so
+      // lwIP sets HTTP_IS_DYNAMIC_FILE(hs) -> TCP_WRITE_FLAG_COPY (FS-C6).
+      // SLOT_IDLE is released in FsCloseCustom only after all bytes are copied.
+      file->data       = nullptr;
+      file->len        = static_cast<int>(len);
+      file->index      = 0;
+      file->flags      = FS_FILE_FLAGS_HEADER_PERSISTENT;
       file->pextension = const_cast<uint8_t*>(&g_resp_tag);
       return 1;
     }
@@ -209,13 +234,37 @@ class SentaiHttpServer : public coralmicro::HttpServer {
   }
 
   int FsReadCustom(struct fs_file* file, char* buffer, int count) override {
-    (void)file; (void)buffer; (void)count;
-    return FS_READ_EOF;
+    if (!file || !buffer || count <= 0) return FS_READ_EOF;
+    const uint8_t* src = nullptr;
+    int max_len = file->len;
+    if (file->pextension == &g_resp_tag) {
+      src = sentai_fs_resp_buf();
+      int cap = static_cast<int>(sentai_fs_resp_cap());
+      if (max_len > cap) max_len = cap;
+    } else if (file->pextension == &g_post_result_tag) {
+      src = reinterpret_cast<const uint8_t*>(g_post_result);
+      int cap = static_cast<int>(sizeof(g_post_result) - 1);
+      if (max_len > cap) max_len = cap;
+    } else if (file->pextension == &g_browser_cache_tag) {
+      src = g_browser_html_cache_buf;
+      int cap = static_cast<int>(g_browser_html_cache_len);
+      if (max_len > cap) max_len = cap;
+    } else {
+      return FS_READ_EOF;
+    }
+    int remaining = max_len - file->index;
+    if (remaining <= 0) return FS_READ_EOF;
+    if (count > remaining) count = remaining;
+    std::memcpy(buffer, src + file->index, static_cast<size_t>(count));
+    file->index += count;
+    return count;
   }
 
   void FsCloseCustom(struct fs_file* file) override {
     if (file->pextension == &g_resp_tag) {
       sentai_fs_resp_done();
+    } else if (file->pextension == &g_browser_cache_tag) {
+      if (g_browser_cache_readers > 0) g_browser_cache_readers--;
     }
     // No heap to free — all buffers are static.
   }
@@ -226,11 +275,21 @@ class SentaiHttpServer : public coralmicro::HttpServer {
                   const char* http_request, u16_t http_request_len,
                   int content_len, char* response_uri,
                   u16_t response_uri_len, u8_t* post_auto_wnd) override {
-    (void)connection; (void)http_request; (void)http_request_len;
-    (void)response_uri; (void)response_uri_len;
+    (void)http_request; (void)http_request_len;
+    // Reject concurrent POSTs cleanly without clobbering g_post_buf/uri (FS-C5).
+    if (g_post_conn != nullptr) {
+      snprintf(response_uri, response_uri_len, "/api/_post_busy");
+      return ERR_USE;
+    }
+    // Reject negative Content-Length or URI truncation (FS-C5).
+    if (content_len < 0 || uri == nullptr || strlen(uri) >= sizeof(g_post_uri)) {
+      snprintf(response_uri, response_uri_len, "/api/_post_bad_uri");
+      return ERR_ARG;
+    }
     // Accept the connection even when the body is too big: drain it and
     // answer with a JSON error in PostFinished (ERR_MEM here made lwIP emit
     // its HTML 404 page, which curl users read as "endpoint missing").
+    g_post_conn        = connection;
     g_post_too_large   = content_len > static_cast<int>(kPostBufSize);
     g_post_content_len = content_len;
     snprintf(g_post_uri, sizeof(g_post_uri), "%s", uri);
@@ -240,7 +299,10 @@ class SentaiHttpServer : public coralmicro::HttpServer {
   }
 
   err_t PostReceiveData(void* connection, struct pbuf* p) override {
-    (void)connection;
+    if (connection != g_post_conn) {
+      pbuf_free(p);
+      return ERR_VAL;
+    }
     if (g_post_too_large) { pbuf_free(p); return ERR_OK; }   // drain only
     for (struct pbuf* q = p; q; q = q->next) {
       size_t avail = kPostBufSize - g_post_buf_len;
@@ -254,7 +316,13 @@ class SentaiHttpServer : public coralmicro::HttpServer {
 
   void PostFinished(void* connection, char* response_uri,
                     u16_t response_uri_len) override {
-    (void)connection;
+    // Ignore stale/foreign connections so they never corrupt an active POST (FS-C5).
+    if (connection != g_post_conn) {
+      snprintf(response_uri, response_uri_len, "/api/_post_busy");
+      return;
+    }
+    g_post_conn = nullptr;
+
     snprintf(g_post_result, sizeof(g_post_result),
              "{\"ok\":false,\"error\":\"unknown endpoint\"}");
 
@@ -262,6 +330,11 @@ class SentaiHttpServer : public coralmicro::HttpServer {
       snprintf(g_post_result, sizeof(g_post_result),
                "{\"ok\":false,\"error\":\"too_large\",\"size\":%d,\"max\":%u}",
                g_post_content_len, (unsigned)kPostBufSize);
+    } else if (g_post_buf_len != static_cast<size_t>(g_post_content_len)) {
+      // Aborted TCP connection: NEVER overwrite SD files with truncated data (FS-C5).
+      snprintf(g_post_result, sizeof(g_post_result),
+               "{\"ok\":false,\"error\":\"aborted\",\"got\":%u,\"expected\":%d}",
+               (unsigned)g_post_buf_len, g_post_content_len);
     } else if (sentai_usb_drive_get()) {
       snprintf(g_post_result, sizeof(g_post_result),
                "{\"ok\":false,\"error\":\"USB drive active — call "
@@ -295,7 +368,8 @@ class SentaiHttpServer : public coralmicro::HttpServer {
                              g_post_buf_len);
     if (ok) {
       if (strcmp(path, "/.sys/browser.html") == 0 &&
-          g_post_buf_len <= kBrowserHtmlCacheMax) {
+          g_post_buf_len <= kBrowserHtmlCacheMax &&
+          g_browser_cache_readers == 0) {
         memcpy(g_browser_html_cache_buf, g_post_buf, g_post_buf_len);
         g_browser_html_cache_len = g_post_buf_len;
         printf("[httpd] browser.html cache refreshed (%u bytes)\r\n",

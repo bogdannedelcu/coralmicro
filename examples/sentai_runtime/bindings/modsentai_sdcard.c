@@ -7,7 +7,7 @@
 // MicroPython heap.  Read-only.
 
 extern int  sentai_sdcard_init(int deadline_ms);
-extern void sentai_sdcard_deinit(void);
+extern int  sentai_sdcard_deinit(void);
 extern int  sentai_sdcard_info(uint32_t *blocks, uint32_t *block_size,
                                uint32_t *capacity_mb, int *high_capacity,
                                char *name, size_t name_len);
@@ -54,7 +54,10 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sdcard_init_stage_obj, mod_sentai_sd
 
 // sentai.sdcard.deinit()
 static mp_obj_t mod_sentai_sdcard_deinit(void) {
-    sentai_sdcard_deinit();
+    if (sentai_sdcard_deinit() != 0) {
+        mp_raise_msg(&mp_type_OSError,
+            MP_ERROR_TEXT("sdcard busy: FS mounted or USB MSC active"));
+    }
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_sdcard_deinit_obj, mod_sentai_sdcard_deinit);

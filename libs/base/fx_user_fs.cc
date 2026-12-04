@@ -21,6 +21,7 @@
 #include "libs/base/fx_sd_driver.h"
 #include "libs/base/filesystem.h"
 #include "libs/base/timer.h"
+#include "libs/sdcard/sdcard.h"
 
 #include <cstdarg>
 #include <cstdint>
@@ -35,6 +36,9 @@ extern "C" {
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
 #include "third_party/freertos_kernel/include/semphr.h"
 #include "third_party/freertos_kernel/include/task.h"
+#if defined(__CORTEX_M) && (__CORTEX_M == 7)
+#include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/cm7/fsl_cache.h"
+#endif
 
 extern "C" void sentai_repl_activity(void);
 
@@ -468,13 +472,15 @@ bool reap_stuck_mount() {
     printf("[fx_user] unwinding stuck boot-mount task (SD abort)\r\n");
     FxSdAbortSet(1);
     bool done = (xSemaphoreTake(g_mount_done, pdMS_TO_TICKS(kReapWaitMs)) == pdTRUE);
-    FxSdAbortSet(0);
     if (!done) {
+        /* Leave SD abort latched: the wedged mount task is still alive and
+         * may touch USDHC1 if abort were cleared before reboot (FS-H1). */
         SERR_LOG(SERR_LFX_MOUNT_REAP_FAIL, kReapWaitMs);
         printf("[fx_user] *** stuck mount did not unwind in %lu ms -- SD disabled until reboot ***\r\n",
                (unsigned long)kReapWaitMs);
         return false;
     }
+    FxSdAbortSet(0);
     (void)fx_media_abort(&g_fx_media);     /* drop any half-open media state */
     g_mounted = false;
     g_mount_stuck = false;
@@ -665,11 +671,11 @@ extern "C" int FxUserUnmountClean(void) {
 extern "C" int FxUserIsMounted(void) { return g_mounted ? 1 : 0; }
 
 extern "C" int FxUserStat(const char* path, FxStat* out) {
-    if (out == nullptr) return 0;
+    if (out == nullptr || path == nullptr) return 0;
     out->exists = 0; out->is_dir = 0; out->size = 0; out->mtime_s = 0;
     if (!g_mounted) return 0;
     LockGuard guard;
-    if (!guard.held) return 0;
+    if (!guard.held || !g_mounted) return 0;
 
     UINT attr = 0; ULONG sz = 0;
     UINT y, mo, d, h, mi, s;
@@ -707,9 +713,9 @@ extern "C" ssize_t FxUserSize(const char* path) {
 }
 
 extern "C" size_t FxUserReadFile(const char* path, uint8_t* buf, size_t size) {
-    if (!g_mounted || buf == nullptr || size == 0) return 0;
+    if (!g_mounted || path == nullptr || buf == nullptr || size == 0) return 0;
     LockGuard guard;
-    if (!guard.held) return 0;
+    if (!guard.held || !g_mounted) return 0;
 
     FX_FILE f;
     UINT fx = fx_file_open(&g_fx_media, &f, (CHAR*)path, FX_OPEN_FOR_READ);
@@ -728,7 +734,7 @@ extern "C" size_t FxUserReadFileAt(const char* path, uint32_t offset,
                                     uint8_t* buf, size_t size) {
     if (!g_mounted || path == nullptr || buf == nullptr || size == 0) return 0;
     LockGuard guard;
-    if (!guard.held) return 0;
+    if (!guard.held || !g_mounted) return 0;
 
     FX_FILE f;
     UINT fx = fx_file_open(&g_fx_media, &f, (CHAR*)path, FX_OPEN_FOR_READ);
@@ -748,14 +754,49 @@ extern "C" size_t FxUserReadFileAt(const char* path, uint32_t offset,
     return (size_t)actual;
 }
 
+/* Internal helper: caller MUST hold g_fx_mutex and have verified g_mounted.
+ * Walks path components and creates missing directories without dropping the
+ * mutex (eliminates mid-call unlock TOCTOU in FxUserWriteFile, FS-C7). */
+static int make_dirs_locked(const char* path) {
+    if (path == nullptr) return 0;
+    char buf[kPathScratch];
+    size_t plen = std::strlen(path);
+    if (plen == 0) return 1;
+    if (plen >= kPathScratch) return 0;
+    std::memcpy(buf, path, plen);
+    buf[plen] = '\0';
+
+    while (plen > 1u && buf[plen - 1] == '/') {
+        buf[--plen] = '\0';
+    }
+
+    bool any_created = false;
+    for (size_t i = 1; i <= plen; ++i) {
+        if (i == plen || buf[i] == '/') {
+            char saved = buf[i];
+            buf[i] = '\0';
+            UINT fx = fx_directory_create(&g_fx_media, buf);
+            if (fx == FX_SUCCESS) {
+                any_created = true;
+            } else if (fx != FX_ALREADY_CREATED) {
+                buf[i] = saved;
+                return 0;
+            }
+            buf[i] = saved;
+        }
+    }
+    if (any_created) note_write();
+    return 1;
+}
+
 extern "C" int FxUserWriteFile(const char* path, const uint8_t* buf,
                                 size_t size) {
-    if (!g_mounted || path == nullptr) return 0;
+    if (!g_mounted || path == nullptr || (size > 0 && buf == nullptr)) return 0;
     LockGuard guard;
-    if (!guard.held) return 0;
+    if (!guard.held || !g_mounted) return 0;
 
-    /* Ensure parent dir exists (-p semantics) — many callers expect
-     * write to create the leading dir like LFS did via mkdir loops. */
+    /* Ensure parent dir exists (-p semantics) while continuously holding
+     * g_fx_mutex (no unlock/re-lock window, FS-C7). */
     {
         const char* slash = std::strrchr(path, '/');
         if (slash != nullptr && slash != path) {
@@ -764,15 +805,7 @@ extern "C" int FxUserWriteFile(const char* path, const uint8_t* buf,
             if (plen >= kPathScratch) plen = kPathScratch - 1;
             std::memcpy(parent, path, plen);
             parent[plen] = '\0';
-            /* Re-entrant call via the mutex: must drop and re-take to
-             * avoid recursive-mutex requirement. */
-            unlock();
-            FxUserMakeDirs(parent);
-            if (!lock()) {
-                /* Re-lock failed (2 s): we must NOT continue into FileX
-                 * unlocked next to another user (audit M6 — FAT corruption
-                 * class).  The guard must not give a mutex we do not own. */
-                guard.held = false;
+            if (!make_dirs_locked(parent)) {
                 return 0;
             }
         }
@@ -813,9 +846,9 @@ extern "C" int FxUserWriteFile(const char* path, const uint8_t* buf,
 
 extern "C" int FxUserAppendFile(const char* path, const uint8_t* buf,
                                  size_t size) {
-    if (!g_mounted || path == nullptr) return 0;
+    if (!g_mounted || path == nullptr || (size > 0 && buf == nullptr)) return 0;
     LockGuard guard;
-    if (!guard.held) return 0;
+    if (!guard.held || !g_mounted) return 0;
 
     UINT fx = fx_file_create(&g_fx_media, (CHAR*)path);
     if (fx != FX_SUCCESS && fx != FX_ALREADY_CREATED) {
@@ -828,13 +861,23 @@ extern "C" int FxUserAppendFile(const char* path, const uint8_t* buf,
         SERR_LOG(SERR_LFX_FILE_OPEN, fx);
         return 0;
     }
-    /* Seek to end. */
+    /* Seek to end; abort on info/seek failure so we never overwrite offset 0 (FS-H1). */
     ULONG cur_size = 0;
     UINT y, mo, d, h, mi, s; UINT attr;
-    if (fx_directory_information_get(&g_fx_media, (CHAR*)path, &attr,
-                                     &cur_size, &y, &mo, &d, &h, &mi, &s)
-            == FX_SUCCESS) {
-        (void)fx_file_seek(&f, cur_size);
+    fx = fx_directory_information_get(&g_fx_media, (CHAR*)path, &attr,
+                                      &cur_size, &y, &mo, &d, &h, &mi, &s);
+    if (fx != FX_SUCCESS) {
+        SERR_LOG(SERR_LFX_FILE_OPEN, fx);
+        (void)fx_file_close(&f);
+        return 0;
+    }
+    if (cur_size > 0u) {
+        fx = fx_file_seek(&f, cur_size);
+        if (fx != FX_SUCCESS) {
+            SERR_LOG(SERR_LFX_FILE_WRITE, fx);
+            (void)fx_file_close(&f);
+            return 0;
+        }
     }
     int ok = 1;
     if (size > 0) {
@@ -865,7 +908,7 @@ extern "C" int FxUserAppendFile(const char* path, const uint8_t* buf,
 extern "C" int FxUserSync(void) {
     if (!g_mounted) return 0;
     LockGuard guard;
-    if (!guard.held) return 0;
+    if (!guard.held || !g_mounted) return 0;
 
     /* FileX sector cache + FAT + directory entries -> card.  The SD
      * controller commits each WriteBlocks before returning, so after
@@ -914,7 +957,7 @@ extern "C" int FxUserMaybeIdleSync(void) {
 extern "C" int FxUserRemove(const char* path) {
     if (!g_mounted || path == nullptr) return -1;
     LockGuard guard;
-    if (!guard.held) return -1;
+    if (!guard.held || !g_mounted) return -1;
     /* Try as file first; if not a file, try as dir.  This matches
      * lfs_remove which works on both.  No per-call media flush
      * (Phase 3.2): fx_file_delete already commits the directory
@@ -937,59 +980,24 @@ extern "C" int FxUserRemove(const char* path) {
 extern "C" int FxUserMakeDir(const char* path) {
     if (!g_mounted || path == nullptr) return 0;
     LockGuard guard;
-    if (!guard.held) return 0;
+    if (!guard.held || !g_mounted) return 0;
     UINT fx = fx_directory_create(&g_fx_media, (CHAR*)path);
-    if (fx == FX_SUCCESS || fx == FX_ALREADY_CREATED) return 1;
+    if (fx == FX_SUCCESS) { note_write(); return 1; }
+    if (fx == FX_ALREADY_CREATED) return 1;
     return 0;
 }
 
 extern "C" int FxUserMakeDirs(const char* path) {
     if (!g_mounted || path == nullptr) return 0;
-    /* Walk path components and create each.  Path is mutated locally in
-     * a stack copy (capped at kPathScratch). */
-    char buf[kPathScratch];
-    size_t plen = std::strlen(path);
-    if (plen == 0) return 1;
-    if (plen >= kPathScratch) return 0;
-    std::memcpy(buf, path, plen);
-    buf[plen] = '\0';
-
-    /* Strip trailing '/'. */
-    while (plen > 1u && buf[plen - 1] == '/') {
-        buf[--plen] = '\0';
-    }
     LockGuard guard;
-    if (!guard.held) return 0;
-
-    /* Iterate "/a/b/c" -> create "/a", "/a/b", "/a/b/c".  Treat
-     * FX_ALREADY_CREATED as success (idempotent mkdir -p), but
-     * surface other errors so the Python `sentai.fs.mkdir` return
-     * value tells the truth.  Old behaviour ignored ALL fx codes
-     * which silently masked NAND read errors and made callers
-     * believe the directory existed when it did not. */
-    bool any_created = false;
-    for (size_t i = 1; i <= plen; ++i) {
-        if (i == plen || buf[i] == '/') {
-            char saved = buf[i];
-            buf[i] = '\0';
-            UINT fx = fx_directory_create(&g_fx_media, buf);
-            if (fx == FX_SUCCESS) {
-                any_created = true;
-            } else if (fx != FX_ALREADY_CREATED) {
-                buf[i] = saved;
-                return 0;
-            }
-            buf[i] = saved;
-        }
-    }
-    if (any_created) note_write();
-    return 1;
+    if (!guard.held || !g_mounted) return 0;
+    return make_dirs_locked(path);
 }
 
 extern "C" int FxUserRename(const char* from, const char* to) {
     if (!g_mounted || from == nullptr || to == nullptr) return -1;
     LockGuard guard;
-    if (!guard.held) return -1;
+    if (!guard.held || !g_mounted) return -1;
     UINT fx = fx_file_rename(&g_fx_media, (CHAR*)from, (CHAR*)to);
     if (fx == FX_SUCCESS) { note_write(); return 0; }
     fx = fx_directory_rename(&g_fx_media, (CHAR*)from, (CHAR*)to);
@@ -1034,6 +1042,10 @@ extern "C" int FxUserListDir(const char* path, FxDirCallback cb, void* user) {
     }
     LockGuard guard;
     if (!guard.held) return -1;
+    if (!g_mounted) {
+        SERR_LOG(SERR_LFX_NOT_MOUNTED, 0x10u /* ListDir */);
+        return -1;
+    }
 
     const CHAR* target =
         (path == nullptr || path[0] == '\0') ? (CHAR*)"/" : (CHAR*)path;
@@ -1086,7 +1098,10 @@ extern "C" void FxUserGetStats(FxUserStats* out) {
     out->format_count = g_format_count;
     if (!g_mounted) return;
     LockGuard guard;
-    if (!guard.held) return;
+    if (!guard.held || !g_mounted) {
+        out->mounted = g_mounted ? 1u : 0u;
+        return;
+    }
     out->bytes_per_sector    = g_fx_media.fx_media_bytes_per_sector;
     out->sectors_per_cluster = g_fx_media.fx_media_sectors_per_cluster;
     out->total_clusters      = g_fx_media.fx_media_total_clusters;
@@ -1139,9 +1154,17 @@ static_assert(sizeof(StorageLogRing) == 16u * 1024u, "ring size");
 constexpr uint32_t kStorageLogMagic1 = 0xC0FFEE51u;
 constexpr uint32_t kStorageLogMagic2 = 0xDEB60106u;
 
-/* Allocated in the dedicated SDRAM section to survive warm reset. */
+/* Allocated in the dedicated SDRAM section to survive warm reset.
+ * 32-byte aligned so DCACHE_CleanByRange covers whole cache lines (FS-H1). */
 StorageLogRing g_storage_log_ring
-    __attribute__((aligned(8), section(".sdram_storage_log")));
+    __attribute__((aligned(32), section(".sdram_storage_log")));
+
+extern "C" void sentai_storage_log_cache_clean(void) {
+#if defined(__CORTEX_M) && (__CORTEX_M == 7)
+    DCACHE_CleanByRange(reinterpret_cast<uint32_t>(&g_storage_log_ring),
+                        sizeof(g_storage_log_ring));
+#endif
+}
 
 /* Non-blocking test-and-set lock (no FreeRTOS dependency, callable from
  * any context including ISR). */
@@ -1174,6 +1197,7 @@ extern "C" void sentai_storage_log_init(void) {
                           (unsigned)g_storage_log_ring.generation,
                           (unsigned)now_ms());
     if (n > 0) g_storage_log_ring.write_pos = (uint32_t)n;
+    sentai_storage_log_cache_clean();
 }
 
 extern "C" void sentai_storage_log(const char* fmt, ...) {
@@ -1206,6 +1230,19 @@ extern "C" void sentai_storage_log(const char* fmt, ...) {
                 g_storage_log_ring.payload[pos++] = '\r';
                 g_storage_log_ring.payload[pos++] = '\n';
                 g_storage_log_ring.write_pos = pos;
+#if defined(__CORTEX_M) && (__CORTEX_M == 7)
+                /* Clean header line + newly written payload lines in cacheable SDRAM (FS-H1). */
+                DCACHE_CleanByRange(reinterpret_cast<uint32_t>(&g_storage_log_ring), 32u);
+                uint32_t start_off = (pos > (uint32_t)actual + (uint32_t)hdr + 2u)
+                                         ? (pos - (uint32_t)actual - (uint32_t)hdr - 2u)
+                                         : 0u;
+                uintptr_t line_start = reinterpret_cast<uintptr_t>(g_storage_log_ring.payload + start_off) & ~31u;
+                uintptr_t line_end   = (reinterpret_cast<uintptr_t>(g_storage_log_ring.payload + pos) + 31u) & ~31u;
+                if (line_end > line_start) {
+                    DCACHE_CleanByRange(static_cast<uint32_t>(line_start),
+                                        static_cast<uint32_t>(line_end - line_start));
+                }
+#endif
             }
         }
     }
@@ -1245,6 +1282,7 @@ extern "C" int sentai_storage_log_flush_to_fs(void) {
     g_storage_log_ring.magic1 = 0;
     g_storage_log_ring.magic2 = 0;
     g_storage_log_ring.write_pos = 0;
+    sentai_storage_log_cache_clean();
     return ok ? (int)len : 0;
 }
 
@@ -1284,6 +1322,20 @@ extern "C" int FxUserMscLbaCount(void) {
     return (int)FxSdBlockCount();
 }
 
+extern "C" int FxUserIsMscActive(void) {
+    return g_block_only_open ? 1 : 0;
+}
+
+extern "C" int FxUserRawReadSector(uint32_t lba, uint8_t* buf) {
+    if (buf == nullptr) return 0;
+    if (g_fx_mutex != nullptr) {
+        LockGuard guard;
+        if (!guard.held) return 0;
+        return coralmicro::SDCard::ReadBlocks(lba, buf, 1) ? 1 : 0;
+    }
+    return coralmicro::SDCard::ReadBlocks(lba, buf, 1) ? 1 : 0;
+}
+
 extern "C" int FxUserMscRead(uint32_t lba, uint8_t* buf) {
     if (buf == nullptr) return 0;
     if (lba >= FxSdBlockCount()) {
@@ -1296,6 +1348,10 @@ extern "C" int FxUserMscRead(uint32_t lba, uint8_t* buf) {
     }
     LockGuard guard;
     if (!guard.held) return 0;  /* SERR_LFX_LOCK_TIMEOUT already logged */
+    if (!g_block_only_open && !g_mounted) {
+        SERR_LOG(SERR_LFX_NOT_MOUNTED, 0x01u /* MscRead */);
+        return 0;
+    }
     return FxSdRead(lba, buf, 1);
 }
 
@@ -1305,12 +1361,17 @@ extern "C" int FxUserMscWrite(uint32_t lba, const uint8_t* buf) {
         SERR_LOG(SERR_LFX_LBA_RANGE, lba);
         return 0;
     }
-    if (!g_block_only_open && !g_mounted) {
+    /* Refuse raw MSC writes while FileX is mounted (FS-H1) or block-only not open. */
+    if (g_mounted || !g_block_only_open) {
         SERR_LOG(SERR_LFX_NOT_MOUNTED, 0x02u /* MscWrite */);
         return 0;
     }
     LockGuard guard;
     if (!guard.held) return 0;
+    if (g_mounted || !g_block_only_open) {
+        SERR_LOG(SERR_LFX_NOT_MOUNTED, 0x02u /* MscWrite */);
+        return 0;
+    }
     return FxSdWrite(lba, buf, 1);
 }
 

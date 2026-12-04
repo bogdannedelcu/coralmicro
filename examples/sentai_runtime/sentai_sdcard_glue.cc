@@ -11,12 +11,15 @@
 // (see [[no-heavy-data-through-mp]]).
 
 #include "libs/sdcard/sdcard.h"
+#include "libs/base/fx_user_fs.h"
 #include "sentai_error.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_common.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+
+extern "C" int sentai_usb_drive_get(void);
 
 namespace {
 
@@ -49,8 +52,12 @@ int describe_vbr(const uint8_t* s, char* out, size_t out_len) {
   if (!(s[0] == 0xEB || s[0] == 0xE9)) return 0;
   char label[12] = {0};
   if (memcmp(s + 3, "EXFAT   ", 8) == 0) {
-    return snprintf(out, out_len, "exFAT bytes/sec=%u sec/clus=%u",
-                    1u << s[0x6C], 1u << s[0x6D]);
+    // Guard against shift UB when reading corrupt/crafted VBR bytes (FS-C4).
+    const uint8_t bps_shift = s[0x6C];
+    const uint8_t spc_shift = s[0x6D];
+    const unsigned bps = (bps_shift <= 12u) ? (1u << bps_shift) : 0u;
+    const unsigned spc = (spc_shift <= 25u) ? (1u << spc_shift) : 0u;
+    return snprintf(out, out_len, "exFAT bytes/sec=%u sec/clus=%u", bps, spc);
   }
   if (memcmp(s + 0x52, "FAT32", 5) == 0) {
     copy_label(s + 0x47, label, sizeof(label));
@@ -86,7 +93,15 @@ int sentai_sdcard_init(int deadline_ms) {
   return -1;
 }
 
-void sentai_sdcard_deinit(void) { coralmicro::SDCard::Deinit(); }
+// Refuse to power off USDHC1 while FileX has a mounted volume or USB MSC
+// owns the raw block device (FS-C4).  Returns 0 on success, -1 if busy.
+int sentai_sdcard_deinit(void) {
+  if (FxUserIsMounted() || FxUserIsMscActive() || sentai_usb_drive_get()) {
+    return -1;
+  }
+  coralmicro::SDCard::Deinit();
+  return 0;
+}
 
 int sentai_sdcard_bus_info(uint32_t* clock_hz, int* timing_mode, int* bus_width) {
   coralmicro::SDCardInfo info;
@@ -116,7 +131,8 @@ int sentai_sdcard_info(uint32_t* blocks, uint32_t* block_size,
 // failure, -2 if the card is not initialised.
 int sentai_sdcard_probe(char* out, size_t out_len) {
   if (!coralmicro::SDCard::IsCardInserted()) return -2;
-  if (!coralmicro::SDCard::ReadBlocks(0, s_sector, 1)) return -1;
+  // Serialize raw USDHC1 reads under FileX mutex (FS-C4).
+  if (!FxUserRawReadSector(0, s_sector)) return -1;
 
   const uint8_t* s = s_sector;
   const bool sig = (s[510] == 0x55 && s[511] == 0xAA);
@@ -135,6 +151,7 @@ int sentai_sdcard_probe(char* out, size_t out_len) {
   }
 
   // MBR.  Walk the four primary entries, report the first non-empty one.
+  const uint32_t total_blocks = coralmicro::SDCard::GetBlockCount();
   for (int i = 0; i < 4; ++i) {
     const uint8_t* e = s + 0x1BE + 16 * i;
     const uint8_t type = e[4];
@@ -146,7 +163,7 @@ int sentai_sdcard_probe(char* out, size_t out_len) {
                (unsigned)start);
       return 0;
     }
-    if (!coralmicro::SDCard::ReadBlocks(start, s_sector, 1)) {
+    if (start >= total_blocks || !FxUserRawReadSector(start, s_sector)) {
       snprintf(out, out_len,
                "LBA0=MBR part%d type=0x%02X start=%u sectors=%u (VBR read "
                "FAILED)",
@@ -168,7 +185,9 @@ int sentai_sdcard_probe(char* out, size_t out_len) {
 // console.  Read-only.
 int sentai_sdcard_hexdump(uint32_t lba) {
   if (!coralmicro::SDCard::IsCardInserted()) return -2;
-  if (!coralmicro::SDCard::ReadBlocks(lba, s_sector, 1)) return -1;
+  if (lba >= coralmicro::SDCard::GetBlockCount()) return -1;
+  // Serialize raw USDHC1 reads under FileX mutex (FS-C4).
+  if (!FxUserRawReadSector(lba, s_sector)) return -1;
   for (int row = 0; row < 512; row += 16) {
     printf("%08X  ", (unsigned)(lba * 512u + row));
     for (int i = 0; i < 16; ++i) printf("%02X ", s_sector[row + i]);

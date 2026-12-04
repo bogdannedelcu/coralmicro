@@ -52,7 +52,8 @@ static void fs_read_whole(const char* path, vstr_t* vstr, int max_bytes) {
     }
     int n = sentai_fs_read(path, (uint8_t*)vstr->buf, size);
     sentai_fs_unlock();
-    if (n < 0) {
+    // size > 0 here (size == 0 returned early above); n == 0 signals a read/I/O error (FS-H1).
+    if (n <= 0) {
         vstr_clear(vstr);
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("read error"));
     }
@@ -256,26 +257,56 @@ static mp_obj_t mod_sentai_fs_stats(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_fs_stats_obj, mod_sentai_fs_stats);
 
-// Callback context for listdir
+// Plain C staging buffer for sentai.fs.ls() (FS-C1):
+// MicroPython allocations (mp_obj_new_str/tuple/list_append) can trigger
+// nlr_jump (MemoryError / KeyboardInterrupt), which longjmps straight past
+// C++ RAII destructors (~LockGuard, ~DefaultPathGuard) inside FxUserListDir()
+// and sentai_fs_unlock(), permanently deadlocking FileX until reboot.
+// Collect into this bounded plain-C buffer while locks are held, release ALL
+// locks first, and only then construct MicroPython objects.
+// Static BSS in liblibmicropython.a lands in .sdram_bss (single-threaded MP task).
+#define FS_LS_MAX_ENTRIES 512
+
 typedef struct {
-    mp_obj_list_t* list;
+    char     name[64];
+    uint32_t size;
+    uint8_t  type;
+} ls_plain_entry_t;
+
+static ls_plain_entry_t s_ls_entries[FS_LS_MAX_ENTRIES];
+
+typedef struct {
+    ls_plain_entry_t* entries;
+    int               count;
+    int               cap;
+    int               truncated;
 } listdir_ctx_t;
 
 static void listdir_cb(const char* name, int type, int size, void* ud) {
     listdir_ctx_t* ctx = (listdir_ctx_t*)ud;
-    mp_obj_t items[3];
-    items[0] = mp_obj_new_str(name, strlen(name));
-    items[1] = mp_obj_new_int(type);
-    items[2] = mp_obj_new_int(size);
-    mp_obj_list_append(MP_OBJ_FROM_PTR(ctx->list), mp_obj_new_tuple(3, items));
+    if (ctx->count >= ctx->cap) {
+        ctx->truncated = 1;
+        return;
+    }
+    ls_plain_entry_t* dst = &ctx->entries[ctx->count++];
+    size_t nlen = strlen(name);
+    if (nlen >= sizeof(dst->name)) nlen = sizeof(dst->name) - 1;
+    memcpy(dst->name, name, nlen);
+    dst->name[nlen] = '\0';
+    dst->type = (uint8_t)type;
+    dst->size = (size > 0) ? (uint32_t)size : 0u;
 }
 
 // sentai.fs.ls(path) -> list of (name, type, size) tuples
 static mp_obj_t mod_sentai_ls(mp_obj_t path_obj) {
     _fs_check_usb();
     const char* path = mp_obj_str_get_str(path_obj);
-    mp_obj_list_t* result = MP_OBJ_TO_PTR(mp_obj_new_list(0, NULL));
-    listdir_ctx_t ctx = { .list = result };
+    listdir_ctx_t ctx = {
+        .entries   = s_ls_entries,
+        .count     = 0,
+        .cap       = FS_LS_MAX_ENTRIES,
+        .truncated = 0,
+    };
     if (!sentai_fs_lock()) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("lfs busy"));
     }
@@ -283,6 +314,19 @@ static mp_obj_t mod_sentai_ls(mp_obj_t path_obj) {
     sentai_fs_unlock();
     if (n < 0) {
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("dir not found"));
+    }
+    if (ctx.truncated) {
+        printf("[fs.ls] WARNING: directory '%s' truncated at %d entries\r\n",
+               path, FS_LS_MAX_ENTRIES);
+    }
+    // No FS/FileX locks held below: MemoryError / KeyboardInterrupt unwinds cleanly.
+    mp_obj_list_t* result = MP_OBJ_TO_PTR(mp_obj_new_list(0, NULL));
+    for (int i = 0; i < ctx.count; ++i) {
+        mp_obj_t items[3];
+        items[0] = mp_obj_new_str(s_ls_entries[i].name, strlen(s_ls_entries[i].name));
+        items[1] = mp_obj_new_int(s_ls_entries[i].type);
+        items[2] = mp_obj_new_int_from_uint(s_ls_entries[i].size);
+        mp_obj_list_append(MP_OBJ_FROM_PTR(result), mp_obj_new_tuple(3, items));
     }
     return MP_OBJ_FROM_PTR(result);
 }

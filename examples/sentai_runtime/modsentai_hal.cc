@@ -310,6 +310,11 @@ int sentai_help_read(char* buf, int max_size) {
     return to_copy;
 }
 
+const char* sentai_help_data(int* out_len) {
+    if (out_len) *out_len = (int)help_txt_data_len;
+    return reinterpret_cast<const char*>(help_txt_data);
+}
+
 // ===================== IMU (LIS2DU12 accelerometer) =====================
 
 static coralmicro::Lis2dux12 g_imu;  // LIS2DUX12, board rev 2026-10 (I2C5 @0x19)

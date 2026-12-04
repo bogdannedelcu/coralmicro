@@ -12,9 +12,12 @@
 #include "third_party/freertos_kernel/include/task.h"
 #include "third_party/freertos_kernel/include/timers.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include "build_version.h"
+
+extern bool sentai_is_recovery_mode(void);
 
 // REPL activity tracking for watchdog (defined in sentai_runtime.cc)
 extern void sentai_repl_activity(void);
@@ -554,7 +557,9 @@ static void micropython_repl_task(void* param) {
     // USB-side REPL stays fully functional, only the radio surface is
     // missing.  Embeded.md §F: degraded mode > silent failure.
     extern int sentai_sleep_restore_pending(void);
-    if (!sentai_usb_drive_get() && !sentai_sleep_restore_pending()) {
+    if (sentai_is_recovery_mode()) {
+        printf("[boot] recovery mode: crazy bridge auto-init skipped\r\n");
+    } else if (!sentai_usb_drive_get() && !sentai_sleep_restore_pending()) {
         extern int sentai_crazy_init(uint32_t baudrate);
         int crc = sentai_crazy_init(576000);  /* CF deck UART baud */
         if (crc == 0) {
@@ -571,6 +576,7 @@ static void micropython_repl_task(void* param) {
 
     // EXP-s279: the SD card mounts in its own task now (~1.6 s); /main.py lives on the card, so wait
     // for the mount (and Wave-2 sleep peripheral restore, if any) before looking for it.
+    // In recovery mode g_sentai_fs_boot_done is already 1 so this returns immediately (SYS-C4).
     { extern int sentai_fs_boot_wait(uint32_t timeout_ms); (void)sentai_fs_boot_wait(25000u); }
 
     // OP-S10-W27: expose wakeup-restored peripheral summary as global SLEEP_RESTORED
@@ -579,9 +585,11 @@ static void micropython_repl_task(void* param) {
 
     // Auto-run /main.py if it exists on the user partition
     // Protected by safe boot counter + timeout to prevent boot loops.
-    // (skip if USB drive is active — LFS is unmounted)
+    // (skip in recovery mode or if USB drive is active — SYS-C4)
     {
-        if (!sentai_usb_drive_get() && sentai_fs_file_exists("/main.py")) {
+        if (sentai_is_recovery_mode()) {
+            printf("[boot] recovery mode: /main.py skipped\r\n");
+        } else if (!sentai_usb_drive_get() && sentai_fs_file_exists("/main.py")) {
             int skip = safe_boot_check();
 
             if (skip) {

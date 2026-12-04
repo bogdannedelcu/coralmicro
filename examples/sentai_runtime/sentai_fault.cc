@@ -74,24 +74,50 @@ volatile uint32_t g_sentai_uptime_ms = 0;
 #define AIRCR_ADDR  ((volatile uint32_t*)0xE000ED0CUL)  // Application Interrupt/Reset Control
 
 // CFSR bit fields used for decoding
+#define CFSR_MSTKERR    (1UL << 4)   // MemManage fault on exception entry stacking
 #define CFSR_MMARVALID  (1UL << 7)   // MMFAR valid
+#define CFSR_BSTKERR    (1UL << 12)  // Bus fault on exception entry stacking
 #define CFSR_BFARVALID  (1UL << 15)  // BFAR valid
+
+// Immediate system reset preserving SCB->AIRCR.PRIGROUP with DSB barrier (FLT-H2).
+static __attribute__((noreturn)) void fault_system_reset(void) {
+    __asm volatile("dsb 0xF" ::: "memory");
+    uint32_t prigroup = (*AIRCR_ADDR) & 0x00000700UL;
+    *AIRCR_ADDR = (0x5FAUL << 16U) | prigroup | (1UL << 2U);
+    __asm volatile("dsb 0xF" ::: "memory");
+    for (;;) {}
+}
+
+// Return the exclusive end address of the valid readable RAM region containing
+// `addr`, or 0 if `addr` does not point into a valid stack-bearing RAM region
+// (DTCM, OCRAM, or SDRAM).  Prevents nested HardFault / CPU lockup on a
+// corrupted PSP/MSP or upward stack scan past __StackTop (FLT-C1, FLT-H1).
+static uint32_t fault_ram_region_end(uint32_t addr, bool sdram_ok) {
+    if (addr >= 0x20000000UL && addr < 0x20040000UL) return 0x20040000UL; // DTCM (ends at __StackTop)
+    if (addr >= 0x20240000UL && addr < 0x20340000UL) return 0x20340000UL; // OCRAM1+2
+    if (sdram_ok && addr >= 0x80000000UL && addr < 0x84000000UL) return 0x84000000UL; // 64 MB SDRAM
+    return 0UL;
+}
 
 // ---------------------------------------------------------------------------
 // sentai_fault_save — write crash breadcrumb to SRC GPR2-8
 // Safe to call from any context: fault handlers, ISRs, task.
+// Writes payload registers GPR3..8 BEFORE publishing the magic word in GPR2
+// so a mid-write reset cannot leave valid magic paired with stale data (FLT-H2).
 // ---------------------------------------------------------------------------
 void sentai_fault_save(uint16_t err_code, uint32_t pc, uint32_t lr,
                        uint32_t cfsr, uint32_t fault_addr,
                        uint32_t uptime_ms, uint32_t r0) {
-    SRC_SetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister2,
-                                  SENTAI_FAULT_MAGIC | (uint32_t)err_code);
     SRC_SetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister3, pc);
     SRC_SetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister4, lr);
     SRC_SetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister5, cfsr);
     SRC_SetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister6, fault_addr);
     SRC_SetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister7, uptime_ms);
     SRC_SetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister8, r0);
+    __asm volatile("dsb 0xF" ::: "memory");
+    SRC_SetGeneralPurposeRegister(SRC, kSRC_GeneralPurposeRegister2,
+                                  SENTAI_FAULT_MAGIC | (uint32_t)err_code);
+    __asm volatile("dsb 0xF" ::: "memory");
 }
 
 // ---------------------------------------------------------------------------
@@ -158,9 +184,10 @@ extern "C" void sentai_assert_fail(uint32_t caller_lr) {
 // by unmangled name.
 // ---------------------------------------------------------------------------
 extern "C" void sentai_fault_c(uint32_t *frame, uint16_t fault_code) {
-    uint32_t pc   = frame[6];
-    uint32_t lr   = frame[5];
-    uint32_t r0   = frame[0];
+    // Mask interrupts immediately so no ISR can preempt crash logging (FLT-H2).
+    __asm volatile("cpsid i" ::: "memory");
+
+    // Read fault status registers BEFORE dereferencing `frame` (FLT-C1).
     uint32_t cfsr = *CFSR_ADDR;
     uint32_t hfsr = *HFSR_ADDR;
 
@@ -172,32 +199,50 @@ extern "C" void sentai_fault_c(uint32_t *frame, uint16_t fault_code) {
         fault_addr = *MMFAR_ADDR;
     }
 
+    const bool sdram_bus_fault =
+        (cfsr & CFSR_BFARVALID) &&
+        fault_addr >= 0x80000000UL && fault_addr <= 0x8FFFFFFFUL;
+
+    // Validate exception frame pointer alignment, RAM bounds, and stacking
+    // status before reading frame[0..7] so a corrupted PSP/MSP never triggers
+    // a nested HardFault / CPU lockup (FLT-C1).
+    const uint32_t sp = (uint32_t)(uintptr_t)frame;
+    const bool stack_err = (cfsr & (CFSR_MSTKERR | CFSR_BSTKERR)) != 0UL;
+    const uint32_t region_end = fault_ram_region_end(sp, !sdram_bus_fault);
+    const bool frame_ok = !stack_err && ((sp & 3UL) == 0UL) &&
+                          (region_end != 0UL) && ((region_end - sp) >= 32UL);
+
+    uint32_t pc = 0, lr = 0, r0 = sp, r1 = 0, r2 = 0, r3 = 0;
+    if (frame_ok) {
+        r0 = frame[0];
+        r1 = frame[1];
+        r2 = frame[2];
+        r3 = frame[3];
+        lr = frame[5];
+        pc = frame[6];
+    }
+
     // --- Persist to SRC GPR (survives warm reset, readable on next boot) ---
     sentai_fault_save(fault_code, pc, lr, cfsr, fault_addr,
                       g_sentai_uptime_ms, r0);
 
     // --- Crash record into the persistent crash-text slot (no printf) ---
-    // The slot lives in SDRAM.  If THIS fault is a precise bus fault on the
-    // SDRAM window (SEMC / self-refresh / clock problem, BFAR 0x8000_0000..
-    // 0x8FFF_FFFF), writing the record would re-fault inside the handler;
-    // skip the text and go straight to the reset.  The GPR breadcrumb above
-    // already holds code/PC/LR/CFSR/BFAR.  Should a nested fault still
-    // happen, SRC_SRMR is at its reset value 0 on this board (read 2026-10-31
-    // via sentai.sys.peek32(0x40C04004)), i.e. an M7 lockup generates a
-    // system reset, which reset.cc counts as kSRC_M7CoreM7LockUpResetFlag.
-    if ((cfsr & CFSR_BFARVALID) &&
-        fault_addr >= 0x80000000UL && fault_addr <= 0x8FFFFFFFUL) {
-        *AIRCR_ADDR = (0x5FAUL << 16U) | (1UL << 2U);
-        for (;;) {}
+    if (sdram_bus_fault) {
+        fault_system_reset();
     }
     fault_puts("\r\n*** CRASH: code="); fault_puthex(fault_code);
     fault_field(" PC=", pc);  fault_field(" LR=", lr);
     fault_field(" CFSR=", cfsr); fault_field(" HFSR=", hfsr);
     fault_field(" BFAR=", fault_addr);
     fault_puts(" up="); fault_putdec(g_sentai_uptime_ms); fault_puts("ms\r\n");
-    fault_field("  r0=", frame[0]); fault_field(" r1=", frame[1]);
-    fault_field(" r2=", frame[2]);  fault_field(" r3=", frame[3]);
-    fault_puts("\r\n");
+    if (frame_ok) {
+        fault_field("  r0=", r0); fault_field(" r1=", r1);
+        fault_field(" r2=", r2);  fault_field(" r3=", r3);
+        fault_puts("\r\n");
+    } else {
+        fault_field("  frame INVALID SP=", sp);
+        fault_puts("\r\n");
+    }
 
     // Decode CFSR bits (ARM DDI0403D): MMFSR[7:0] | BFSR[15:8] | UFSR[31:16]
     // MMFSR — MemManage Fault Status
@@ -222,26 +267,30 @@ extern "C" void sentai_fault_c(uint32_t *frame, uint16_t fault_code) {
     if (hfsr & 0x00000002UL) fault_puts("  VECTTBL: vector table read fault\r\n");
     if (hfsr & 0x40000000UL) fault_puts("  FORCED: hard fault escalated from lower fault\r\n");
 
-    // Scan stack above exception frame for potential return addresses (stack hint)
-    // Code lives in ITCM (0x00000000-0x001FFFFF). Thumb addresses have bit 0 set.
+    // Scan stack above exception frame for potential return addresses, clamped
+    // strictly to the containing RAM region's end (never cross __StackTop) and
+    // covering ITCM, OCRAM (.usb_host), and SDRAM code sections (FLT-H1).
     fault_puts("  Stack hint (possible callers):");
     int found = 0;
-    for (int i = 8; i < 40 && found < 5; i++) {
-        uint32_t word = frame[i];
-        // Check for valid Thumb return address in ITCM/OCRAM code range
-        if ((word & 1UL) &&
-            ((word >= 0x00004000UL && word <= 0x001FFFFFUL) ||
-             (word >= 0x20200000UL && word <= 0x2027FFFFUL))) {
-            fault_puts(" "); fault_puthex(word & ~1UL);
-            found++;
+    if (frame_ok) {
+        uint32_t max_words = (region_end - sp) / 4UL;
+        uint32_t limit = (max_words < 40UL) ? max_words : 40UL;
+        for (uint32_t i = 8; i < limit && found < 5; i++) {
+            uint32_t word = frame[i];
+            if ((word & 1UL) &&
+                ((word >= 0x00000C00UL && word <= 0x0003FFFFUL) ||
+                 (word >= 0x20240000UL && word <= 0x2033FFFFUL) ||
+                 (word >= 0x80E00000UL && word <= 0x81FFFFFFUL))) {
+                fault_puts(" "); fault_puthex(word & ~1UL);
+                found++;
+            }
         }
     }
     if (found == 0) fault_puts(" (none in range)");
     fault_puts("\r\n");
 
     // --- Immediate system reset (triggers watchdog path, increments boot counter) ---
-    *AIRCR_ADDR = (0x5FAUL << 16U) | (1UL << 2U);
-    for (;;) {}
+    fault_system_reset();
 }
 
 // ---------------------------------------------------------------------------
@@ -303,6 +352,7 @@ extern "C" __attribute__((naked)) void MemManage_Handler(void) {
 extern "C" void sentai_fault_stack_overflow_record(const char *task_name,
                                                    uint32_t name_hash,
                                                    uint32_t caller_lr) {
+    __asm volatile("cpsid i" ::: "memory");
     sentai_fault_save(SERR_SYS_STACK_OVF, /*pc=*/0, caller_lr,
                       /*cfsr=*/0, /*fault_addr=*/name_hash,
                       g_sentai_uptime_ms, /*r0=*/0);
@@ -321,13 +371,13 @@ extern "C" void sentai_fault_stack_overflow_record(const char *task_name,
 // libs/FreeRTOS/app_callbacks.c.  Saves breadcrumb and resets.
 // ---------------------------------------------------------------------------
 extern "C" void vApplicationMallocFailedHook(void) {
+    __asm volatile("cpsid i" ::: "memory");
     // __builtin_return_address(0) gives the call site (who called malloc)
     uint32_t caller_lr = (uint32_t)__builtin_return_address(0);
     sentai_fault_save(SERR_SYS_MALLOC_FAIL, 0, caller_lr, 0, 0,
                       g_sentai_uptime_ms, 0);
     fault_puts("\r\n*** MALLOC FAILED caller LR="); fault_puthex(caller_lr);
     fault_puts(" -- resetting\r\n");
-    // Immediate reset
-    *AIRCR_ADDR = (0x5FAUL << 16U) | (1UL << 2U);
-    for (;;) {}
+    // Immediate reset preserving PRIGROUP + DSB (FLT-H2)
+    fault_system_reset();
 }
