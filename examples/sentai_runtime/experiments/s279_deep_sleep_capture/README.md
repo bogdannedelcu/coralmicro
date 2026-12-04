@@ -233,6 +233,20 @@ quad read), `0011` (debounce), `patches/filex/0001` (clean-volume FSINFO).  `app
 reports `0001-ov5640-vga-30fps-pclkperiod.patch` as "does not apply cleanly"; that patch touches a file
 none of these do, so the failure predates them.  Not investigated.
 
+### Boot complete at 298 ms: NAND clock 24 → 50 MHz (build 1832, OP-S10-W27-T6)
+
+`BOARD_NandSelectClock()`: FlexSPI1 root from OSC_RC_48M/2 (24 MHz) to OSC_RC_400M/8 (50 MHz, inside
+the 60 MHz limit of the internally looped-back sample clock), kept only if page 0 reads back identical
+to the 24 MHz single-line reference three times in a row.  Passed on 58eb.
+
+`boot_timeline_b1832.log`, ms after loader start: ELF read done 118 (115 ms, was 157: the per-page
+command / wait / ECC overhead now outweighs the transfer), jump 151, BOARD_InitHardware done 214,
+app_main 265, **boot complete 298**, SD mounted 455, Edge TPU usable 1157.  After `power_off(10)`:
+boot complete 379 ms after the alarm.
+
+Still in the 298 ms: ELF read 115, segment copy 33, clocks 34, `.sdram_bss` zeroing 26, LittleFS 12,
+USB 6, I2C / task init before the scheduler 33, IMU probe 29.
+
 ## iter1–3: SNVS deep power-down (L3) — did not stay off (cause found later, see RESULT)
 
 Same register sequence as `examples/camera_streaming_http` `shutdown_system()`: SRTC on, LPTAR = now+N,

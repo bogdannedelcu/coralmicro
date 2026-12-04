@@ -130,14 +130,17 @@ void Nand_Flash_Set_Quad_Read(bool enable);
 int g_board_nand_quad_read = 0;   /* 1 = quad read in use, 0 = single line, -1 = quad tried and rejected */
 static uint8_t s_nand_probe_a[2048] __attribute__((aligned(4)));
 static uint8_t s_nand_probe_b[2048] __attribute__((aligned(4)));
+static int s_nand_ref_valid = 0;   /* s_nand_probe_a holds page 0, read at the boot clock on one line */
 static void BOARD_NandSelectReadMode(void) {
   g_board_nand_quad_read = 0;
+  s_nand_ref_valid = 0;
   Nand_Flash_Set_Quad_Read(false);
   if (Nand_Flash_Read_Page(&nand_handle, 0, s_nand_probe_a, sizeof(s_nand_probe_a)) != kStatus_Success) return;
   int real_data = 0;
   for (unsigned i = 0; i < sizeof(s_nand_probe_a); ++i)
     if (s_nand_probe_a[i] != 0x00u && s_nand_probe_a[i] != 0xFFu) { real_data = 1; break; }
   if (!real_data) return;
+  s_nand_ref_valid = 1;
   Nand_Flash_Set_Quad_Read(true);
   if (Nand_Flash_Read_Page(&nand_handle, 0, s_nand_probe_b, sizeof(s_nand_probe_b)) == kStatus_Success &&
       memcmp(s_nand_probe_a, s_nand_probe_b, sizeof(s_nand_probe_a)) == 0) {
@@ -146,6 +149,41 @@ static void BOARD_NandSelectReadMode(void) {
   }
   Nand_Flash_Set_Quad_Read(false);
   g_board_nand_quad_read = -1;
+}
+
+/* OP-S10-W27-T6: FlexSPI1 clock for the SPI NAND.  clock_config.c leaves the root on OSC_RC_48M / 2 =
+ * 24 MHz.  OSC_RC_400M / 8 = 50 MHz stays inside the 60 MHz limit of the internally looped-back sample
+ * clock (SDR) that FLEXSPI_GetDefaultConfig selects.  Same rule as the read mode: the faster clock is
+ * kept only if page 0 then reads back identical to the reference, three times in a row; otherwise the
+ * 24 MHz setting is restored. */
+#define BOARD_NAND_FAST_CLOCK_DIV 8U
+int g_board_nand_clock_hz = 0;   /* FlexSPI1 root in use; negative = fast clock tried and rejected */
+static void BOARD_NandSetRootClock(flexspi_device_config_t *dev, uint8_t mux, uint8_t div) {
+  clock_root_config_t root = {0};
+  root.mux = mux;
+  root.div = div;
+  FLEXSPI_Enable(FLEXSPI1, false);
+  CLOCK_SetRootClock(kCLOCK_Root_Flexspi1, &root);
+  FLEXSPI_Enable(FLEXSPI1, true);
+  dev->flexspiRootClk = CLOCK_GetRootClockFreq(kCLOCK_Root_Flexspi1);
+  FLEXSPI_UpdateDllValue(FLEXSPI1, dev, kFLEXSPI_PortA1);
+  FLEXSPI_SoftwareReset(FLEXSPI1);
+}
+static void BOARD_NandSelectClock(flexspi_device_config_t *dev) {
+  g_board_nand_clock_hz = (int)dev->flexspiRootClk;
+  if (!s_nand_ref_valid) return;                       /* nothing to compare against */
+  BOARD_NandSetRootClock(dev, kCLOCK_FLEXSPI1_ClockRoot_MuxOscRc400M, BOARD_NAND_FAST_CLOCK_DIV);
+  int ok = 1;
+  for (int i = 0; i < 3 && ok; ++i) {
+    ok = Nand_Flash_Read_Page(&nand_handle, 0, s_nand_probe_b, sizeof(s_nand_probe_b)) == kStatus_Success &&
+         memcmp(s_nand_probe_a, s_nand_probe_b, sizeof(s_nand_probe_a)) == 0;
+  }
+  if (ok) {
+    g_board_nand_clock_hz = (int)dev->flexspiRootClk;
+    return;
+  }
+  BOARD_NandSetRootClock(dev, kCLOCK_FLEXSPI1_ClockRoot_MuxOscRc48MDiv2, 1U);
+  g_board_nand_clock_hz = -(int)dev->flexspiRootClk;
 }
 
 void BOARD_InitNAND(void) {
@@ -186,6 +224,7 @@ void BOARD_InitNAND(void) {
   FLEXSPI_Init(FLEXSPI1, &flexspi_config);
   Nand_Flash_Init(&nand_config, &nand_handle);
   BOARD_NandSelectReadMode();
+  BOARD_NandSelectClock(&mem_config.deviceConfig);
 }
 
 /* EXP-s279 boot profiling: SRTC ticks (1/32768 s) after each step of BOARD_InitHardware.

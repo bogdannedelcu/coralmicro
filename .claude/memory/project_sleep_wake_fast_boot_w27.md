@@ -6,11 +6,11 @@ metadata:
 ---
 
 OP-S10-W27, EXP-s279 (`experiments/s279_deep_sleep_capture/README.md`), contract in
-`ideas/objects_plan/OP-S10-W27_sleep_wake_fast_boot.md`. Build 1828 on 58eb.
+`ideas/objects_plan/OP-S10-W27_sleep_wake_fast_boot.md`. Build 1832 on 58eb.
 
 `sentai.sys.power_off(wake_s, motion_mg, sound_db, dry)`: 0.03 W at the USB input, cold boot on wake.
-`wake_reason()`, `wake_info()`, `boot_stamps()`, `fs_wait()`. Boot complete 345 ms after loader start
-(426 ms after the alarm), SD mounted ~485 ms, Edge TPU usable ~1.47 s.
+`wake_reason()`, `wake_info()`, `boot_stamps()`, `fs_wait()`. Boot complete 298 ms after loader start
+(379 ms after the alarm), SD mounted ~455 ms, Edge TPU usable ~1.16 s (~0.79 s is the TPU's own boot).
 
 Root causes (all firmware): GPIO13 is in the SNVS domain and its enabled pin interrupts restart the PMIC
 at once; `ENABLE_TEMP_SENSOR=0` made the wake ignore the alarm (mechanism unknown); loader 1 s USB wait;

@@ -1198,8 +1198,10 @@ code** — old builds' logs would reinterpret the number.
     SNVS LPGPR0 carries the one-shot boot-ok marker; never in a flashtool session
     (`disable_usb_timeout == 0xffffffff`).  It has no USB, so it arms WDOG1 (20 s) first, and its USB
     task suspends instead of spinning.
-  - SPI NAND quad read is enabled only after `BOARD_NandSelectReadMode()` read page 0 both ways and
-    got identical, non-blank data.
+  - SPI NAND quad read and the 50 MHz FlexSPI1 clock are each enabled only after page 0 read back
+    identical to the 24 MHz single-line reference (`BOARD_NandSelectReadMode`, `BOARD_NandSelectClock`).
+  - The Edge TPU rail goes on in `main()` (`sentai_early_tpu_power`), before the scheduler: GPIO
+    writes only, nothing may wait there.  EHCI connect debounce is 10 ms (`usb_host_config.h`).
   - Buffers in `.sdram_noinit` are NOT zeroed at boot.  Only scratch that every user fills before
     reading belongs there.
 - **Build #633**: `sentai_fs_task.cc:sentai_fs_try_serve` (renamed from
@@ -2979,7 +2981,7 @@ updated whenever a module is calibrated, moved to another connector or replaced.
 carry no factory ID (OTP all zero) and OTP programming needs AVDD at 2.1 V, which the board
 rail does not provide; the operator decided (2026-11-02) not to program it — identity is connector + fingerprint.
 
-## Sleep / wake and fast boot (OP-S10-W27, 2026-12-04, build 1829)
+## Sleep / wake and fast boot (OP-S10-W27, 2026-12-04, build 1832)
 
 Contract (fault / execution / recovery / safe-state models, anomalies W27-A1..A11):
 `ideas/objects_plan/OP-S10-W27_sleep_wake_fast_boot.md`.  Lab notes: `experiments/s279_deep_sleep_capture/`.
@@ -2994,8 +2996,9 @@ Contract (fault / execution / recovery / safe-state models, anomalies W27-A1..A1
 | `sentai.sys.boot_stamps()` | 20 SRTC stamps: app_main 0–8, `main()` 9–14, loader 15–17 (see the binding comment) |
 | `sentai.sys.fs_wait(ms)` | True once the background SD mount and the card-dependent boot steps are done |
 
-**Measured on 58eb (rev 1.1):** boot complete 345 ms after loader start (426 ms after the alarm), SD
-mounted ~485 ms (clean volume), Edge TPU usable ~1.47 s.  A real motion wake and a real sound wake have
+**Measured on 58eb (rev 1.1), build 1832:** boot complete 298 ms after loader start (379 ms after the
+alarm), SD mounted ~455 ms (clean volume), Edge TPU usable ~1.16 s (about 0.79 s of that is the TPU's
+own ROM and firmware boot).  A real motion wake and a real sound wake have
 not been exercised yet.
 
 **Host tools** (in the experiment folder): `boot_timeline.py` (whole boot in order), `tpu_timeline.py`
