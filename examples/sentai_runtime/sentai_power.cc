@@ -23,6 +23,7 @@
 
 // Wake sources (modsentai_hal.cc): 0 = armed.
 extern "C" int sentai_power_arm_motion(int mg);
+extern "C" int sentai_power_arm_tap(int count);
 extern "C" int sentai_power_arm_sound(int db);
 extern "C" void sentai_power_restore_pdm_clk(void);
 extern "C" int sentai_power_motion_latched(void);
@@ -130,9 +131,12 @@ extern "C" void sentai_power_boot_snapshot(void) {
   }
   if (armed & kArmMotion) s_boot_motion = sentai_power_motion_latched();   // before imu.init() resets the part
   if (s_boot_motion == 1) s_reason = "motion";
+  else if (s_boot_motion == 2) s_reason = "single_tap";
+  else if (s_boot_motion == 3) s_reason = "double_tap";
+  else if (s_boot_motion == 4) s_reason = "triple_tap";
   else if (armed & kArmSound) s_reason = "sound";
   else s_reason = "unknown";
-  SERR_LOG(SERR_SYS_WAKE, s_reason[0] == 'm' ? 2 : (s_reason[0] == 's' ? 3 : 4));
+  SERR_LOG(SERR_SYS_WAKE, s_boot_motion > 0 ? 2 : (s_reason[0] == 's' ? 3 : 4));
 }
 extern "C" const char* sentai_wake_reason(void) { return s_reason; }
 // Milliseconds after the reference: [0] loader start, [1] jump into the app, [2] app_main entry,
@@ -177,15 +181,20 @@ enum : int { kPwrNothingArmed = -1, kPwrImu = -2, kPwrMic = -3, kPwrAlarm = -4, 
 // IMU wake-up engine and microphone AAD.  The two share the WAKEUP pin.  A microphone left out of
 // AAD mode pulls the pin as the rails drop (build 1803 woke at once), so with motion alone it is
 // parked at 95 dB.
-int arm_sensors(int motion_mg, int sound_db, uint32_t* armed) {
+int arm_sensors(int motion_mg, int sound_db, int tap, uint32_t* armed) {
+  if (tap < 0 || tap > 3) return kPwrImu;
+  if (motion_mg > 0 && tap > 0) return kPwrImu;  // pick motion OR hardware tap
   if (motion_mg > 0) {
     if (sentai_power_arm_motion(motion_mg) != 0) return kPwrImu;
+    *armed |= kArmMotion;
+  } else if (tap > 0) {
+    if (sentai_power_arm_tap(tap) != 0) return kPwrImu;
     *armed |= kArmMotion;
   }
   if (sound_db > 0) {
     if (sentai_power_arm_sound(sound_db) != 0) return kPwrMic;
     *armed |= kArmSound;
-  } else if (motion_mg > 0) {
+  } else if (motion_mg > 0 || tap > 0) {
     if (sentai_power_arm_sound(95) != 0) return kPwrMic;
   }
   return 0;
@@ -236,10 +245,10 @@ bool quiesce_snvs_pins(void) {
 // Returns a negative code (and logs SERR_SYS_PWR_ARM_FAIL) when it refuses.  On success it does
 // not return: either the rails drop, or - wake already pending, or the PMIC did not switch off
 // within kOffConfirmMs (SERR_SYS_PWR_STILL_ON) - the chip is reset and boots as from a wake.
-extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry, int persist) {
+extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry, int persist, int tap) {
   uint32_t armed = 0;
-  const bool sound_pin_touched = (sound_db > 0 || motion_mg > 0);
-  int rc = arm_sensors(motion_mg, sound_db, &armed);
+  const bool sound_pin_touched = (sound_db > 0 || motion_mg > 0 || tap > 0);
+  int rc = arm_sensors(motion_mg, sound_db, tap, &armed);
   if (rc == 0 && wake_s == 0 && armed == 0) return kPwrNothingArmed;
   if (rc == 0) {
     if (wake_s > kMaxExplicitSleepS) {
@@ -265,7 +274,8 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
     printf("[POWER] dry run: LPCR 0x%08lX LPSR 0x%08lX LPTAR %lu now %lu armed 0x%lX WAKEUP pin %lu\r\n",
            (unsigned long)SNVS->LPCR, (unsigned long)SNVS->LPSR, (unsigned long)SNVS->LPTAR,
            (unsigned long)srtc_now_s(), (unsigned long)armed, (unsigned long)(GPIO13->PSR & kWakeupPinMask));
-    if (sound_pin_touched) sentai_power_restore_pdm_clk();
+    // dry==1 restores PDMCLK cleanly; dry==2 leaves sensors armed for live WAKEUP-pin diagnostics.
+    if (dry == 1 && sound_pin_touched) sentai_power_restore_pdm_clk();
     return 0;
   }
 

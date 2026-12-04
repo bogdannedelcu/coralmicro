@@ -169,7 +169,6 @@ bool Lis2dux12::ExitSleep() {
 
 bool Lis2dux12::SetInt2WakeUpThreshold(uint8_t threshold, bool x_en,
                                        bool y_en, bool z_en) {
-  (void)x_en; (void)y_en; (void)z_en;  // no per-axis enables on this part
   lis2dux12_wakeup_config_t wk{};
   if (threshold < 64u) {
     wk.wake_ths_weight = 1;              // 1 LSB = FS/256
@@ -184,18 +183,39 @@ bool Lis2dux12::SetInt2WakeUpThreshold(uint8_t threshold, bool x_en,
   wk.inact_odr = LIS2DUX12_ODR_NO_CHANGE;
   if (lis2dux12_wakeup_config_set(&dev_ctx_, wk) != 0) return false;
 
+  // ST's lis2dux12_wakeup_config_set() clears ctrl1.wu_{x,y,z}_en whenever
+  // wake_enable == LIS2DUX12_SLEEP_OFF.  Apply the caller's per-axis enables
+  // explicitly in CTRL1 so wake-up detection actually triggers on motion.
+  lis2dux12_ctrl1_t ctrl1{};
+  if (lis2dux12_read_reg(&dev_ctx_, LIS2DUX12_CTRL1,
+                         reinterpret_cast<uint8_t*>(&ctrl1), 1) != 0) {
+    return false;
+  }
+  ctrl1.wu_x_en = x_en ? 1u : 0u;
+  ctrl1.wu_y_en = y_en ? 1u : 0u;
+  ctrl1.wu_z_en = z_en ? 1u : 0u;
+  if (lis2dux12_write_reg(&dev_ctx_, LIS2DUX12_CTRL1,
+                          reinterpret_cast<uint8_t*>(&ctrl1), 1) != 0) {
+    return false;
+  }
+
   lis2dux12_int_config_t ic{};
   ic.int_cfg = LIS2DUX12_INT_LATCHED;
   if (lis2dux12_int_config_set(&dev_ctx_, &ic) != 0) return false;
 
-  lis2dux12_pin_int_route_t route{};
-  if (lis2dux12_pin_int1_route_get(&dev_ctx_, &route) != 0) return false;
-  route.wake_up = 1;
-  return lis2dux12_pin_int1_route_set(&dev_ctx_, &route) == 0;
+  lis2dux12_pin_int_route_t route1{};
+  if (lis2dux12_pin_int1_route_get(&dev_ctx_, &route1) != 0) return false;
+  route1.wake_up = (x_en || y_en || z_en) ? 1u : 0u;
+  if (lis2dux12_pin_int1_route_set(&dev_ctx_, &route1) != 0) return false;
+
+  lis2dux12_pin_int_route_t route2{};
+  if (lis2dux12_pin_int2_route_get(&dev_ctx_, &route2) != 0) return false;
+  route2.wake_up = (x_en || y_en || z_en) ? 1u : 0u;
+  return lis2dux12_pin_int2_route_set(&dev_ctx_, &route2) == 0;
 }
 
 bool Lis2dux12::ConfigureTap(lis2dux12_axis_t axis, uint8_t peak_ths,
-                             bool single_on, bool double_on) {
+                             bool single_on, bool double_on, bool triple_on) {
   // Tap detection wants >= 200 Hz; 400 Hz low-power keeps current modest.
   if (mode_.odr != LIS2DUX12_400Hz_LP && mode_.odr != LIS2DUX12_800Hz_LP &&
       mode_.odr != LIS2DUX12_400Hz_HP && mode_.odr != LIS2DUX12_800Hz_HP) {
@@ -218,13 +238,22 @@ bool Lis2dux12::ConfigureTap(lis2dux12_axis_t axis, uint8_t peak_ths,
   tap.pre_still_n = 1;
   tap.single_tap_on = single_on ? 1 : 0;
   tap.double_tap_on = double_on ? 1 : 0;
-  tap.triple_tap_on = 0;
+  tap.triple_tap_on = triple_on ? 1 : 0;
   if (lis2dux12_tap_config_set(&dev_ctx_, tap) != 0) return false;
 
-  lis2dux12_pin_int_route_t route{};
-  if (lis2dux12_pin_int1_route_get(&dev_ctx_, &route) != 0) return false;
-  route.tap = 1;
-  return lis2dux12_pin_int1_route_set(&dev_ctx_, &route) == 0;
+  lis2dux12_int_config_t ic{};
+  ic.int_cfg = LIS2DUX12_INT_LATCHED;
+  if (lis2dux12_int_config_set(&dev_ctx_, &ic) != 0) return false;
+
+  lis2dux12_pin_int_route_t route1{};
+  if (lis2dux12_pin_int1_route_get(&dev_ctx_, &route1) != 0) return false;
+  route1.tap = (single_on || double_on || triple_on) ? 1u : 0u;
+  if (lis2dux12_pin_int1_route_set(&dev_ctx_, &route1) != 0) return false;
+
+  lis2dux12_pin_int_route_t route2{};
+  if (lis2dux12_pin_int2_route_get(&dev_ctx_, &route2) != 0) return false;
+  route2.tap = (single_on || double_on || triple_on) ? 1u : 0u;
+  return lis2dux12_pin_int2_route_set(&dev_ctx_, &route2) == 0;
 }
 
 bool Lis2dux12::SetInt2DoubleTap() {

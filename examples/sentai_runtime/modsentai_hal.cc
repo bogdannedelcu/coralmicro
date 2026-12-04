@@ -1243,24 +1243,109 @@ extern "C" int sentai_power_arm_motion(int mg) {
     imu_unlock();
     return 0;
 }
-// 1 = the IMU has a latched wake-up event, 0 = none, -1 = no answer.  Raw read (no init / reset).
+// Hardware single/double/triple tap wake on LIS2DUX12 Z axis routed to INT1 (-> Q5 -> WAKEUP).
+extern "C" int sentai_power_arm_tap(int count) {
+    if (count < 1 || count > 3) return -5;
+    if (sentai_imu_tap_stop() != 0) return -3;
+    if (!imu_lock(500u)) return -4;
+    if (imu_init_locked() != 0) {
+        imu_unlock();
+        return -1;
+    }
+    g_imu.DisableEvents();
+    // peak_ths=6 (~375 mg) rejects gentle desk sliding/handling while firing
+    // reliably on intentional crisp double/triple taps.
+    if (!g_imu.ConfigureTap(LIS2DUX12_TAP_ON_Z, /*peak_ths*/ 6,
+                            count == 1, count == 2, count == 3)) {
+        imu_unlock();
+        return -2;
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+    g_imu.ClearWakeUpInterrupt();           // drop any event latched during setup
+    imu_unlock();
+    return 0;
+}
+// Returns latched IMU wake source from ALL_INT_SRC (0x24), raw read (no init/reset):
+//   0 = none, 1 = motion (wu_ia), 2 = single_tap, 3 = double_tap, 4 = triple_tap, -1 = no answer.
 extern "C" int sentai_power_motion_latched(void) {
     static const uint8_t kAddrs[] = {0x19, 0x18};
     for (uint8_t a : kAddrs) {
         uint8_t v = 0;
-        if (imu_i2c_xfer(a, kLPI2C_Read, 0x24 /* ALL_INT_SRC */, &v, 1) == 0) return (v & 0x02) ? 1 : 0;
+        if (imu_i2c_xfer(a, kLPI2C_Read, 0x24 /* ALL_INT_SRC */, &v, 1) == 0) {
+            if (v & 0x10u) return 4;  // triple_tap_all
+            if (v & 0x08u) return 3;  // double_tap_all
+            if (v & 0x04u) return 2;  // single_tap_all
+            if (v & 0x02u) return 1;  // wu_ia_all
+            return 0;
+        }
     }
     return -1;
 }
-// Sound: T5838 Always-Active-Detection mode A (analog, lowest power); WAKE -> Q1 -> WAKEUP pin.
+// Sound: T5838 Always-Active-Detection; WAKE -> Q1 -> WAKEUP pin.
+//   40..87 dB: AAD-D2 digital smart adaptive mode (clockless internal oscillator;
+//              adaptive noise floor + 9 dB relative jump, 10 ms pulse filter;
+//              distinguishes claps/voice from steady ambient noise).
+//   88..95 dB: AAD-A analog mode (~20 uA ultra-low-power parking when IMU-only wake is armed).
 extern "C" int sentai_power_arm_sound(int db) {
     sentai_mic_stop();                       // PDM must be stopped before the AAD mode set
     if (!g_t5838_aad.Init()) {
         g_t5838_aad.RestorePdmClk();
         return -1;
     }
-    if (db < 60) db = 60;
+    if (db < 40) db = 40;
     if (db > 95) db = 95;
+    if (db <= 87) {
+        static const coralmicro::T5838AadDFloor kFloors[11] = {
+            coralmicro::kT5838AadDFloor40dB,
+            coralmicro::kT5838AadDFloor45dB,
+            coralmicro::kT5838AadDFloor50dB,
+            coralmicro::kT5838AadDFloor55dB,
+            coralmicro::kT5838AadDFloor60dB,
+            coralmicro::kT5838AadDFloor65dB,
+            coralmicro::kT5838AadDFloor70dB,
+            coralmicro::kT5838AadDFloor75dB,
+            coralmicro::kT5838AadDFloor80dB,
+            coralmicro::kT5838AadDFloor85dB,
+            coralmicro::kT5838AadDFloor87dB,
+        };
+        static const coralmicro::T5838AadDAbsThr kAbsThrs[11] = {
+            coralmicro::kT5838AadDAbsThr40dB,
+            coralmicro::kT5838AadDAbsThr45dB,
+            coralmicro::kT5838AadDAbsThr50dB,
+            coralmicro::kT5838AadDAbsThr55dB,
+            coralmicro::kT5838AadDAbsThr60dB,
+            coralmicro::kT5838AadDAbsThr65dB,
+            coralmicro::kT5838AadDAbsThr70dB,
+            coralmicro::kT5838AadDAbsThr75dB,
+            coralmicro::kT5838AadDAbsThr80dB,
+            coralmicro::kT5838AadDAbsThr85dB,
+            coralmicro::kT5838AadDAbsThr87dB,
+        };
+        int idx = (db >= 87) ? 10 : ((db - 40) / 5);
+        if (idx < 0) idx = 0;
+        if (idx > 10) idx = 10;
+        const coralmicro::T5838AadDConf conf = {
+            kFloors[idx],
+            coralmicro::kT5838AadDRelPulseMin10ms,
+            coralmicro::kT5838AadDAbsPulseMin10ms,
+            kAbsThrs[idx],
+            coralmicro::kT5838AadDRelThr9dB,
+        };
+        if (!g_t5838_aad.AadD2ModeSet(conf)) {
+            g_t5838_aad.RestorePdmClk();
+            return -2;
+        }
+        // T5838 AAD-D2 asserts WAKE (~200-500 ms) while its digital adaptive
+        // noise-floor filter calibrates; wait (bounded) for calibration to
+        // settle and WAKEUP (GPIO13.0) to return HIGH before power_off checks it.
+        vTaskDelay(pdMS_TO_TICKS(300));
+        for (int i = 0; i < 100; ++i) {
+            if ((GPIO13->PSR & 1u) != 0u) break;
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+        return 0;
+    }
     const coralmicro::T5838AadAConf conf = {coralmicro::kT5838AadALpf4_4kHz,
         static_cast<coralmicro::T5838AadAThr>(((db - 60) / 5) * 2)};
     if (!g_t5838_aad.AadAModeSet(conf)) {

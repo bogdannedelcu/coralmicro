@@ -159,7 +159,7 @@ static MP_DEFINE_CONST_FUN_OBJ_2(mod_sentai_sys_poke32_obj, mod_sentai_sys_poke3
 // dry=1: arm the sources, print the SNVS + persist state and return 0 without powering off.
 #ifndef SENTAI_PLATFORM_SIM
 #include "sentai_sleep_state.h"
-extern int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry, int persist);
+extern int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, int dry, int persist, int tap);
 extern const char *sentai_wake_reason(void);
 #endif
 static mp_obj_t mod_sentai_sys_power_off(size_t n_args, const mp_obj_t *args) {
@@ -172,10 +172,11 @@ static mp_obj_t mod_sentai_sys_power_off(size_t n_args, const mp_obj_t *args) {
     int db = n_args > 2 ? mp_obj_get_int(args[2]) : 0;
     int dry = n_args > 3 ? mp_obj_get_int(args[3]) : 0;
     int persist = n_args > 4 ? (mp_obj_is_true(args[4]) ? 1 : 0) : 1;
-    return mp_obj_new_int(sentai_power_off(s, mg, db, dry, persist));
+    int tap = n_args > 5 ? mp_obj_get_int(args[5]) : 0;
+    return mp_obj_new_int(sentai_power_off(s, mg, db, dry, persist, tap));
 #endif
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_sys_power_off_obj, 0, 5, mod_sentai_sys_power_off);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_sys_power_off_obj, 0, 6, mod_sentai_sys_power_off);
 
 // Helper to store a C-string key into a MicroPython dict (avoids extra QSTR churn).
 static void sys_dict_set(mp_obj_t d, const char* key, mp_obj_t val) {

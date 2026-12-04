@@ -91,6 +91,10 @@ bool T5838Aad::RegWrite(uint8_t reg, uint8_t data) {
         data
     };
 
+    // Fake2C requires 50..200 kHz PDMCLK throughout a single register frame (~10 ms);
+    // masking IRQs per-register prevents 1 kHz USB/SysTick ISRs from stretching a
+    // clock half-period below 50 kHz while still servicing IRQs between registers.
+    taskENTER_CRITICAL();
     GPIO_PinWrite(kThselBase, kThselPin, 0);
     ClockBitbang(kFake2cPreWriteCycles, kFake2cClkHalfPeriodUs);
 
@@ -116,6 +120,7 @@ bool T5838Aad::RegWrite(uint8_t reg, uint8_t data) {
 
     GPIO_PinWrite(kThselBase, kThselPin, 0);
     ClockBitbang(kFake2cPostWriteCycles, kFake2cClkHalfPeriodUs);
+    taskEXIT_CRITICAL();
 
     return true;
 }
@@ -196,7 +201,9 @@ void T5838Aad::RestorePdmClk() {
 void T5838Aad::AadSleep() {
     const uint32_t cycles =
         kEnterSleepClockingUs / (2u * kEnterSleepHalfPeriodUs);
+    taskENTER_CRITICAL();
     ClockBitbang(static_cast<uint16_t>(cycles), kEnterSleepHalfPeriodUs);
+    taskEXIT_CRITICAL();
 }
 
 bool T5838Aad::AadAModeSet(const T5838AadAConf& conf) {

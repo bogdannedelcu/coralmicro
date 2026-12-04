@@ -7,7 +7,8 @@
 // EN_DEVICE_CONFIG before it answers, and the tap / wake-up engines have
 // a different register model (single tap axis, no per-axis wake enables).
 // Public surface mirrors Lis2du12 so modsentai_hal.cc changes stay small.
-// INT1 is the pin wired on this board (-> WAKEUP via Q5); INT2 is N/C.
+// Route events to both INT1 and INT2 (on board rev 1.1 unit 58eb, INT2 drives
+// Q5 -> WAKEUP; routing both keeps rev 1.0/1.1 hardware revisions compatible).
 
 #include <cstdint>
 
@@ -64,7 +65,7 @@ class Lis2dux12 {
   // detection needs >= 200 Hz on this part); the other timing fields come
   // from the ST application example and are a starting point for tuning.
   bool ConfigureTap(lis2dux12_axis_t axis, uint8_t peak_ths, bool single_on,
-                    bool double_on);
+                    bool double_on, bool triple_on = false);
 
   // Compatibility: Z axis, peak 3 (~187 mg), double tap only, routed to INT1.
   bool SetInt2DoubleTap();
