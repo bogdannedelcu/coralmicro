@@ -1070,6 +1070,9 @@ OP — ObjectsPlan thesis
 │        │    ├── OP-S10-W27-T7 — Conformance with agent/embeded.md + independent NASA/JPL boot review (C1–C6, M1–M2, M7, M10): power-module contract, no auto-format `LfsInit`, ELF bounds validation & reset-on-fault in `elf_loader`, clean loader->app handoff (quiesce/cache/MSP, 13 MB heap), early WDOG1 + immediate refresh, SRTC rollover guard + 24 h cap, SEMC 3x retry + 32 ms refresh, PMIC NVM-template self-heal, SDK patches 0010–0013 + filex 0001; SIM target deferred by operator 🟢 DONE (2026-12-04, build 1854)
 │        │    ├── OP-S10-W27-T8 — Capture-node state machine in C (wake on stimulus, detect, log to SD, sleep when quiet); MicroPython only configures it ⬜ TODO (operator 2026-12-03: infrastructure first)
 │        │    └── OP-S10-W27-T9 — UHS-I signalling on the SD card (bus is SDR25 at 49.5 MHz; SD1_VSELECT exists) ⚪ OPTIONAL
+│        ├── OP-S10-W28 — Pure-3D geometric perception without the TPU (dual OV5640: nadir + 45 deg oblique): motion-stereo voxel map, obstacle braking, pad selection, compact chunk streaming over the 57.6 k radio (operator 2026-12-05) 🔴 BLOCKED (operator 2026-12-05: "the 3D module does not really work"; handover thesis/HANDOVER_2026-12-05_B1892_PURE3D.md)
+│        │    ├── OP-S10-W28-T1 — Snapshot of the work tree at build 1892 (sentai_geom, sentai_nav, sentai_link TX task, bindings); built, NOT flashed, NOT flown 🟢 DONE (2026-12-05)
+│        │    └── OP-S10-W28-T2 — Independent review of the 3D module (geometry, assumptions, what the flights and the offline replay actually show) ⬜ TODO
 │        └── OP-S10-W23-T10 — Optional: flip-free phase measurement from the OV5640 STROBE pads (GPT capture); CSI-wedge recovery experiments if F16 ever recurs ⚪ OPTIONAL (2026-10-31, no longer needed for safety)
 │            EXP-s251 iter6: software genlock (one-frame VTS tweak) brings
 │            the sensors to phi = 4 us -> ratio(1,1) with drain=0/dirty=0

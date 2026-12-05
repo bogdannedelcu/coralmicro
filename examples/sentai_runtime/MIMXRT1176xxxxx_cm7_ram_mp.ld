@@ -33,7 +33,9 @@ ENTRY(Reset_Handler)
  * GC heap in .sdram_bss).  NOTE: FreeRTOS uses heap_useNewlib, so task
  * stacks, queues and pvPortMalloc() ALL come out of this same 14 MB —
  * there is no separate ucHeap. */
-HEAP_SIZE  = DEFINED(__heap_size__)  ? __heap_size__  : 0x00E00000;
+/* Build #1885: HEAP_SIZE 14 MB -> 13 MB (+1 MB for unified Sparse Voxel Chunks,
+ * NavTask, and LinkTxTask in .sdram_bss / .sentai_slow).  Newlib malloc still gets 13 MB. */
+HEAP_SIZE  = DEFINED(__heap_size__)  ? __heap_size__  : 0x00D00000;
 STACK_SIZE = DEFINED(__stack_size__) ? __stack_size__ : 0x0400;
 /* s240 (2026-07-01): 8 KB -> 16 KB to host the relocated flow_shared_t
  * (M4 flow offload) above the 4 KB RPMsg-queue head-room.  MUST stay
@@ -576,6 +578,21 @@ SECTIONS
      *sentai_svd3.cc.obj(.text .text*)
      *sentai_svd3.cc.obj(.data .data*)
      *sentai_svd3.cc.obj(.rodata .rodata*)
+     /* Build #1878: sentai.geom unified multi-resolution 3D voxel engine
+        (cam0 nadir + cam1 -45 deg). Runs at ~5-10 Hz (~4-8 ms on M7);
+        no ISR / no DMA. Routed to SDRAM per [[itcm-budget]]. */
+     *sentai_geom.cc.obj(.text .text*)
+     *sentai_geom.cc.obj(.data .data*)
+     *sentai_geom.cc.obj(.rodata .rodata*)
+     *sentai_geom_task.cc.obj(.text .text*)
+     *sentai_geom_task.cc.obj(.data .data*)
+     *sentai_geom_task.cc.obj(.rodata .rodata*)
+     *sentai_nav_task.cc.obj(.text .text*)
+     *sentai_nav_task.cc.obj(.data .data*)
+     *sentai_nav_task.cc.obj(.rodata .rodata*)
+     *sentai_link_tx_task.cc.obj(.text .text*)
+     *sentai_link_tx_task.cc.obj(.data .data*)
+     *sentai_link_tx_task.cc.obj(.rodata .rodata*)
      __sentai_slow_end = .;
      . = ALIGN(4);
   } > m_sdram
@@ -970,6 +987,10 @@ SECTIONS
         *liblibs_nxp_rt1176-sdk_lwip_httpd.a
         *liblibs_base-m7_http_server.a
         *sentai_httpd.cc.obj
+        *sentai_geom.cc.obj
+        *sentai_geom_task.cc.obj
+        *sentai_nav_task.cc.obj
+        *sentai_link_tx_task.cc.obj
     ) .bss)
     *(EXCLUDE_FILE(
         *liblibmicropython.a
@@ -977,6 +998,10 @@ SECTIONS
         *liblibs_nxp_rt1176-sdk_lwip_httpd.a
         *liblibs_base-m7_http_server.a
         *sentai_httpd.cc.obj
+        *sentai_geom.cc.obj
+        *sentai_geom_task.cc.obj
+        *sentai_nav_task.cc.obj
+        *sentai_link_tx_task.cc.obj
     ) .bss*)
     *(COMMON)
     . = ALIGN(4);
@@ -1000,6 +1025,11 @@ SECTIONS
     *liblibs_nxp_rt1176-sdk_lwip_httpd.a:*(.bss .bss*)
     *liblibs_base-m7_http_server.a:*(.bss .bss*)
     *sentai_httpd.cc.obj(.bss .bss*)
+    /* geom + nav + link_tx static stacks, voxel chunks & TX ring in SDRAM */
+    *sentai_geom.cc.obj(.bss .bss*)
+    *sentai_geom_task.cc.obj(.bss .bss*)
+    *sentai_nav_task.cc.obj(.bss .bss*)
+    *sentai_link_tx_task.cc.obj(.bss .bss*)
     /* edgefast_bluetooth + ethermind + httpsrv .bss removed 2026-04-25
      * (libs not link-listed for sentai_runtime). */
     . = ALIGN(4);

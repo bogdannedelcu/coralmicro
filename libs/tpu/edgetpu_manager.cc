@@ -280,6 +280,7 @@ TfLiteStatus EdgeTpuManager::Invoke(EdgeTpuPackage* package,
               tpu_driver_, context, node);
           if (st != kTfLiteOk) return st;
           cached_package = package;
+          break;
         }
       }
     }

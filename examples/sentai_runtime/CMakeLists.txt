@@ -202,6 +202,10 @@ add_executable_m7(sentai_runtime
     detection_task.cc
     flow_task.cc
     flow_phase_corr.cc
+    sentai_geom.cc
+    sentai_geom_task.cc
+    sentai_nav_task.cc
+    sentai_link_tx_task.cc
     aruco_bench.cc
     sentai_tracker.cc
     sentai_objects.cc
@@ -389,7 +393,7 @@ target_include_directories(sentai_runtime PRIVATE
     ${PROJECT_SOURCE_DIR}/third_party/mavlink    # MAVLink c_library_v2 headers
 )
 
-target_compile_options(sentai_runtime PRIVATE -Os)
+target_compile_options(sentai_runtime PRIVATE -Os -fstack-usage)
 
 # Ensure version header is generated before compiling
 add_dependencies(libmicropython increment_build_version)

@@ -93,6 +93,26 @@ static volatile uint32_t g_link_tx_timeout = 0;  // mutex timeout (critical!)
 static volatile uint32_t g_link_rx_ok = 0;       // messages received
 static volatile uint32_t g_link_rx_dropped = 0;  // queue full drops
 
+// Latest PX4 pose snapshot updated directly in C++ RX task (consumed by GeomTask & NavTask)
+static sentai_link_pose_t s_px4_pose = {};
+static volatile int s_rx_filter_telem = 0;
+
+static bool str_contains_ci(const char* hay, const char* needle) {
+    if (!hay || !needle || !*needle) return false;
+    for (const char* p = hay; *p; ++p) {
+        const char* a = p;
+        const char* b = needle;
+        while (*a && *b) {
+            char ca = (*a >= 'A' && *a <= 'Z') ? (*a + 32) : *a;
+            char cb = (*b >= 'A' && *b <= 'Z') ? (*b + 32) : *b;
+            if (ca != cb) break;
+            ++a; ++b;
+        }
+        if (!*b) return true;
+    }
+    return false;
+}
+
 // Timeout for TX mutex (ms) - enough for UART write, not infinite
 static const TickType_t kLinkTxMutexTimeout = pdMS_TO_TICKS(100);
 static const int        kLinkTxRetries = 3;
@@ -117,12 +137,30 @@ static int base64_encode(const uint8_t* src, int src_len, char* dst, int dst_max
     return j;
 }
 
-// ===================== TX helper: serialize + UART write =====================
-// Returns: 0=OK, -1=serialize fail, -2=UART fail, -3=mutex timeout
-static int link_send_msg(mavlink_message_t* msg) {
-    uint8_t buf[MAVLINK_MAX_PACKET_LEN];
-    uint16_t len = mavlink_msg_to_send_buffer(buf, msg);
-    if (len == 0) return -1;
+// NASA JPL stack hygiene: static TX message + wire buffers protected by g_link_tx_mutex
+// (eliminates ~580 B of mavlink_message_t + wire buffer stack usage on EVERY caller task!).
+static mavlink_message_t s_tx_msg;
+static uint8_t           s_tx_wire[MAVLINK_MAX_PACKET_LEN];
+
+static bool link_tx_lock(void) {
+    for (int retry = 0; retry < kLinkTxRetries; retry++) {
+        if (xSemaphoreTake(g_link_tx_mutex, kLinkTxMutexTimeout) == pdTRUE) {
+            return true;
+        }
+    }
+    g_link_tx_timeout++;
+    sentai_health_timeout(SUBSYS_LINK);
+    SERR_LOG(SERR_LINK_TX_TIMEOUT, g_link_tx_timeout);
+    return false;
+}
+
+// Must be called with g_link_tx_mutex HELD; releases g_link_tx_mutex before returning!
+static int link_send_locked(mavlink_message_t* msg) {
+    uint16_t len = mavlink_msg_to_send_buffer(s_tx_wire, msg);
+    if (len == 0) {
+        xSemaphoreGive(g_link_tx_mutex);
+        return -1;
+    }
 
     if (g_link_debug >= 1) {
         printf("[link] TX msgid=%lu sysid=%u compid=%u seq=%u len=%u wire=%u\r\n",
@@ -132,42 +170,39 @@ static int link_send_msg(mavlink_message_t* msg) {
     if (g_link_debug >= 2) {
         printf("[link] TX hex:");
         for (int i = 0; i < (int)len && i < 32; i++)
-            printf(" %02X", buf[i]);
+            printf(" %02X", s_tx_wire[i]);
         if (len > 32) printf(" ...");
         printf("\r\n");
     }
 
-    // P0 FIX: Timeout-based mutex acquire with retry (was portMAX_DELAY)
-    for (int retry = 0; retry < kLinkTxRetries; retry++) {
-        if (xSemaphoreTake(g_link_tx_mutex, kLinkTxMutexTimeout) == pdTRUE) {
-            int n = sentai_uart_serial_write(buf, (int)len);
-            xSemaphoreGive(g_link_tx_mutex);
+    int n = sentai_uart_serial_write(s_tx_wire, (int)len);
+    xSemaphoreGive(g_link_tx_mutex);
 
-            if (n == (int)len) {
-                g_link_tx_ok++;
-                sentai_health_success(SUBSYS_LINK);
-                return 0;
-            } else {
-                g_link_tx_fail++;
-                sentai_health_fail(SUBSYS_LINK);
-                SERR_LOG(SERR_LINK_TX_FAIL, n);
-                return -2;
-            }
-        }
+    if (n == (int)len) {
+        g_link_tx_ok++;
+        sentai_health_success(SUBSYS_LINK);
+        return 0;
+    } else {
+        g_link_tx_fail++;
+        sentai_health_fail(SUBSYS_LINK);
+        SERR_LOG(SERR_LINK_TX_FAIL, n);
+        return -2;
     }
+}
 
-    // All retries exhausted
-    g_link_tx_timeout++;
-    sentai_health_timeout(SUBSYS_LINK);
-    SERR_LOG(SERR_LINK_TX_TIMEOUT, g_link_tx_timeout);
-    return -3;
+static int link_send_msg(mavlink_message_t* msg) {
+    if (!link_tx_lock()) return -3;
+    return link_send_locked(msg);
 }
 
 // ===================== RX task =====================
 static void link_rx_task(void* param) {
     (void)param;
-    mavlink_message_t rx_msg;
-    mavlink_status_t  rx_status;
+    // Single RX task: keep large MAVLink structs in static BSS (saves ~650 B stack!)
+    static mavlink_message_t rx_msg;
+    static mavlink_status_t  rx_status;
+    static link_rx_msg_t     item;
+    memset(&rx_status, 0, sizeof(rx_status));
 
     printf("[link] RX task started\r\n");
 
@@ -189,8 +224,80 @@ static void link_rx_task(void* param) {
                            (unsigned long)rx_msg.msgid, rx_msg.sysid,
                            rx_msg.compid, rx_msg.seq, rx_msg.len);
                 }
-                link_rx_msg_t item;
                 memcpy(&item.msg, &rx_msg, sizeof(mavlink_message_t));
+                uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+                if (rx_msg.sysid == 255) {
+                    taskENTER_CRITICAL();
+                    s_px4_pose.gcs_rx_ms = now_ms;
+                    taskEXIT_CRITICAL();
+                }
+                // Update native C++ PX4 pose & event cache directly in RX task (zero MicroPython overhead)
+                bool drop_for_py = false;
+                if (rx_msg.compid == 1) {
+                    if (rx_msg.msgid == MAVLINK_MSG_ID_ATTITUDE) {
+                        mavlink_attitude_t att;
+                        mavlink_msg_attitude_decode(&rx_msg, &att);
+                        taskENTER_CRITICAL();
+                        s_px4_pose.roll = att.roll;
+                        s_px4_pose.pitch = att.pitch;
+                        s_px4_pose.yaw = att.yaw;
+                        s_px4_pose.have_att = 1;
+                        taskEXIT_CRITICAL();
+                        if (s_rx_filter_telem) drop_for_py = true;
+                    } else if (rx_msg.msgid == MAVLINK_MSG_ID_LOCAL_POSITION_NED) {
+                        mavlink_local_position_ned_t lp;
+                        mavlink_msg_local_position_ned_decode(&rx_msg, &lp);
+                        taskENTER_CRITICAL();
+                        s_px4_pose.x = lp.x; s_px4_pose.y = lp.y; s_px4_pose.z = lp.z;
+                        s_px4_pose.vx = lp.vx; s_px4_pose.vy = lp.vy; s_px4_pose.vz = lp.vz;
+                        s_px4_pose.t_ms = now_ms;
+                        s_px4_pose.have_lpos = 1;
+                        if (!s_px4_pose.home_set && s_px4_pose.have_gpos) {
+                            float ra = (s_px4_pose.rel_alt > 0.0f) ? s_px4_pose.rel_alt : 0.0f;
+                            s_px4_pose.home_x = lp.x;
+                            s_px4_pose.home_y = lp.y;
+                            s_px4_pose.home_z = lp.z + ra;
+                            s_px4_pose.home_set = 1;
+                        }
+                        taskEXIT_CRITICAL();
+                        if (s_rx_filter_telem) drop_for_py = true;
+                    } else if (rx_msg.msgid == MAVLINK_MSG_ID_GLOBAL_POSITION_INT) {
+                        mavlink_global_position_int_t gp;
+                        mavlink_msg_global_position_int_decode(&rx_msg, &gp);
+                        taskENTER_CRITICAL();
+                        s_px4_pose.amsl = gp.alt / 1000.0f;
+                        s_px4_pose.rel_alt = gp.relative_alt / 1000.0f;
+                        s_px4_pose.have_gpos = 1;
+                        taskEXIT_CRITICAL();
+                        if (s_rx_filter_telem) drop_for_py = true;
+                    } else if (rx_msg.msgid == MAVLINK_MSG_ID_STATUSTEXT) {
+                        mavlink_statustext_t st;
+                        mavlink_msg_statustext_decode(&rx_msg, &st);
+                        char tbuf[51];
+                        memcpy(tbuf, st.text, 50);
+                        tbuf[50] = '\0';
+                        if (str_contains_ci(tbuf, "disarm")) {
+                            taskENTER_CRITICAL();
+                            s_px4_pose.disarmed_ms = now_ms;
+                            taskEXIT_CRITICAL();
+                        } else if (str_contains_ci(tbuf, "landing detected")) {
+                            taskENTER_CRITICAL();
+                            s_px4_pose.landed_ms = now_ms;
+                            taskEXIT_CRITICAL();
+                        }
+                        if (s_rx_filter_telem) drop_for_py = true;
+                    } else if (s_rx_filter_telem && rx_msg.msgid != MAVLINK_MSG_ID_COMMAND_LONG) {
+                        // Drop PX4 heartbeat / misc high-rate telemetry when RX filter active
+                        drop_for_py = true;
+                    }
+                } else if (rx_msg.compid == 191 && s_rx_filter_telem) {
+                    drop_for_py = true;
+                }
+                if (drop_for_py) {
+                    g_link_rx_ok++;
+                    sentai_health_success(SUBSYS_LINK);
+                    continue;
+                }
                 // P2 FIX: Check queue send result
                 if (xQueueSend(g_link_rx_queue, &item, 0) == pdTRUE) {
                     g_link_rx_ok++;
@@ -345,17 +452,16 @@ extern "C" int sentai_link_receive_wait(link_rx_msg_t* msg, int timeout_ms) {
 // ===================== TX: Heartbeat =====================
 extern "C" int sentai_link_send_heartbeat(uint8_t type) {
     if (!g_link_running) return -1;
-
-    mavlink_message_t msg;
+    if (!link_tx_lock()) return -3;
     mavlink_msg_heartbeat_pack(
-        g_link_sysid, g_link_compid, &msg,
+        g_link_sysid, g_link_compid, &s_tx_msg,
         type,                               // MAV_TYPE
         MAV_AUTOPILOT_INVALID,              // not a flight controller
         0,                                  // base_mode
         0,                                  // custom_mode
         MAV_STATE_ACTIVE                    // system_status
     );
-    return link_send_msg(&msg);
+    return link_send_locked(&s_tx_msg);
 }
 
 // ===================== TX: StatusText (single) =====================
@@ -363,23 +469,21 @@ extern "C" int sentai_link_send_statustext(uint8_t severity, const char* text) {
     if (!g_link_running) return -1;
     if (!text) return -2;
 
-    // COM-C3: mavlink_msg_statustext_pack() copies 50 bytes unconditionally;
-    // copy into a zero-padded 50-byte buffer first to eliminate OOB heap reads.
     char padded[50];
     memset(padded, 0, sizeof(padded));
     size_t len = strlen(text);
     if (len > sizeof(padded)) len = sizeof(padded);
     memcpy(padded, text, len);
 
-    mavlink_message_t msg;
+    if (!link_tx_lock()) return -3;
     mavlink_msg_statustext_pack(
-        g_link_sysid, g_link_compid, &msg,
+        g_link_sysid, g_link_compid, &s_tx_msg,
         severity,
         padded,
         0,      // id=0 means single message (not chunked)
         0       // chunk_seq=0
     );
-    return link_send_msg(&msg);
+    return link_send_locked(&s_tx_msg);
 }
 
 // ===================== TX: Chunked STATUSTEXT with base64 payload =====================
@@ -405,16 +509,19 @@ static int link_send_base64_chunks(const uint8_t* data, int data_len, uint8_t se
         memset(text, 0, sizeof(text));
         memcpy(text, b64 + offset, chunk_len);
 
-        mavlink_message_t msg;
+        if (!link_tx_lock()) {
+            vPortFree(b64);
+            return -3;
+        }
         mavlink_msg_statustext_pack(
-            g_link_sysid, g_link_compid, &msg,
+            g_link_sysid, g_link_compid, &s_tx_msg,
             severity,
             text,
             msg_id,
             (uint8_t)chunk_seq
         );
 
-        int rc = link_send_msg(&msg);
+        int rc = link_send_locked(&s_tx_msg);
         if (rc != 0) {
             vPortFree(b64);
             return rc;
@@ -513,14 +620,14 @@ extern "C" int sentai_link_send_command_long(
 {
     if (!g_link_running) return -1;
 
-    mavlink_message_t msg;
+    if (!link_tx_lock()) return -3;
     mavlink_msg_command_long_pack(
-        g_link_sysid, g_link_compid, &msg,
+        g_link_sysid, g_link_compid, &s_tx_msg,
         target_sys, target_comp,
         command, confirmation,
         param1, param2, param3, param4, param5, param6, param7
     );
-    return link_send_msg(&msg);
+    return link_send_locked(&s_tx_msg);
 }
 
 // ===================== TX: OBSTACLE_DISTANCE =====================
@@ -603,10 +710,10 @@ extern "C" int sentai_link_send_obstacle_distance(
     if (increment_deg == 0 && increment_f_deg == 0.0f) increment_deg = 5;
     if (increment_f_deg == 0.0f) increment_f_deg = (float)increment_deg;
 
-    mavlink_message_t msg;
+    if (!link_tx_lock()) return -3;
     const uint64_t now_usec = coralmicro::TimerMicros();
     mavlink_msg_obstacle_distance_pack(
-        g_link_sysid, g_link_compid, &msg,
+        g_link_sysid, g_link_compid, &s_tx_msg,
         now_usec,
         sensor_type,
         distances_cm,
@@ -616,7 +723,7 @@ extern "C" int sentai_link_send_obstacle_distance(
         increment_f_deg,
         angle_offset_deg,
         frame);
-    return link_send_msg(&msg);
+    return link_send_locked(&s_tx_msg);
 }
 
 extern "C" int sentai_link_send_obstacles_from_tracker(
@@ -718,10 +825,10 @@ extern "C" int sentai_link_send_position_target_local_ned(
 {
     if (!g_link_running) return -1;
 
-    mavlink_message_t msg;
+    if (!link_tx_lock()) return -3;
     const uint32_t time_boot_ms = (uint32_t)coralmicro::TimerMillis();
     mavlink_msg_set_position_target_local_ned_pack(
-        g_link_sysid, g_link_compid, &msg,
+        g_link_sysid, g_link_compid, &s_tx_msg,
         time_boot_ms,
         target_sys, target_comp,
         coord_frame, type_mask,
@@ -729,7 +836,7 @@ extern "C" int sentai_link_send_position_target_local_ned(
         vx, vy, vz,
         0.0f, 0.0f, 0.0f,  // afx, afy, afz
         yaw, yaw_rate);
-    return link_send_msg(&msg);
+    return link_send_locked(&s_tx_msg);
 }
 
 // ===================== Debug level =====================
@@ -861,4 +968,30 @@ extern "C" void sentai_link_rx_attitude(
     if (rollspeed)    *rollspeed    = att.rollspeed;
     if (pitchspeed)   *pitchspeed   = att.pitchspeed;
     if (yawspeed)     *yawspeed     = att.yawspeed;
+}
+
+extern "C" int sentai_link_get_pose(sentai_link_pose_t* out) {
+    if (!out) return 0;
+    taskENTER_CRITICAL();
+    *out = s_px4_pose;
+    taskEXIT_CRITICAL();
+    return (out->have_lpos && out->have_att) ? 1 : 0;
+}
+
+extern "C" void sentai_link_anchor_home(void) {
+    taskENTER_CRITICAL();
+    if (s_px4_pose.have_lpos) {
+        s_px4_pose.home_x = s_px4_pose.x;
+        s_px4_pose.home_y = s_px4_pose.y;
+        if (!s_px4_pose.home_set || (s_px4_pose.rel_alt > -2.0f && s_px4_pose.rel_alt < 2.0f)) {
+            float ra = (s_px4_pose.rel_alt > 0.0f) ? s_px4_pose.rel_alt : 0.0f;
+            s_px4_pose.home_z = s_px4_pose.z + ra;
+            s_px4_pose.home_set = 1;
+        }
+    }
+    taskEXIT_CRITICAL();
+}
+
+extern "C" void sentai_link_set_rx_filter(int enable) {
+    s_rx_filter_telem = enable ? 1 : 0;
 }

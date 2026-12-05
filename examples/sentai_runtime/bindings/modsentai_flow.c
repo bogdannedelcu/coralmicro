@@ -241,13 +241,31 @@ static mp_obj_t mod_sentai_flow_body_read(void) {
 static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_flow_body_read_obj,
                                   mod_sentai_flow_body_read);
 
-// sentai.flow.gray_snap() -> bytes  (copy of the 80x60 published gray)
-static mp_obj_t mod_sentai_flow_gray_snap(void) {
+// sentai.flow.gray_snap([cam_id[, with_seq]]) -> bytes | (bytes, seq) | None
+//   0 args: legacy copy of sh->gray (80x60 published gray)
+//   1 arg (cam_id = 0 or 1): tear-free per-camera 80x60 pure-Y snapshot from PrepTask
+//   2 args (cam_id, True): returns (bytes, seq) monotonic counter for that camera
+extern int sentai_prep_copy_cam_gray(int cam_id, uint8_t* dst, uint32_t* out_seq);
+static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
+    if (n_args >= 1) {
+        const int cam_id = mp_obj_get_int(args[0]);
+        static uint8_t s_tmp_cam_gray[FLOW_GRAY_PIXELS];
+        uint32_t seq = 0;
+        if (sentai_prep_copy_cam_gray(cam_id, s_tmp_cam_gray, &seq) != 0) {
+            return mp_const_none;
+        }
+        mp_obj_t b = mp_obj_new_bytes(s_tmp_cam_gray, FLOW_GRAY_PIXELS);
+        if (n_args >= 2 && mp_obj_is_true(args[1])) {
+            mp_obj_t tup[2] = { b, mp_obj_new_int_from_uint(seq) };
+            return mp_obj_new_tuple(2, tup);
+        }
+        return b;
+    }
     volatile flow_shared_t* sh = &FLOW_SHARED();
     return mp_obj_new_bytes((const uint8_t*)sh->gray, FLOW_GRAY_PIXELS);
 }
-static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_flow_gray_snap_obj,
-                                  mod_sentai_flow_gray_snap);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_flow_gray_snap_obj, 0, 2,
+                                           mod_sentai_flow_gray_snap);
 
 // sentai.flow.gray_to_cache() -> int  (zero-alloc: copy gray straight
 // into the diag write-cache; lets bulk-capture loops stay snappy

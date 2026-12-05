@@ -454,6 +454,8 @@ static void sad_match(const uint8_t* curr, const uint8_t* prev,
 // for any consumer that only reads it (e.g. m4_gray_snap binding).
 // =====================================================================
 
+extern "C" int sentai_camera_get_yuv_mode(void);
+
 extern "C" void sentai_flow_publish_frame(const uint8_t* raw,
                                           int raw_w, int raw_h,
                                           int cam_id) {
@@ -470,18 +472,27 @@ extern "C" void sentai_flow_publish_frame(const uint8_t* raw,
     const uint32_t t_after_pxp = dwt_now();
     s_t_pxp_cyc = t_after_pxp - t0;
 
-    // RGB888 -> Y (Rec.601 approximation: Y = (R + 2G + B) >> 2).
     const int curr_slot = s_prev_slot ^ 1;
     uint8_t* dst_local = s_gray[curr_slot];
     volatile uint8_t* dst_shared = sh->gray;
     const uint8_t* src = s_pxp_scratch;
-    for (int i = 0; i < FLOW_GRAY_PIXELS; ++i) {
-        uint32_t r = src[3 * i + 0];
-        uint32_t g = src[3 * i + 1];
-        uint32_t b = src[3 * i + 2];
-        uint8_t y = (uint8_t)((r + (g << 1) + b) >> 2);
-        dst_local[i]  = y;
-        dst_shared[i] = y;
+    if (sentai_camera_get_yuv_mode()) {
+        // XYUV8888 -> RGB888P preserves [0=V, 1=U, 2=Y]: pure luma Y directly (zero RGB conversion!)
+        for (int i = 0; i < FLOW_GRAY_PIXELS; ++i) {
+            uint8_t y = src[3 * i + 2];
+            dst_local[i]  = y;
+            dst_shared[i] = y;
+        }
+    } else {
+        // RGB888 -> Y (Rec.601 approximation: Y = (R + 2G + B) >> 2).
+        for (int i = 0; i < FLOW_GRAY_PIXELS; ++i) {
+            uint32_t r = src[3 * i + 0];
+            uint32_t g = src[3 * i + 1];
+            uint32_t b = src[3 * i + 2];
+            uint8_t y = (uint8_t)((r + (g << 1) + b) >> 2);
+            dst_local[i]  = y;
+            dst_shared[i] = y;
+        }
     }
     const uint32_t t_after_rgb2y = dwt_now();
     s_t_rgb2y_cyc = t_after_rgb2y - t_after_pxp;

@@ -549,6 +549,99 @@ static mp_obj_t mod_sentai_link_flow(size_t n_args, const mp_obj_t *args) {
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_link_flow_obj, 1, 2,
                                             mod_sentai_link_flow);
 
+// --- Build #1885 P0: Native C++ pose cache, RX telemetry filter & non-blocking LinkTxTask ---
+typedef struct {
+    float x, y, z, vx, vy, vz, roll, pitch, yaw, rel_alt, amsl;
+    float home_x, home_y, home_z;
+    uint32_t t_ms, disarmed_ms, landed_ms, gcs_rx_ms;
+    uint8_t have_lpos, have_att, have_gpos, home_set;
+} mp_sentai_link_pose_t;
+
+extern int  sentai_link_get_pose(mp_sentai_link_pose_t* out);
+extern void sentai_link_anchor_home(void);
+extern void sentai_link_set_rx_filter(int enable);
+extern int  sentai_link_tx_start(int auto_hb_type);
+extern int  sentai_link_tx_stop(void);
+extern int  sentai_link_say_async(const char* text, uint8_t severity, int rep);
+extern void sentai_link_set_map_stream(int enable);
+extern int  sentai_link_trigger_map_dump(void);
+extern void sentai_link_set_obs_stream(int mode, uint16_t cm, int dur_s);
+
+// sentai.link.pose() -> (valid, x, y, z, vx, vy, vz, roll, pitch, yaw, rel_alt, amsl, agl,
+//                        hx, hy, hz, home_set, disarmed_ms, landed_ms, gcs_rx_ms)
+static mp_obj_t mod_sentai_link_pose(void) {
+    mp_sentai_link_pose_t p;
+    memset(&p, 0, sizeof(p));
+    int ok = sentai_link_get_pose(&p);
+    float agl = p.home_set ? -(p.z - p.home_z) : p.rel_alt;
+    mp_obj_t tup[20] = {
+        mp_obj_new_int(ok),
+        mp_obj_new_float(p.x), mp_obj_new_float(p.y), mp_obj_new_float(p.z),
+        mp_obj_new_float(p.vx), mp_obj_new_float(p.vy), mp_obj_new_float(p.vz),
+        mp_obj_new_float(p.roll), mp_obj_new_float(p.pitch), mp_obj_new_float(p.yaw),
+        mp_obj_new_float(p.rel_alt), mp_obj_new_float(p.amsl), mp_obj_new_float(agl),
+        mp_obj_new_float(p.home_x), mp_obj_new_float(p.home_y), mp_obj_new_float(p.home_z),
+        mp_obj_new_int(p.home_set),
+        mp_obj_new_int_from_uint(p.disarmed_ms),
+        mp_obj_new_int_from_uint(p.landed_ms),
+        mp_obj_new_int_from_uint(p.gcs_rx_ms),
+    };
+    return mp_obj_new_tuple(20, tup);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_link_pose_obj, mod_sentai_link_pose);
+
+static mp_obj_t mod_sentai_link_anchor_home(void) {
+    sentai_link_anchor_home();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_link_anchor_home_obj, mod_sentai_link_anchor_home);
+
+static mp_obj_t mod_sentai_link_rx_filter(mp_obj_t en_obj) {
+    sentai_link_set_rx_filter(mp_obj_get_int(en_obj));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_sentai_link_rx_filter_obj, mod_sentai_link_rx_filter);
+
+static mp_obj_t mod_sentai_link_tx_start(size_t n_args, const mp_obj_t *args) {
+    int hb = (n_args >= 1) ? mp_obj_get_int(args[0]) : 18;
+    return mp_obj_new_int(sentai_link_tx_start(hb));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_link_tx_start_obj, 0, 1, mod_sentai_link_tx_start);
+
+static mp_obj_t mod_sentai_link_tx_stop(void) {
+    return mp_obj_new_int(sentai_link_tx_stop());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_link_tx_stop_obj, mod_sentai_link_tx_stop);
+
+// sentai.link.say(text[, severity=6, rep=1]) -> 0 (NON-BLOCKING async queue!)
+static mp_obj_t mod_sentai_link_say(size_t n_args, const mp_obj_t *args) {
+    const char *txt = mp_obj_str_get_str(args[0]);
+    uint8_t sev = (n_args >= 2) ? (uint8_t)mp_obj_get_int(args[1]) : 6;
+    int rep = (n_args >= 3) ? mp_obj_get_int(args[2]) : 1;
+    return mp_obj_new_int(sentai_link_say_async(txt, sev, rep));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_link_say_obj, 1, 3, mod_sentai_link_say);
+
+static mp_obj_t mod_sentai_link_map_stream(mp_obj_t en_obj) {
+    sentai_link_set_map_stream(mp_obj_get_int(en_obj));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_sentai_link_map_stream_obj, mod_sentai_link_map_stream);
+
+static mp_obj_t mod_sentai_link_map_dump(void) {
+    return mp_obj_new_int(sentai_link_trigger_map_dump());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_link_map_dump_obj, mod_sentai_link_map_dump);
+
+static mp_obj_t mod_sentai_link_obs_stream(size_t n_args, const mp_obj_t *args) {
+    int mode = mp_obj_get_int(args[0]);
+    uint16_t cm = (n_args >= 2) ? (uint16_t)mp_obj_get_int(args[1]) : 120;
+    int dur_s = (n_args >= 3) ? mp_obj_get_int(args[2]) : 0;
+    sentai_link_set_obs_stream(mode, cm, dur_s);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_link_obs_stream_obj, 1, 3, mod_sentai_link_obs_stream);
+
 // ---- module table ----
 static const mp_rom_map_elem_t sentai_link_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__),          MP_ROM_QSTR(MP_QSTR_link) },
@@ -557,6 +650,15 @@ static const mp_rom_map_elem_t sentai_link_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_debug),             MP_ROM_PTR(&mod_sentai_link_debug_obj) },
     { MP_ROM_QSTR(MP_QSTR_heartbeat),         MP_ROM_PTR(&mod_sentai_link_heartbeat_obj) },
     { MP_ROM_QSTR(MP_QSTR_send),              MP_ROM_PTR(&mod_sentai_link_send_obj) },
+    { MP_ROM_QSTR(MP_QSTR_say),               MP_ROM_PTR(&mod_sentai_link_say_obj) },
+    { MP_ROM_QSTR(MP_QSTR_pose),              MP_ROM_PTR(&mod_sentai_link_pose_obj) },
+    { MP_ROM_QSTR(MP_QSTR_anchor_home),       MP_ROM_PTR(&mod_sentai_link_anchor_home_obj) },
+    { MP_ROM_QSTR(MP_QSTR_rx_filter),         MP_ROM_PTR(&mod_sentai_link_rx_filter_obj) },
+    { MP_ROM_QSTR(MP_QSTR_tx_start),          MP_ROM_PTR(&mod_sentai_link_tx_start_obj) },
+    { MP_ROM_QSTR(MP_QSTR_tx_stop),           MP_ROM_PTR(&mod_sentai_link_tx_stop_obj) },
+    { MP_ROM_QSTR(MP_QSTR_map_stream),        MP_ROM_PTR(&mod_sentai_link_map_stream_obj) },
+    { MP_ROM_QSTR(MP_QSTR_map_dump),          MP_ROM_PTR(&mod_sentai_link_map_dump_obj) },
+    { MP_ROM_QSTR(MP_QSTR_obs_stream),        MP_ROM_PTR(&mod_sentai_link_obs_stream_obj) },
     { MP_ROM_QSTR(MP_QSTR_send_detection),    MP_ROM_PTR(&mod_sentai_link_send_detection_obj) },
     { MP_ROM_QSTR(MP_QSTR_send_update),       MP_ROM_PTR(&mod_sentai_link_send_update_obj) },
     { MP_ROM_QSTR(MP_QSTR_send_delete),       MP_ROM_PTR(&mod_sentai_link_send_delete_obj) },

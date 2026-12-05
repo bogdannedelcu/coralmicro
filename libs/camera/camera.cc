@@ -42,6 +42,7 @@ extern "C" {
     extern volatile uint8_t  g_cam_buf_id[];        // ISR-side per-buffer tag
     extern volatile uint8_t  g_cam_buf_id_task[];
     extern volatile int      g_cam_last_completed_id;
+    extern volatile int      g_csi_last_popped_cam_id;
     extern volatile uint32_t g_cam_buf_task_writes;
     extern volatile uint32_t g_cam_buf_task_unknown;
     extern volatile int      g_cam_current_id;       // build #946 — sync from task ctx
@@ -1283,6 +1284,10 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
     DBG_OUTPUT("CAMERA_RECEIVER_GetFullBuffer = %ld\r\n", status);
 
     if (status == kStatus_Success) {
+      // Snapshot the per-frame cam_id popped atomically with `buffer` inside
+      // CSI_TransferGetFullBuffer BEFORE 1.23 MB D-cache invalidation (zero race,
+      // immune to dropped frames and FIFO depth 0/1/2 under camera.ratio(1,1)!).
+      const int popped_cam_id = ::g_csi_last_popped_cam_id;
       DBG_OUTPUT ("CAMERA_RECEIVER_GetFullBuffer:status = OK, invalidate %u bytes\r\n",
                   (unsigned)LiveFrameBytes());
 #if (__CORTEX_M == 7) || (__CORTEX_M == 4)
@@ -1328,16 +1333,11 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
       frames_held_++;
       resp.index = FramebufferPtrToIndex(reinterpret_cast<uint8_t*>(buffer));
 
-      // Build #947 — back to the scalar g_cam_last_completed_id.
-      // Per-buffer g_cam_buf_id[idx] read (#946) made it WORSE
-      // because CSI re-uses indices: a returned dirty buffer's
-      // slot gets re-armed and re-tagged on its next fill, racing
-      // with the consumer's read.  The scalar is updated atomically
-      // at every FB-done in CSI ISR, so it reflects the just-tagged
-      // buffer the consumer is dequeuing within the µs-window of
-      // peek5_b40's tight grab → tag → return loop.
+      // Authoritative per-frame FIFO cam_id captured atomically at CSI push
+      // and popped alongside `buffer` in CSI_TransferGetFullBuffer (replaces
+      // racy scalar g_cam_last_completed_id that inverted cam0<->cam1 under ratio(1,1)).
       if (resp.index >= 0 && resp.index < (int)DEMO_CAMERA_BUFFER_COUNT) {
-        int src = ::g_cam_last_completed_id;
+        int src = popped_cam_id;
         if (src == 0 || src == 1) {
           ::g_cam_buf_id_task[resp.index] = (uint8_t)src;
           ::g_cam_buf_task_writes++;

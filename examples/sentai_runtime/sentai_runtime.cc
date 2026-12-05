@@ -1034,43 +1034,46 @@ static void start_network_watchdog(void) {
 // always fits — the old single-buffer version silently TRUNCATED any
 // chunk whose patched length exceeded 511 bytes (audit M11: "prints
 // > ~1 KB lose data").
+// NASA JPL stack hygiene: stream in 32-byte chunks using a tiny 64-byte stack buffer
+// instead of allocating char stack_buf[512] on every task that calls printf()!
 static void write_slice(const char* buffer, int size) {
-    char stack_buf[512];
-    const char* out = buffer;
-    int out_len = size;
+    char small_buf[64];
+    int offset = 0;
+    while (offset < size) {
+        int chunk = size - offset;
+        if (chunk > 32) chunk = 32;
+        const char* src = buffer + offset;
+        const char* out = src;
+        int out_len = chunk;
 
-    bool needs_patch = false;
-    for (int i = 0; i < size; ++i) {
-        if (buffer[i] == '\n' && (i == 0 || buffer[i - 1] != '\r')) {
-            needs_patch = true;
-            break;
-        }
-    }
-    if (needs_patch) {
-        int j = 0;
-        for (int i = 0; i < size; ++i) {
-            if (buffer[i] == '\n' && (i == 0 || buffer[i - 1] != '\r')) {
-                stack_buf[j++] = '\r';
+        bool needs_patch = false;
+        for (int i = 0; i < chunk; ++i) {
+            bool prev_cr = (offset + i > 0) && (buffer[offset + i - 1] == '\r');
+            if (src[i] == '\n' && !prev_cr) {
+                needs_patch = true;
+                break;
             }
-            stack_buf[j++] = buffer[i];
         }
-        out = stack_buf;
-        out_len = j;
+        if (needs_patch) {
+            int j = 0;
+            for (int i = 0; i < chunk; ++i) {
+                bool prev_cr = (offset + i > 0) && (buffer[offset + i - 1] == '\r');
+                if (src[i] == '\n' && !prev_cr) {
+                    small_buf[j++] = '\r';
+                }
+                small_buf[j++] = src[i];
+            }
+            out = small_buf;
+            out_len = j;
+        }
+
+        sentai_fr_push_debug(out, out_len);
+        if (g_sentai_frame_verbose) {
+            coralmicro::ConsoleM7::GetSingleton()->Write(const_cast<char*>(out), out_len);
+            boot_log_write(const_cast<char*>(out), out_len);
+        }
+        offset += chunk;
     }
-
-    // FR debug is a bounded, best-effort ring drained by sentai_fr_task.
-    // Keep it before the verbose gate so missions can silence USB console
-    // spam while still preserving the debug trace in /fr/debug.log if opened.
-    sentai_fr_push_debug(out, out_len);
-
-    // Silent kill-switch for the USB console only.  When verbose=0 (e.g.
-    // while the detection pipeline is running), nothing reaches
-    // ConsoleM7::Write — this prevents the CDC-ACM bulk-IN endpoint from
-    // stalling tx_task and the REPL.  FR debug above remains best-effort.
-    if (!g_sentai_frame_verbose) return;
-
-    coralmicro::ConsoleM7::GetSingleton()->Write(const_cast<char*>(out), out_len);
-    boot_log_write(const_cast<char*>(out), out_len);
 }
 
 extern "C" int _write(int handle, char* buffer, int size) {
@@ -3398,13 +3401,17 @@ extern "C" int sentai_cam_set_hw(int w, int h) {
 // detector a Y8 buffer directly from the camera, no MP copy.
 // Returns 0 on success.
 // ---------------------------------------------------------------------
+extern "C" int sentai_camera_get_yuv_mode(void);
+
 extern "C"
 __attribute__((section(".sdram_text")))
 int sentai_pxp_xrgb_to_y8(const uint8_t* src, int src_w, int src_h,
                           uint8_t* dst, int dst_w, int dst_h) {
+  const bool yuv_mode = (sentai_camera_get_yuv_mode() != 0);
   pxp_ps_buffer_config_t ps_cfg;
   memset(&ps_cfg, 0, sizeof(ps_cfg));
-  ps_cfg.pixelFormat = kPXP_PsPixelFormatRGB888;   /* 32-bit, no alpha */
+  ps_cfg.pixelFormat = yuv_mode ? kPXP_PsPixelFormatYUV1P444
+                                : kPXP_PsPixelFormatRGB888;
   ps_cfg.swapByte    = false;
   ps_cfg.bufferAddr  = (uint32_t)src;
   ps_cfg.bufferAddrU = 0;
@@ -3431,8 +3438,11 @@ int sentai_pxp_xrgb_to_y8(const uint8_t* src, int src_w, int src_h,
   PXP_SetProcessSurfaceScaler(DEMO_PXP, src_w, src_h, dst_w, dst_h);
   PXP_SetProcessSurfacePosition(DEMO_PXP, 0, 0, dst_w - 1, dst_h - 1);
   PXP_SetAlphaSurfacePosition(DEMO_PXP, 0xFFFFU, 0xFFFFU, 0U, 0U);
-  /* CSC1 is NOT needed here — the Y8 output path computes luma
-   * internally using fixed BT.601 coefficients (per RT1176 RM 41.4). */
+  if (yuv_mode) {
+    PXP_SetProcessSurfaceYUVFormat(DEMO_PXP, kPXP_PsYUVFormatYUV);
+  }
+  /* CSC1 is NOT needed here — YUV1P444->Y8 passes Y straight through,
+   * and RGB888->Y8 computes fixed BT.601 luma internally. */
   PXP_EnableCsc1(DEMO_PXP, false);
   PXP_SetOutputBufferConfig(DEMO_PXP, &out_cfg);
   PXP_Start(DEMO_PXP);

@@ -708,7 +708,7 @@ static bool join_task_until(volatile bool* alive_flag,
 static StaticTask_t s_prep_tcb;
 static StaticTask_t s_infer_tcb;
 static constexpr unsigned kPrepStackWords  = configMINIMAL_STACK_SIZE * 8;
-static constexpr unsigned kInferStackWords = configMINIMAL_STACK_SIZE * 12;
+static constexpr unsigned kInferStackWords = configMINIMAL_STACK_SIZE * 32;
 static StackType_t s_prep_stack [kPrepStackWords]
     __attribute__((aligned(8), section(".sdram_bss")));
 static StackType_t s_infer_stack[kInferStackWords]
@@ -757,16 +757,23 @@ static int read_latest_result(DetectionFrame* frame) {
 
 static int read_latest_result_after(DetectionFrame* frame,
                                     uint32_t after_frame_seq) {
-    DetectionFrame latest;
-    int rc = read_latest_result(&latest);
-    if (rc < 0) {
-        return rc;
+    // NASA JPL stack hygiene: peek sequence lock-free before reading directly into caller's *frame
+    // (eliminates 640+ byte local DetectionFrame copy on stack!).
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        uint32_t before = __atomic_load_n(&s_latest_word, __ATOMIC_ACQUIRE);
+        if (before == 0 || (before & 1u)) {
+            return -1;
+        }
+        if (s_latest_frame.frame_seq == after_frame_seq) {
+            return -1;
+        }
+        *frame = s_latest_frame;
+        uint32_t after = __atomic_load_n(&s_latest_word, __ATOMIC_ACQUIRE);
+        if (before == after && !(after & 1u)) {
+            return (frame->frame_seq == after_frame_seq) ? -1 : frame->count;
+        }
     }
-    if (latest.frame_seq == after_frame_seq) {
-        return -1;
-    }
-    *frame = latest;
-    return rc;
+    return -1;
 }
 
 // Statistics (P3 FIX: use atomic operations for thread safety)
@@ -883,7 +890,35 @@ static int      s_stg_total = 0;
 static uint32_t s_stg_frame_seq = 0;
 static volatile bool s_prep_only_mode = false;
 
-static uint32_t publish_aux_slots_from_raw(uint8_t* raw) {
+extern "C" int sentai_camera_get_yuv_mode(void);
+
+// Per-camera tear-free 80x60 pure-Y snapshots populated directly from PrepTask
+// when camera.ratio(1,1) alternates cam0 & cam1 frame-by-frame with zero drain delay!
+static uint8_t  s_prep_gray_cam[2][80 * 60]
+    __attribute__((aligned(8), section(".sdram_bss")));
+static volatile uint32_t s_prep_gray_cam_seq[2] = {0, 0};
+
+extern "C" int sentai_prep_copy_cam_gray(int cam_id, uint8_t* dst, uint32_t* out_seq) {
+    if (cam_id < 0 || cam_id > 1 || !dst) return -1;
+    for (int tries = 0; tries < 6; ++tries) {
+        const uint32_t s1 = __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_ACQUIRE);
+        if (s1 == 0u || (s1 & 1u)) continue;
+        memcpy(dst, s_prep_gray_cam[cam_id], 80 * 60);
+        const uint32_t s2 = __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_ACQUIRE);
+        if (s1 == s2) {
+            if (out_seq) *out_seq = s1 >> 1;
+            return 0;
+        }
+    }
+    return -2;
+}
+
+extern "C" uint32_t sentai_prep_cam_gray_seq(int cam_id) {
+    if (cam_id < 0 || cam_id > 1) return 0u;
+    return __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_ACQUIRE) >> 1;
+}
+
+static uint32_t publish_aux_slots_from_raw(uint8_t* raw, int cam_id) {
     const uint32_t fire_mask = sentai_prep_tick_frame();
     // W24-T20: source geometry at runtime; packed YUV420 frames are not XRGB,
     // so the producers would publish garbage with rc 0 -- skip them and say so
@@ -926,11 +961,24 @@ static uint32_t publish_aux_slots_from_raw(uint8_t* raw) {
             if (sentai_pxp_scale(raw, cw, chh, s_flow_rgb_scratch, sw, sh) == 0) {
                 const uint8_t* p = s_flow_rgb_scratch;
                 const int n = sw * sh;
-                for (int i = 0; i < n; ++i) {
-                    uint32_t r = p[3 * i + 0];
-                    uint32_t g = p[3 * i + 1];
-                    uint32_t b = p[3 * i + 2];
-                    sbuf[i] = (uint8_t)((r + (g << 1) + b) >> 2);  // Rec.601 approx
+                if (sentai_camera_get_yuv_mode()) {
+                    // XYUV8888 -> RGB888P preserves bytes [0=V, 1=U, 2=Y]: extract pure luma Y directly!
+                    for (int i = 0; i < n; ++i) {
+                        sbuf[i] = p[3 * i + 2];
+                    }
+                } else {
+                    for (int i = 0; i < n; ++i) {
+                        uint32_t r = p[3 * i + 0];
+                        uint32_t g = p[3 * i + 1];
+                        uint32_t b = p[3 * i + 2];
+                        sbuf[i] = (uint8_t)((r + (g << 1) + b) >> 2);  // Rec.601 approx
+                    }
+                }
+                if (cam_id == 0 || cam_id == 1) {
+                    const uint32_t cur = __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_RELAXED);
+                    __atomic_store_n(&s_prep_gray_cam_seq[cam_id], cur + 1u, __ATOMIC_RELEASE);
+                    memcpy(s_prep_gray_cam[cam_id], sbuf, (size_t)n);
+                    __atomic_store_n(&s_prep_gray_cam_seq[cam_id], cur + 2u, __ATOMIC_RELEASE);
                 }
                 sentai_prep_slot_commit(SENTAI_PREP_SLOT_FLOW_GRAY_80x60);
             }
@@ -948,7 +996,7 @@ extern "C" int sentai_camera_backend_publish_prep_once(void) {
     uint8_t* raw = nullptr;
     const int idx = sentai_cam_grab_latest(&raw);
     if (idx < 0 || !raw) return -2;
-    (void)publish_aux_slots_from_raw(raw);
+    (void)publish_aux_slots_from_raw(raw, sentai_cam_grabbed_id());
     sentai_cam_return_raw(idx);
     return 0;
 }
@@ -1012,7 +1060,7 @@ static void prep_task_fn(void* /*param*/) {
                 (void)publish_aux_slots_from_rgb888(raw);
                 sentai_cam_return_rgb888(idx);
             } else {
-                publish_aux_slots_from_raw(raw);
+                publish_aux_slots_from_raw(raw, sentai_cam_grabbed_id());
                 sentai_cam_return_raw(idx);
             }
 
@@ -1239,7 +1287,7 @@ static void prep_task_fn(void* /*param*/) {
         // Disabled slots are a single mask test — zero PXP work when
         // no consumer is active.
         {
-            const uint32_t fire_mask = publish_aux_slots_from_raw(raw);
+            const uint32_t fire_mask = publish_aux_slots_from_raw(raw, prep_cam_id);
             (void)fire_mask;  // only logged on SIM/EMU below
 #if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
             if (s_sim_prep_grab_logs <= 8) {
@@ -1257,7 +1305,7 @@ static void prep_task_fn(void* /*param*/) {
         // (CSI DMA into SDRAM) wedges the TPU.
         if (prep_mode == 2) {
             sentai_flow_m4_publish_frame(raw, cam_src_w(), cam_src_h(),
-                                         sentai_cam_current_id());
+                                         prep_cam_id);
             sentai_cam_return_raw(idx);
             memset(dst_buf, 0, total);
             s_prep_stage_frames++;
@@ -1389,7 +1437,7 @@ static void prep_task_fn(void* /*param*/) {
 #endif
         if (!raw_returned) {
         sentai_flow_m4_publish_frame(raw, cam_src_w(), cam_src_h(),
-                                     sentai_cam_current_id());
+                                     prep_cam_id);
 #if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
         if (s_sim_prep_grab_logs <= 8) {
             sentai_logf("det_prep", "flow publish done");
@@ -1635,7 +1683,7 @@ static QueueHandle_t     s_post_q    = nullptr;   // InferTask -> PostTask jobs 
 static SemaphoreHandle_t s_post_free = nullptr;   // counting 2: free snapshot slots
 static TaskHandle_t      s_post_task = nullptr;
 static StaticTask_t      s_post_tcb;
-static constexpr unsigned kPostStackWords = configMINIMAL_STACK_SIZE * 12;
+static constexpr unsigned kPostStackWords = configMINIMAL_STACK_SIZE * 32;
 static StackType_t s_post_stack[kPostStackWords]
     __attribute__((aligned(8), section(".sdram_bss")));
 static volatile uint32_t s_post_jobs = 0, s_post_done = 0, s_post_fallback = 0, s_post_us = 0;
@@ -1702,8 +1750,10 @@ static void finish_frame(int invoke_ms, uint32_t frame_seq, int frame_cam_id,
 
     TickType_t t_end = xTaskGetTickCount();
 
-    // Build result frame
-    DetectionFrame result;
+    // Build result frame in static BSS (NASA JPL stack hygiene: saves ~1.3 KB off InferTask/PostTask stack;
+    // finish_frame() is strictly serialized on the single active post-processing task).
+    static DetectionFrame result;
+    static DetectionFrame discard;
     result.count        = det_count;
     result.frame_seq    = frame_seq;
     result.cam_id       = (int8_t)frame_cam_id;
@@ -1740,7 +1790,6 @@ static void finish_frame(int invoke_ms, uint32_t frame_seq, int frame_cam_id,
 
     // Push to consumer queue (overwrite oldest if full)
     if (xQueueSend(s_det_queue, &result, 0) != pdTRUE) {
-        DetectionFrame discard;
         if (xQueueReceive(s_det_queue, &discard, 0) == pdTRUE) {
             if (xQueueSend(s_det_queue, &result, 0) != pdTRUE) {
                 SERR_LOG(SERR_DET_QUEUE_FULL, s_frames_dropped);

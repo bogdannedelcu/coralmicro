@@ -497,6 +497,20 @@ void coralmicro_csi_on_queue_fault(uint32_t kind) {
     g_cam_csi_queue_faults++;
     g_cam_csi_queue_fault_kind = kind;
 }
+/* Sensor ID of the frame currently in flight in CSI DMA.
+ * Because sentai_cam_deferred_flip_isr() flips the analog MUX and updates
+ * g_cam_current_id ~40 us after DMA_TSF_DONE (after the next frame's SOF has
+ * already started on the previous sensor), the frame completing in the NEXT
+ * CSI_IRQHandler belongs to the PREVIOUS g_cam_current_id.  Updated right after
+ * CSI_DriverIRQHandler() pushes the finished buffer, so frameCamQueue[] gets
+ * the exact physical source sensor on ALL modes: single-cam, ratio(1,1) u=2/u=1,
+ * ratio(2,2), ratio(3,1), and ratio(1,3). */
+static volatile int s_csi_in_flight_cam_id = 0;
+
+__attribute__((section(".ramfunc")))
+int coralmicro_csi_capture_cam_id(void) {
+    return s_csi_in_flight_cam_id;
+}
 #else
 /* M4 stub: g_cam_current_id is M7-only.  M4 doesn't drive cameras
  * directly; provide no-ops so fsl_csi.c links cleanly on M4 too. */
@@ -508,6 +522,9 @@ void coralmicro_csi_on_buffer_arm(uint32_t bufferAddr) {
 }
 void coralmicro_csi_on_queue_fault(uint32_t kind) {
     (void)kind;
+}
+int coralmicro_csi_capture_cam_id(void) {
+    return 0;
 }
 #endif
 
@@ -634,6 +651,10 @@ void CSI_IRQHandler(void)
 
     CSI_DriverIRQHandler();
     __DSB();
+
+    if (fb1_done || fb2_done) {
+        s_csi_in_flight_cam_id = g_cam_current_id;
+    }
 
     /* Build #944 — countdown of pending dirty marks.  Set to N at
      * MUX flip; decremented per FB-done that consumes a mark.

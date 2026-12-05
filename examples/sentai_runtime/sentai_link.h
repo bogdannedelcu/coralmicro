@@ -181,6 +181,44 @@ void sentai_link_rx_attitude(
     float* roll, float* pitch, float* yaw,
     float* rollspeed, float* pitchspeed, float* yawspeed);
 
+// Cached latest PX4 vehicle pose updated directly in C++ link_rx_task (zero MicroPython overhead).
+typedef struct {
+    float x, y, z;          // LOCAL_POSITION_NED (m)
+    float vx, vy, vz;       // velocity (m/s)
+    float roll, pitch, yaw; // ATTITUDE (rad)
+    float rel_alt;          // GLOBAL_POSITION_INT relative_alt (m)
+    float amsl;             // GLOBAL_POSITION_INT alt AMSL (m)
+    float home_x, home_y;   // anchored home X, Y in LOCAL_POSITION_NED
+    float home_z;           // anchored ground Z in LOCAL_POSITION_NED
+    uint32_t t_ms;          // FreeRTOS tick ms of last local_pos update
+    uint32_t disarmed_ms;   // tick ms when PX4 emitted "disarm"
+    uint32_t landed_ms;     // tick ms when PX4 emitted "landing detected"
+    uint32_t gcs_rx_ms;     // tick ms of last packet from sysid==255 (GCS)
+    uint8_t have_lpos;
+    uint8_t have_att;
+    uint8_t have_gpos;
+    uint8_t home_set;
+} sentai_link_pose_t;
+
+// Thread-safe snapshot of latest PX4 pose (returns 1 if have_lpos && have_att, else 0).
+int sentai_link_get_pose(sentai_link_pose_t* out);
+
+// Re-anchor ground home (x, y, z) from current local_pos + rel_alt (called at takeoff).
+void sentai_link_anchor_home(void);
+
+// Enable/disable dropping high-rate PX4 telemetry (msgids 30/32/33) from Python RX queue
+// after s_px4_pose is updated in C++ (prevents 16-slot queue overflow & ABORT drops!).
+void sentai_link_set_rx_filter(int enable);
+
+// ===================== Non-blocking LinkTxTask (sentai_link_tx_task.cc) =====================
+int  sentai_link_tx_start(int auto_hb_type);
+int  sentai_link_tx_stop(void);
+int  sentai_link_tx_running(void);
+int  sentai_link_say_async(const char* text, uint8_t severity, int rep);
+void sentai_link_set_map_stream(int enable);
+int  sentai_link_trigger_map_dump(void);
+void sentai_link_set_obs_stream(int mode, uint16_t cm, int dur_s);
+
 #ifdef __cplusplus
 }
 #endif

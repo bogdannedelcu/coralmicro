@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "board": "sentai_rev1.1_58eb",
+  "sensor_module": "KLT-C5MA-OV5640-1B_V1.2",
+  "verified_date": "2026-12-04",
+  "notes": "Verified via 3D ground compasses and live PX4 HIL +6m Forward/Back/Right flights. Neither camera is mirrored or flipped (chirality det=+1.0). OV5640 silicon long axis (640px) is parallel to the FPC ribbon, so RAW 640x480 frames are physically portrait and rotated +/-90 deg relative to drone upright.",
+  "cameras": {
+    "0": {
+      "id": 0,
+      "role": "nadir",
+      "pitch_deg": -90.0,
+      "roll_deg": 0.0,
+      "yaw_deg": 0.0,
+      "hil_monitor": "HDMI-3 (PHL 234E5 horizontal, SplitScreen left x=0)",
+      "raw_resolution": [640, 480],
+      "mirrored": false,
+      "chirality_det": 1.0,
+      "raw_edges": {
+        "left_minus_u": "drone_forward_+X",
+        "right_plus_u": "drone_back_-X",
+        "top_minus_v": "drone_right_+Y",
+        "bottom_plus_v": "drone_left_-Y"
+      },
+      "upright_rotation": "90_cw",
+      "upright_resolution": [480, 640]
+    },
+    "1": {
+      "id": 1,
+      "role": "front_45",
+      "pitch_deg": -45.0,
+      "roll_deg": 0.0,
+      "yaw_deg": 0.0,
+      "hil_monitor": "DP-2 (24M2N3201P vertical, SplitScreen right x=1080)",
+      "raw_resolution": [640, 480],
+      "mirrored": false,
+      "chirality_det": 1.0,
+      "raw_edges": {
+        "right_plus_u": "drone_forward_up",
+        "left_minus_u": "near_ground_down",
+        "top_minus_v": "drone_left_-Y",
+        "bottom_plus_v": "drone_right_+Y"
+      },
+      "upright_rotation": "90_ccw",
+      "upright_resolution": [480, 640]
+    }
+  }
+}

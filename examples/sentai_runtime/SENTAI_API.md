@@ -656,13 +656,25 @@ Stop camera and power off.
 ```
 
 ### `sentai.camera.select(id)` → int
-Select camera. `0`=front, `1`=back. Returns 0 on success.
+Select camera sensor (`0` or `1`). Returns 0 on success.
 ```python
->>> sentai.camera.select(0)   # front camera
+>>> sentai.camera.select(0)   # camera 0 (nadir -90 deg on rev 1.1 drone / HIL rig)
 0
->>> sentai.camera.select(1)   # back camera
+>>> sentai.camera.select(1)   # camera 1 (front -45 deg on rev 1.1 drone / HIL rig)
 0
 ```
+
+### Physical Camera Mounting & RAW Sensor Orientation (Rev 1.1 Drone / HIL Rig)
+Verified experimentally on board `58eb` with dual **`KLT-C5MA-OV5640-1B` (V1.2)** modules using 3D ground compasses and live PX4 HIL `+6 m` Forward / Back / Right flights.
+
+Because the `KLT-C5MA-OV5640-1B` module mounts the OV5640 silicon die with its long axis (`640 px`) parallel to the FPC ribbon, both cameras physically cover a **portrait** FOV while the OV5640 CSI stream always scans rows along the `640 px` axis (`640×480` RAW buffer). Neither sensor is mirrored or flipped (`det([u_FWD, u_RIGHT]) = +1.0` on both).
+
+| Sensor ID | Role & Pitch | Physical Module / HIL Monitor | RAW (`640×480`) Edge Mapping (`u = x ∈ [0..639]`, `v = y ∈ [0..479]`) | Mirror / Flip | Upright Portrait Transform (`480×640`) |
+|---|---|---|---|---|---|
+| **`cam0`** (`select(0)`) | **Nadir (`-90°` downward)** | `KLT-C5MA-OV5640-1B` / horizontal monitor `HDMI-3` (`PHL 234E5`, `x=0` in 2-view SplitScreen) | **LEFT (`-u`) = Drone FORWARD (`+X`)**, **RIGHT (`+u`) = Drone BACK (`-X`)**, **TOP (`-v`) = Drone RIGHT (`+Y`)**, **BOTTOM (`+v`) = Drone LEFT (`-Y`)** | **None** (`det = +1`) | **`+90°` CW** (`cv2.ROTATE_90_CLOCKWISE`) |
+| **`cam1`** (`select(1)`) | **Front (`-45°` pitched down)** | `KLT-C5MA-OV5640-1B` / vertical monitor `DP-2` (`24M2N3201P`, `x=1080` in 2-view SplitScreen) | **RIGHT (`+u`) = Drone FORWARD / UP**, **LEFT (`-u`) = NEAR GROUND / DOWN**, **TOP (`-v`) = Drone LEFT (`-Y`)**, **BOTTOM (`+v`) = Drone RIGHT (`+Y`)** | **None** (`det = +1`) | **`-90°` CCW** (`cv2.ROTATE_90_COUNTERCLOCKWISE`) |
+
+> **3D Projection & Detector Note**: Rotation-invariant Edge TPU detectors can run directly on the unrotated `640×480` RAW frame (zero MCU rotation overhead). When projecting RAW bbox coordinates `(u, v)` into drone Body FRD (`+X` forward, `+Y` right, `+Z` down), apply the RAW edge mapping above. A machine-readable copy of this table is stored in `examples/sentai_runtime/camera_setup.json` and on the SentAI microSD card at `/camera_setup.json`.
 
 ### `sentai.camera.power_rails(on=1)` → int
 Switch the PMIC camera LDO rails (CAM1/CAM2 1V8 + 2V8; 2V8 first on

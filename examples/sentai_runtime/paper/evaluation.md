@@ -417,32 +417,23 @@ Consolidating Tables 8–10, the head-line performance sentence should read:
 
 ## 9. Discussion (of results only; full discussion in [discussion.md](discussion.md))
 
-Three observations that belong here rather than in the implementation
+Two observations that belong here rather than in the implementation
 chapters because they relate to the results taken together:
 
 1. **Each optimisation exposes the next bottleneck.**  The CPU memcpy
    was hidden behind a slow camera-drain fix (described in
    [camera.md](camera.md)).  The 15-fps pipeline plateau was hidden
-   behind the memcpy.  The alternating-switch tax was hidden behind
-   the fixed-camera ceiling.  Each of the three "headline" results
-   only became measurable once the previous layer had stopped
-   dominating the wall-clock; this is why the subsystem narratives
-   must be read in order (camera-drain → memcpy → cam_switch).
-2. **The residual 83 ms per-switch tax is sensor-topology bound, not
-   firmware bound.**  With both cameras sharing one CSI-2 lane, two
-   frame intervals of drain is the theoretical floor for a
-   conservative drain threshold on a not-VSYNC-synchronised pair of
-   sensors.  Further reduction requires either hardware sync (a FSIN
-   wire between the OV5640s, rejected for this iteration — see
-   [threats_to_validity.md](threats_to_validity.md) §4) or a
-   different CSI-receiver topology.
-3. **The measurement discipline scales.**  The same `diag` framework
+   behind the memcpy.  Each of the headline results only became
+   measurable once the previous layer had stopped dominating the
+   wall-clock; this is why the subsystem narratives must be read in
+   order (camera-drain → memcpy → pipeline).
+2. **The measurement discipline scales.**  The same `diag` framework
    that captured the initial 6 FPS baseline in the E10-E12 subsystem
    probes (Appendix A of [experiments/README.md](../experiments/README.md))
    captured the final 16 FPS head-to-tail benchmark.  No measurement
    methodology change was needed to follow the four-ish orders of
    magnitude of scope from "does `pvPortMalloc` work under load" to
-   "what is the per-switch overhead of the dual-sensor MUX topology".
+   "how do the dual-sensor MUX and pipeline stages interact".
    That is a statement about the framework, not about the results.
 
 Open questions, limitations, and threats to this interpretation are in
