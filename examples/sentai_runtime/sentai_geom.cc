@@ -57,6 +57,9 @@ constexpr float C0_R0 =  0.0f;
 constexpr float C0_R1 = -0.4205f;
 constexpr float C0_RB =  0.0f;
 
+// px (80x60 frame) of ground shift per rad of tilt change = 40 / 0.5607 = 30 / 0.4205
+constexpr float C0_PX_RAD = 71.34f;
+
 constexpr float C0_TX_F =  1.7835f;
 constexpr float C0_TX_R =  0.0f;
 constexpr float C0_TY_F =  0.0f;
@@ -1039,9 +1042,15 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
     float tnorm = sqrtf(tx * tx + ty * ty);
     if (tnorm < 2.2f || tnorm > 32.0f) return 0;
 
+    // Tilt between the two frames moves the whole ground image without any parallax: +C0_PX_RAD px along u
+    // per rad of pitch change, -C0_PX_RAD px along v per rad of roll change (EXP-s280 dense fit: +92 / -95
+    // with pose lag removed, geometry 71.3).  It shifts where the ground is searched, never the baseline.
+    const float ax = C0_PX_RAD * dpitch;
+    const float ay = -C0_PX_RAD * droll;
+
     // 1. Dominant surface shift (gx, gy) — searches wide at high alt (rooftops/rivers) or +-6px locally at low alt!
-    int gx = static_cast<int>(roundf(tx));
-    int gy = static_cast<int>(roundf(ty));
+    int gx = static_cast<int>(roundf(tx + ax));
+    int gy = static_cast<int>(roundf(ty + ay));
     float best_sc = 1e9f;
     const bool low_alt = (alt_m <= 14.5f);
 
@@ -1119,8 +1128,10 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
     if (best_sc > 0.88f) return 0;
 
     float cy = cosf(yawA), sy = sinf(yawA);
-    float gnorm = sqrtf(static_cast<float>(gx * gx + gy * gy));
-    float align = (gnorm > 0.5f && tnorm > 0.5f) ? ((gx * tx + gy * ty) / (gnorm * tnorm)) : 0.0f;
+    // Ground motion due to translation only (tilt part removed) -> comparable with the baseline (tx, ty).
+    const float gtx = static_cast<float>(gx) - ax, gty = static_cast<float>(gy) - ay;
+    float gnorm = sqrtf(gtx * gtx + gty * gty);
+    float align = (gnorm > 0.5f && tnorm > 0.5f) ? ((gtx * tx + gty * ty) / (gnorm * tnorm)) : 0.0f;
 
     // 2. Measure real surface elevation z_surf directly under drone (rooftops z>0 & sunken rivers/quays z<0)
     // At low altitude (<= 12.5m), small pitch/roll residuals bias tnorm/gnorm by ~20-30%,
@@ -1303,7 +1314,7 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
     }
 
     // 4. High-altitude open-ground epipolar nadir sweep -> Level 0 (2.0m 3D voxels)
-    float err_gt = sqrtf((gx - tx) * (gx - tx) + (gy - ty) * (gy - ty));
+    float err_gt = sqrtf((gtx - tx) * (gtx - tx) + (gty - ty) * (gty - ty));
     if (err_gt > 6.5f) return 0;
     float h_max = (alt_m - 2.0f < 26.0f) ? (alt_m - 2.0f) : 26.0f;
     float hcs[18], stx[18], sty[18];

@@ -147,6 +147,34 @@ of `sentai_geom_step()`; tilt is not compensated for cam0; pose is 0.25 s ahead 
 map is still at chance.  The pre-flight check must also assert FOV 115.
 Note: `launch_paris_hil.sh` needs `MAP=/Game/Demo/Maps/Paris_Demo` (the default map has no pedestrian slots).
 
+## 7. Where the signal is lost: alignment, not resolution
+
+- "Only 15 of 150 pairs" is by design, not a gate bug: a pair is formed every `clamp(0.12*alt, 0.65, 1.5)` m
+  of travel (0.9 m at 7.5 m = 8.6 px baseline).
+- Tilt compensation added to `solve_cam0_step()` (ground search centre moves by `C0_PX_RAD` * tilt change, the
+  baseline does not).  Neutral on d1 (slow flight, tilt changes below 1 deg); cam1 already had it.
+- `map_vs_gt_d1.png`: the 0.5 m obstacle layer is one blob covering the area the drone flew over, plus a
+  column of 2 m boxes ahead of the nose; the truth is scattered pedestrians.  The map says "obstacle" wherever
+  it looked.
+- `resolution_sweep.py` (Neon's validated benchmark and truth, residual computed at reduced resolution, ground
+  aligned by the full-resolution SIFT homography).  AUC motion / one-frame texture:
+
+  | altitude | 640x480 | 320x240 | 160x120 | 80x60 |
+  |---|---|---|---|---|
+  | 20 m | 0.939 / 0.917 | 0.933 / 0.910 | 0.913 / 0.890 | 0.865 / 0.859 |
+  | 12 m | 0.959 / 0.926 | 0.959 / 0.923 | 0.954 / 0.912 | 0.936 / 0.901 |
+  | 6 m  | 0.971 / 0.885 | 0.971 / 0.890 | 0.967 / 0.894 | 0.973 / 0.919 |
+
+  With a good ground alignment 80x60 is enough at 6-12 m.  Caution: on this plaza texture alone already
+  scores 0.86-0.92 (smooth pavement, people are the only texture), so the benchmark flatters every method.
+- `signal_80x60.py d1` (same idea on the dense capture, ground aligned by one global shift): AUC 0.67 image-
+  aligned, 0.69 pose-aligned, 0.69 texture only -> one global shift per pair is not a good enough alignment,
+  and the image shift exceeds the pose shift by 1-3.5 px when one frame is taken in motion (pose leads image).
+
+Conclusion: keep 80x60, replace the pose-driven patch matcher of the 0.5 m layer by (1) ground registration
+estimated from the two images (pose + tilt as the initial guess, sub-pixel, with rotation and scale),
+(2) a dense residual score, (3) evidence accumulated per cell over many pairs instead of one-shot decisions.
+
 ## Next
 1. (done, section 4) With Unreal running: the same check on what Unreal renders to each monitor
    (a marker drawn on the ground in front of the drone), orientation and field of view.
