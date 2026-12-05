@@ -1577,6 +1577,7 @@ extern "C" void app_main(void* param) {
       case SERR_SYS_ASSERT:      fault_name = "ASSERT";       break;
       case SERR_SYS_BUS_FAULT:   fault_name = "BUS_FAULT";   break;
       case SERR_SYS_USAGE_FAULT: fault_name = "USAGE_FAULT"; break;
+      case SERR_SYS_WATCHPOINT:  fault_name = "WATCHPOINT"; break;
       case SERR_SYS_MEMMANAGE:   fault_name = "MEMMANAGE";   break;
       default:                   fault_name = "UNKNOWN_FAULT"; break;
     }

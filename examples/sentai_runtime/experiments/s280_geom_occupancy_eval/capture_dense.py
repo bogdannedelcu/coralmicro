@@ -59,14 +59,18 @@ np.savez_compressed(sys.argv[1], t=t, bot_rgb=rgb(rs[0]), bot_dep=dep(rs[1]), fr
 print("GT", [round(v, 2) for v in pl(gt.position)])
 '''
 
+import os
+NOTPU = os.environ.get("NOTPU", "0") == "1"
 BOARD_INIT = [
     "import sentai",
     "from sen_link import MODEL_YUV",
-    "sentai.pipeline.stop() if sentai.pipeline.running() else None",
+    "sentai.pipeline.stop() if sentai.pipeline.running() else None", "sentai.pipeline.prep_stop()",
     "sentai.pipeline.direct_tensor(1); sentai.pipeline.invokes_per_frame(1); sentai.camera.yuv_mode(1); sentai.camera.select(0)",
     "rc=sentai.camera.init(1, 45); sentai.rtos.sleep_ms(300); sentai.camera.ratio(1, 1); print('INIT45', rc)",
-    "sentai.tpu.load_slot(0, MODEL_YUV) if not sentai.tpu.slot_ready(0) else None",
-    "sentai.pipeline.start(0.30); sentai.flow.enable(); sentai.flow.use_prep_slot(1); sentai.flow.slot_div(1); sentai.flow.start(0)",
+    # NOTPU=1: frames are prepared without loading a model or running inference (pipeline.prep_start),
+    # which keeps the Edge TPU USB path out of the map experiments.
+    "pass" if NOTPU else "sentai.tpu.load_slot(0, MODEL_YUV) if not sentai.tpu.slot_ready(0) else None",
+    ("print('PREP_START', sentai.pipeline.prep_start())" if NOTPU else "sentai.pipeline.start(0.30)") + "; sentai.flow.enable(); sentai.flow.use_prep_slot(1); sentai.flow.slot_div(1); sentai.flow.start(0)",
     "sentai.rtos.sleep_ms(600); print('PIPE_OK', sentai.pipeline.stats())",
 ]
 BOARD_CAP = (

@@ -229,3 +229,58 @@ Rig facts measured after the user noticed that the AirSim picture does not look 
    pure translation at constant height (checks scale and axis of the nadir model).
 3. Pose-to-frame latency on the rig; PX4 vs AirSim yaw.
 4. Only then the algorithm, scored with `eval_occupancy.py`.
+
+## 10. Residual layer in C++ (`sentai_geom.cc`, "Solver 4") and first on-board flight (d3, build 1894)
+
+The prototype of section 9 was ported to `sentai_geom.cc`: image-based ground registration per camera,
+dense residual normalised by its median, accumulated per 0.5 m cell over a ring of 5 key-frames; a cell is
+an obstacle at mean >= 30 (Q4, 16 = median), flat at <= 22, with at least 24 samples.  cam0 now also
+compensates tilt (71.34 px/rad).  Host replay of the C++ code on d1/d2/d3: AUC 0.88-0.91 within 2 m and
+0.80-0.87 at 3-6 m (`resid_cpp_d1_d2.txt`, `resid_cpp_vs_gt.png`); the zebra crossing is classified flat.
+
+Flight d3 (plaza + zebra, GeomTask on the board, USB debug mode), `board_d3_score.txt`:
+
+| distance from path | obstacle precision | random map | recall | false positives |
+|---|---|---|---|---|
+| 0-3 m | 93.9 % | 22 % | 62.6 % | 1.1 % |
+| 3-6 m | 64.7 % | 20 % | 66.7 % | 9.2 % |
+
+Board and host replay give the same class on 99.4 % of 628 common cells.
+
+## 11. Board resets with the detection pipeline running (open)
+
+Two of three attempts at the next flight (d4) ended in a board reset in the air (the drone landed by itself).
+Every reset left a CPU fault record, not a watchdog reset: mostly `USAGE_FAULT UNALIGNED` at
+`USB_HostSend` called from `USB_HostEdgeTpuBulkOutSend` with `hostHandle = 0x04FB0121`, twice `INVSTATE`
+with the PC inside the heap.  The fault is in the Edge TPU USB path of the detection pipeline, which the
+capture script starts only because its PrepTask produces the 80x60 grey frames the map consumes.
+
+What was established:
+- `ground_stress.py` reproduced it on the ground in 28-96 s (6 of 7 runs), later not at all (12 runs of
+  140-170 s on build 1895 without a reset).  What differs between the two periods is unknown.
+- `sentai_geom.cc` is clean under ASan/UBSan on the host (`host_stress.cc`, replays d1-d3).
+- Task stack headroom is constant over a 150 s run (29 tasks logged); the "up=" time in the fault record is
+  the 5 s watchdog tick, not the fault time.
+- A real use-after-free exists: on a USB detach `USB_HostEdgeTpuDeinit` frees the class instance while
+  `TpuDriver::usb_instance_` keeps the pointer.  A DWT watchpoint on the detach counter never fired, so
+  it is not proven to be the cause.
+- Build 1895 adds `DebugMon_Handler` + `SERR_SYS_WATCHPOINT` so a DWT comparator armed from the REPL
+  (`ground_stress.py ... watch`) records the PC of the write.
+- Separate observation: in one stress run cam1 stopped delivering frames half-way (counter stuck at 180).
+
+## 12. Flight d5 without the TPU (`NOTPU=1`, build 1895): whole flight recorded
+
+`NOTPU=1` makes `capture_dense.py` / `ground_stress.py` use `sentai.pipeline.prep_start()` (frames are
+prepared, no model loaded, no inference).  Flight d5 (takeoff to 10 m, square at 7.5 m, climb to 12.5 m,
+descent to 5 m, return, landing) completed without a reset.  All cells the board produced during the whole
+flight, `board_d5_score.txt`:
+
+| distance from path | obstacle precision | random map | recall | false positives |
+|---|---|---|---|---|
+| 0-3 m | 94.9 % | 52 % | 40.5 % | 2.4 % |
+| 3-6 m | 78.2 % | 56 % | 68.3 % | 24.0 % |
+| 6-10 m | 33.3 % (6 cells) | 24 % | 50 % | 30.8 % |
+
+The truth here is the union of nine snapshots, which is why the base rate is 52-56 % instead of ~21 %
+(moving pedestrians accumulate); recall and the "flat but occupied" share (40 %) are depressed by the same
+effect and are not comparable with d3.  One flight, not repeated.

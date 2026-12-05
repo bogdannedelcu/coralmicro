@@ -288,6 +288,7 @@ extern "C" {
 #define SERR_SYS_BUS_FAULT      (SERR_MOD_SYS | 0xF4)   // Bus fault (BusFault_Handler)
 #define SERR_SYS_USAGE_FAULT    (SERR_MOD_SYS | 0xF5)   // Usage fault (div-by-zero, INVSTATE)
 #define SERR_SYS_MEMMANAGE      (SERR_MOD_SYS | 0xF6)   // MemManage/MPU fault
+#define SERR_SYS_WATCHPOINT     (SERR_MOD_SYS | 0xF7)   // DWT data watchpoint hit (DebugMon; PC = instruction after the access)
 #define SERR_SYS_HARDFAULT      (SERR_MOD_SYS | 0xFF)   // Hard fault
 
 // ===================== Helper macros =====================

@@ -334,6 +334,20 @@ extern "C" __attribute__((naked)) void UsageFault_Handler(void) {
     );
 }
 
+// DebugMon_Handler -- fires when a DWT comparator armed from the REPL (sentai.sys.poke32 on DWT_COMPn /
+// DWT_MASKn / DWT_FUNCTIONn, with DEMCR.MON_EN set) sees the watched access.  Diagnostic for memory
+// corruption without a debugger: the saved PC is the instruction right after the offending access.
+extern "C" __attribute__((naked)) void DebugMon_Handler(void) {
+    __asm volatile(
+        "tst  lr, #4       \n\t"
+        "ite  eq           \n\t"
+        "mrseq r0, msp     \n\t"
+        "mrsne r0, psp     \n\t"
+        "movw r1, #0x0FF7  \n\t"   // r1 = SERR_SYS_WATCHPOINT
+        "b    sentai_fault_c\n\t"
+    );
+}
+
 extern "C" __attribute__((naked)) void MemManage_Handler(void) {
     __asm volatile(
         "tst  lr, #4       \n\t"
