@@ -214,7 +214,16 @@ struct LandCell {
     int16_t z0_dm;     // min obstacle height in decimeters (0.1m)
     int16_t z1_dm;     // max obstacle height in decimeters (0.1m)
     int16_t zsurf_dm;  // measured ground/surface elevation in decimeters (can be < 0!)
+    uint16_t res_n;    // cam0 residual layer: number of pixel samples accumulated in this cell
+    uint32_t res_sum;  // cam0 residual layer: sum of normalised residuals (Q4: 16 = median of the pair)
 };
+
+// cam0 residual layer (EXP-s280 sections 7-9): a cell is classified from the mean normalised residual of
+// all pixels that fell into it over many frame pairs.  Thresholds in Q4 (16 = the pair's median residual).
+constexpr uint16_t kResMinN   = 24;    // samples needed before the residual decides the cell
+constexpr uint16_t kResMaxN   = 4000;  // above this both sums are halved (bounded, favours recent pairs)
+constexpr uint32_t kResHazQ4  = 30;    // mean >= this -> obstacle
+constexpr uint32_t kResFlatQ4 = 22;    // mean <= this -> verified flat
 
 static NavVoxel s_nav[kNavCap];
 static NavColDirty s_nav_cols[kNavColCap];
@@ -402,12 +411,15 @@ void carve_drone_free_space(float lx, float ly, float alt) {
     }
 }
 
+int land_class_fwd(const LandCell& c);
+
 void chunk_sync_micro_cell(const LandCell& c) {
     int16_t cn = div_floor8(c.gn), ce = div_floor8(c.ge);
     int ln = mod8(c.gn), le = mod8(c.ge);
     uint64_t bit = 1ULL << (ln * 8 + le);
-    bool haz = (c.used && c.obs_votes >= 2 && (static_cast<uint32_t>(c.obs_votes) * 2u >= c.flat_votes));
-    bool flt = (c.used && c.flat_votes >= 3 && c.obs_votes == 0);
+    const int cls = land_class_fwd(c);
+    bool haz = (cls == 1);
+    bool flt = (cls == 2);
     if (!haz && !flt) return;
 
     int16_t zbase_dm = c.zsurf_dm;
@@ -428,6 +440,9 @@ void chunk_sync_micro_cell(const LandCell& c) {
         }
         if (changed) ch->dirty = 1;
     } else if (flt) {
+        for (int iz = 0; iz < 8; ++iz) {            // a cell re-classified as ground loses its obstacle column
+            if (ch->occ[iz] & bit) { ch->occ[iz] &= ~bit; ch->dirty = 1; }
+        }
         if (!(ch->gnd & bit)) {
             ch->gnd |= bit;
             ch->zsurf_dm = zbase_dm;
@@ -638,6 +653,7 @@ LandCell* land_get_or_create(int16_t gn, int16_t ge) {
             c.gn = gn; c.ge = ge;
             c.obs_votes = 0; c.flat_votes = 0;
             c.z0_dm = 32000; c.z1_dm = -32000; c.zsurf_dm = 0;
+            c.res_n = 0; c.res_sum = 0;
             return &c;
         }
         if (c.gn == gn && c.ge == ge) return &c;
@@ -680,13 +696,25 @@ inline void land_add_flat(int16_t gn, int16_t ge, float z_surf_m) {
     chunk_sync_micro_cell(*c);
 }
 
-inline bool is_land_haz(const LandCell& c) {
-    return c.used && c.obs_votes >= 2 && (static_cast<uint32_t>(c.obs_votes) * 2u >= c.flat_votes);
+// 0 = unknown, 1 = obstacle, 2 = verified flat.  The residual layer decides once it has enough samples,
+// the vote counters (cam1, climb solver) decide otherwise.
+inline int land_class(const LandCell& c) {
+    if (!c.used) return 0;
+    if (c.res_n >= kResMinN) {
+        const uint32_t mean_q4 = c.res_sum / c.res_n;
+        if (mean_q4 >= kResHazQ4) return 1;
+        if (mean_q4 <= kResFlatQ4) return 2;
+        return 0;
+    }
+    if (c.obs_votes >= 2 && (static_cast<uint32_t>(c.obs_votes) * 2u >= c.flat_votes)) return 1;
+    if (c.flat_votes >= 3 && c.obs_votes == 0) return 2;
+    return 0;
 }
 
-inline bool is_land_flat(const LandCell& c) {
-    return c.used && c.flat_votes >= 3 && c.obs_votes == 0;
-}
+int land_class_fwd(const LandCell& c) { return land_class(c); }
+
+inline bool is_land_haz(const LandCell& c) { return land_class(c) == 1; }
+inline bool is_land_flat(const LandCell& c) { return land_class(c) == 2; }
 
 // =========================================================================
 // Solver 1: Helix Soft-Yaw Visual Lock + True 3D Voxel Extraction (cam1)
@@ -1204,6 +1232,8 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
     }
 
     // 3. Low-altitude (4.0..11.8m): Compact 5-tap 3x3 patch -> Level 1 0.5m Probabilistic Landing Grid!
+    // Replaced by the residual layer (Solver 4): the patch matcher scored at chance level in EXP-s280.
+    if (low_alt) return 0;
     if (low_alt && tnorm >= 3.5f) {
         static const float hc_list[6] = {0.7f, 1.1f, 1.5f, 1.9f, 2.5f, 3.2f};
         float stx[6], sty[6], hcs[6];
@@ -1494,6 +1524,342 @@ int solve_cam0_climb(const int8_t* hpA, const int8_t* hpB,
 }
 
 // Helper: compress confirmed Level-0 voxels at column (gn, ge) into contiguous 3D boxes [z0, z1]
+// =========================================================================
+// Solver 4: cam0 residual layer (0.5 m cells) -- EXP-s280 sections 7-9
+//   1. register the ground between two nadir frames from the images (pose + tilt = first guess only),
+//   2. dense residual of frame A against the registered frame B, normalised by its median,
+//   3. every pixel adds its residual to the 0.5 m cell it sees; cells are classified from the mean.
+// Whatever does not move like the ground (people, furniture) leaves a residual; flat texture does not.
+// =========================================================================
+constexpr int kResRing = 5;             // recent cam0 frames kept for pairing
+constexpr float kResStepM = 0.30f;      // a new frame is taken every 0.30 m of travel
+constexpr float kResMinPx = 5.0f;       // usable baseline, in px of ground motion on the 80x60 frame
+constexpr float kResMaxPx = 16.0f;
+constexpr int kResSearch = 4;           // +-px search around the pose guess
+#ifndef SENTAI_RES_OBJ_H
+#define SENTAI_RES_OBJ_H 0.6f
+#endif
+#ifndef SENTAI_RES_CAMS
+#define SENTAI_RES_CAMS 3
+#endif
+constexpr int kResCams = SENTAI_RES_CAMS;      // bit 0 = cam0, bit 1 = cam1 feed the residual layer
+constexpr float kResObjH = SENTAI_RES_OBJ_H;   // m, assumed mid-height of whatever leaves a residual
+
+struct ResKf {
+    bool valid;
+    uint32_t seq;
+    uint32_t t_ms;
+    float n, e, alt, yaw, pitch, roll;
+    int8_t hp[kPix];
+};
+static ResKf s_rk[2][kResRing];
+static int s_rk_next[2] = {0, 0};
+static bool s_rk_have_last[2] = {false, false};
+static float s_rk_last_n[2] = {0.0f, 0.0f}, s_rk_last_e[2] = {0.0f, 0.0f};
+static uint32_t s_rk_last_seq[2] = {0, 0};
+static int8_t s_res_hp[kPix];
+static uint8_t s_res_gray[kPix];
+static uint8_t s_res_d[kPix];           // |A - B| per pixel, 255 = not valid
+static uint32_t s_res_pairs_c[2] = {0, 0};
+#ifndef SENTAI_RES_C1_FWD
+#define SENTAI_RES_C1_FWD 8.0f
+#endif
+constexpr float kResC1MaxFwdM = SENTAI_RES_C1_FWD;   // cam1 pixels whose ground point is farther ahead are not used
+
+void land_res_add(int16_t gn, int16_t ge, uint32_t q4, float z_surf_m) {
+    LandCell* c = land_get_or_create(gn, ge);
+    if (!c) return;
+    const int before = land_class(*c);
+    if (c->res_n >= kResMaxN) { c->res_n = static_cast<uint16_t>(c->res_n / 2); c->res_sum /= 2u; }
+    c->res_n++;
+    c->res_sum += q4;
+    const int after = land_class(*c);
+    if (after == before) return;
+    c->zsurf_dm = clamp_i16(static_cast<int>(roundf(z_surf_m * 10.0f)), -200, 600);
+    c->haz_sent = 0; c->flt_sent = 0;
+    chunk_sync_micro_cell(*c);
+}
+
+// Ground point (forward, right of the camera, metres) seen by cam1 pixel (x, y) from height z.
+inline bool cam1_ground(float x, float y, float z, float* fwd_out, float* rgt_out) {
+    const float un = (x - 40.0f) * 0.025f, vn = (y - 30.0f) * 0.0333333f;
+    const float rx = C1_A00 * un + C1_A01 * vn + C1_B0;
+    const float ry = C1_A10 * un + C1_A11 * vn + C1_B1;
+    const float den = kC45 * (1.0f + ry);
+    if (den < 0.25f) return false;                 // ray too close to the horizon
+    const float zc = z / den;
+    *fwd_out = zc * kC45 * (1.0f - ry);
+    *rgt_out = zc * rx;
+    return true;
+}
+
+// 3x3 sums of s_res_d, their median, then accumulation of every valid pixel into its 0.5 m cell.
+static uint16_t s_res_s9[kPix];
+
+int res_accumulate(int cid, const ResKf& A, float cy, float sy) {
+    uint16_t hist[256];
+    memset(hist, 0, sizeof(hist));
+    int n_ok = 0;
+    for (int y = 3; y < kH - 3; ++y) {
+        for (int x = 3; x < kW - 3; ++x) {
+            int acc = 0;
+            bool ok = true;
+            for (int oy = -1; oy <= 1 && ok; ++oy) {
+                for (int ox = -1; ox <= 1; ++ox) {
+                    const uint8_t v = s_res_d[(y + oy) * kW + (x + ox)];
+                    if (v == 255) { ok = false; break; }
+                    acc += v;
+                }
+            }
+            if (!ok) { s_res_s9[y * kW + x] = 0xFFFF; continue; }
+            s_res_s9[y * kW + x] = static_cast<uint16_t>(acc);
+            const int b = acc / 9;
+            hist[(b > 255) ? 255 : b]++;
+            n_ok++;
+        }
+    }
+    if (n_ok < ((cid == 0) ? 1200 : 700)) return 0;
+    int med = 0, run = 0;
+    for (int b = 0; b < 256; ++b) { run += hist[b]; if (run * 2 >= n_ok) { med = b; break; } }
+    const uint32_t med9 = static_cast<uint32_t>(med) * 9u + 5u;      // +5: half a bin, never zero
+
+    const float z = A.alt - s_z_surf;
+    int added = 0;
+    for (int y = 3; y < kH - 3; ++y) {
+        const float vn = (static_cast<float>(y) - 29.5f) * 0.0333333f;
+        for (int x = 3; x < kW - 3; ++x) {
+            const uint16_t a9 = s_res_s9[y * kW + x];
+            if (a9 == 0xFFFF) continue;
+            uint32_t q4 = (static_cast<uint32_t>(a9) * 16u) / med9;
+            if (q4 > 255u) q4 = 255u;
+            // A pixel that does not match the ground shows something above it, seen obliquely: its ground
+            // position is closer to the camera's nadir point than the ground ray says.  kResObjH = assumed
+            // mid-height of the object.
+            float k_lay = 1.0f;
+            if (q4 > 16u) k_lay = 1.0f - (kResObjH / z) * ((q4 >= 32u) ? 1.0f : (static_cast<float>(q4 - 16u) * 0.0625f));
+            float d_fwd = 0.0f, d_rgt = 0.0f;
+            if (cid == 0) {
+                const float un = (static_cast<float>(x) - 39.5f) * 0.025f;
+                if (un * un + vn * vn > 0.9f) continue;
+                d_fwd = C0_F0 * un * z; d_rgt = C0_R1 * vn * z;
+            } else {
+                if (!cam1_ground(static_cast<float>(x), static_cast<float>(y), z, &d_fwd, &d_rgt)) continue;
+            }
+            d_fwd *= k_lay; d_rgt *= k_lay;
+            land_res_add(floor_div_int(A.n + d_fwd * cy - d_rgt * sy, 0.5f),
+                         floor_div_int(A.e + d_fwd * sy + d_rgt * cy, 0.5f), q4, s_z_surf);
+            added++;
+        }
+    }
+    s_res_pairs_c[cid]++;
+    return added;
+}
+
+// Mean truncated |A(x,y) - B(x+dx,y+dy)| on a stride-2 grid; returns 1e9 when the overlap is too small.
+float res_reg_cost(const int8_t* hpA, const int8_t* hpB, int dx, int dy) {
+    int sum = 0, cnt = 0;
+    for (int y = 4; y < kH - 4; y += 2) {
+        const int yb = y + dy;
+        if (yb < 2 || yb >= kH - 2) continue;
+        for (int x = 4; x < kW - 4; x += 2) {
+            const int xb = x + dx;
+            if (xb < 2 || xb >= kW - 2) continue;
+            int d = hpA[y * kW + x] - hpB[yb * kW + xb];
+            if (d < 0) d = -d;
+            sum += (d > 24) ? 24 : d;
+            cnt++;
+        }
+    }
+    return (cnt >= 250) ? (static_cast<float>(sum) / static_cast<float>(cnt)) : 1e9f;
+}
+
+// Returns the number of pixels added to the grid (0 = pair not usable).
+int solve_cam0_resid(const ResKf& A, const int8_t* hpB, float lx, float ly, float alt, float yaw,
+                     float pitch, float roll) {
+    const float dalt = fabsf(alt - A.alt);
+    if (A.alt < 4.0f || dalt > 0.02f * A.alt) return 0;
+    if (fabsf(wrap_pi(yaw - A.yaw)) > 0.03f) return 0;
+    const float dpitch = pitch - A.pitch, droll = roll - A.roll;
+    if (fabsf(dpitch) > 0.08f || fabsf(droll) > 0.08f) return 0;
+    const float cy = cosf(A.yaw), sy = sinf(A.yaw);
+    const float dn = lx - A.n, de = ly - A.e;
+    const float df = dn * cy + de * sy, dr = -dn * sy + de * cy;
+    const float tx = (C0_TX_F * df / A.alt) * 40.0f;
+    const float ty = (C0_TY_R * dr / A.alt) * 30.0f;
+    const float tnorm = sqrtf(tx * tx + ty * ty);
+    if (tnorm < kResMinPx || tnorm > kResMaxPx) return 0;
+
+    // 1. ground registration: integer search around the pose + tilt guess, then a parabola per axis
+    const int cx0 = static_cast<int>(roundf(tx + C0_PX_RAD * dpitch));
+    const int cy0 = static_cast<int>(roundf(ty - C0_PX_RAD * droll));
+    float cost[2 * kResSearch + 1][2 * kResSearch + 1];
+    float best = 1e9f, sum_all = 0.0f;
+    int bi = 0, bj = 0, n_all = 0;
+    for (int j = -kResSearch; j <= kResSearch; ++j) {
+        for (int i = -kResSearch; i <= kResSearch; ++i) {
+            const float c = res_reg_cost(A.hp, hpB, cx0 + i, cy0 + j);
+            cost[j + kResSearch][i + kResSearch] = c;
+            if (c < 1e8f) { sum_all += c; n_all++; }
+            if (c < best) { best = c; bi = i; bj = j; }
+        }
+    }
+    if (n_all < 20 || best > 0.85f * (sum_all / static_cast<float>(n_all))) return 0;   // no clear ground lock
+    float gx = static_cast<float>(cx0 + bi), gy = static_cast<float>(cy0 + bj);
+    if (bi > -kResSearch && bi < kResSearch) {
+        const float cl = cost[bj + kResSearch][bi + kResSearch - 1], cr = cost[bj + kResSearch][bi + kResSearch + 1];
+        const float den = cl + cr - 2.0f * best;
+        if (cl < 1e8f && cr < 1e8f && den > 1e-4f) gx += clampf(0.5f * (cl - cr) / den, -0.5f, 0.5f);
+    }
+    if (bj > -kResSearch && bj < kResSearch) {
+        const float cu = cost[bj + kResSearch - 1][bi + kResSearch], cd = cost[bj + kResSearch + 1][bi + kResSearch];
+        const float den = cu + cd - 2.0f * best;
+        if (cu < 1e8f && cd < 1e8f && den > 1e-4f) gy += clampf(0.5f * (cu - cd) / den, -0.5f, 0.5f);
+    }
+
+    // 2. dense residual |A - B(registered)|, bilinear in B
+    const int ix0 = static_cast<int>(floorf(gx)), iy0 = static_cast<int>(floorf(gy));
+    const float wx = gx - static_cast<float>(ix0), wy = gy - static_cast<float>(iy0);
+    const float w00 = (1.0f - wx) * (1.0f - wy), w10 = wx * (1.0f - wy), w01 = (1.0f - wx) * wy, w11 = wx * wy;
+    memset(s_res_d, 255, sizeof(s_res_d));
+    for (int y = 2; y < kH - 2; ++y) {
+        const int yb = y + iy0;
+        if (yb < 2 || yb >= kH - 3) continue;
+        for (int x = 2; x < kW - 2; ++x) {
+            const int xb = x + ix0;
+            if (xb < 2 || xb >= kW - 3) continue;
+            const int ib = yb * kW + xb;
+            const float vb = hpB[ib] * w00 + hpB[ib + 1] * w10 + hpB[ib + kW] * w01 + hpB[ib + kW + 1] * w11;
+            float d = fabsf(static_cast<float>(A.hp[y * kW + x]) - vb);
+            s_res_d[y * kW + x] = static_cast<uint8_t>((d > 254.0f) ? 254.0f : d);
+        }
+    }
+
+    return res_accumulate(0, A, cy, sy);
+}
+
+// cam1 (45 deg forward): the ground moves differently in every pixel, so frame B is sampled through the
+// rigid ground prediction of cam1_proj_rigid(); a global +-3 px shift on top absorbs pose lag and tilt error.
+static int16_t s_c1_mx[kPix], s_c1_my[kPix];   // predicted B position of each A pixel, Q4 px; -32768 = none
+
+int solve_cam1_resid(const ResKf& A, const int8_t* hpB, float lx, float ly, float alt, float yaw,
+                     float pitch, float roll) {
+    const float zA = A.alt - s_z_surf;
+    const float dz = alt - A.alt;
+    if (zA < 4.0f || fabsf(dz) > 0.02f * A.alt) return 0;
+    const float dyaw = wrap_pi(yaw - A.yaw);
+    if (fabsf(dyaw) > 0.03f) return 0;
+    const float dpitch = pitch - A.pitch, droll = roll - A.roll;
+    if (fabsf(dpitch) > 0.08f || fabsf(droll) > 0.08f) return 0;
+    const float cy = cosf(A.yaw), sy = sinf(A.yaw);
+    const float dn = lx - A.n, de = ly - A.e;
+    const float bh = sqrtf(dn * dn + de * de);
+    if (bh < 0.07f * zA || bh > 0.20f * zA) return 0;
+    const float df = dn * cy + de * sy, dr = -dn * sy + de * cy;
+    const float ct = cosf(dyaw), st = sinf(dyaw);
+
+    for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+            const int i = y * kW + x;
+            float xg = 0.0f, yg = 0.0f, gf = 0.0f, gr = 0.0f;
+            s_c1_mx[i] = -32768;
+            if (!cam1_ground(static_cast<float>(x), static_cast<float>(y), zA, &gf, &gr) || gf > kResC1MaxFwdM) continue;
+            if (!cam1_proj_rigid(static_cast<float>(x), static_cast<float>(y), zA, df, dr, dz, ct, st,
+                                 dpitch, droll, 0.0f, &xg, &yg)) continue;
+            if (xg < -100.0f || xg > 180.0f || yg < -100.0f || yg > 160.0f) continue;
+            s_c1_mx[i] = static_cast<int16_t>(roundf(xg * 16.0f));
+            s_c1_my[i] = static_cast<int16_t>(roundf(yg * 16.0f));
+        }
+    }
+
+    // 1. registration: best global shift on top of the prediction
+    constexpr int kS = 3;
+    float cost[2 * kS + 1][2 * kS + 1];
+    float best = 1e9f, sum_all = 0.0f;
+    int bi = 0, bj = 0, n_all = 0;
+    for (int j = -kS; j <= kS; ++j) {
+        for (int i = -kS; i <= kS; ++i) {
+            int sum = 0, cnt = 0;
+            for (int y = 2; y < kH - 2; y += 2) {
+                for (int x = 2; x < kW - 2; x += 2) {
+                    const int k = y * kW + x;
+                    if (s_c1_mx[k] == -32768) continue;
+                    const int xb = ((s_c1_mx[k] + 8) >> 4) + i, yb = ((s_c1_my[k] + 8) >> 4) + j;
+                    if (xb < 2 || xb >= kW - 2 || yb < 2 || yb >= kH - 2) continue;
+                    int d = A.hp[k] - hpB[yb * kW + xb];
+                    if (d < 0) d = -d;
+                    sum += (d > 24) ? 24 : d;
+                    cnt++;
+                }
+            }
+            const float c = (cnt >= 200) ? (static_cast<float>(sum) / static_cast<float>(cnt)) : 1e9f;
+            cost[j + kS][i + kS] = c;
+            if (c < 1e8f) { sum_all += c; n_all++; }
+            if (c < best) { best = c; bi = i; bj = j; }
+        }
+    }
+    if (n_all < 20 || best > 0.85f * (sum_all / static_cast<float>(n_all))) return 0;
+    float gx = static_cast<float>(bi), gy = static_cast<float>(bj);
+    if (bi > -kS && bi < kS) {
+        const float cl = cost[bj + kS][bi + kS - 1], cr = cost[bj + kS][bi + kS + 1];
+        const float den = cl + cr - 2.0f * best;
+        if (cl < 1e8f && cr < 1e8f && den > 1e-4f) gx += clampf(0.5f * (cl - cr) / den, -0.5f, 0.5f);
+    }
+    if (bj > -kS && bj < kS) {
+        const float cu = cost[bj + kS - 1][bi + kS], cd = cost[bj + kS + 1][bi + kS];
+        const float den = cu + cd - 2.0f * best;
+        if (cu < 1e8f && cd < 1e8f && den > 1e-4f) gy += clampf(0.5f * (cu - cd) / den, -0.5f, 0.5f);
+    }
+
+    // 2. dense residual through the registered prediction
+    memset(s_res_d, 255, sizeof(s_res_d));
+    for (int k = 0; k < kPix; ++k) {
+        if (s_c1_mx[k] == -32768) continue;
+        const float fx = static_cast<float>(s_c1_mx[k]) * 0.0625f + gx, fy = static_cast<float>(s_c1_my[k]) * 0.0625f + gy;
+        if (fx < 2.0f || fx >= static_cast<float>(kW - 3) || fy < 2.0f || fy >= static_cast<float>(kH - 3)) continue;
+        const float d = fabsf(static_cast<float>(A.hp[k]) - bilin_80x60(hpB, fx, fy));
+        s_res_d[k] = static_cast<uint8_t>((d > 254.0f) ? 254.0f : d);
+    }
+    return res_accumulate(1, A, cy, sy);
+}
+
+// Called every step for one camera: takes a frame every kResStepM of travel and pairs it with the ring.
+int resid_layer_step(int cid, float alt, float lx, float ly, float yaw, float pitch, float roll, uint32_t now_ms) {
+    if (cid < 0 || cid > 1) return 0;
+    if (alt < 4.0f || alt > 14.5f || fabsf(roll) > 0.14f || fabsf(pitch) > 0.14f) return 0;
+    if (s_rk_have_last[cid]) {
+        const float dn = lx - s_rk_last_n[cid], de = ly - s_rk_last_e[cid];
+        if (dn * dn + de * de < kResStepM * kResStepM) return 0;
+    }
+    uint32_t seq = 0;
+    if (sentai_prep_copy_cam_gray(cid, s_res_gray, &seq) != 0) return 0;
+    if (s_rk_have_last[cid] && seq == s_rk_last_seq[cid]) return 0;
+    uint8_t mx = 0;
+    for (int i = 0; i < kPix; i += 16) if (s_res_gray[i] > mx) mx = s_res_gray[i];
+    if (mx <= 15) return 0;
+    highpass_80x60(s_res_gray, s_res_hp);
+    int added = 0;
+    for (int k = 0; k < kResRing; ++k) {
+        const ResKf& A = s_rk[cid][k];
+        if (!A.valid || (now_ms - A.t_ms) > 6000u) continue;
+        added += (cid == 0) ? solve_cam0_resid(A, s_res_hp, lx, ly, alt, yaw, pitch, roll)
+                            : solve_cam1_resid(A, s_res_hp, lx, ly, alt, yaw, pitch, roll);
+    }
+    ResKf& dst = s_rk[cid][s_rk_next[cid]];
+    s_rk_next[cid] = (s_rk_next[cid] + 1) % kResRing;
+    memcpy(dst.hp, s_res_hp, kPix);
+    dst.valid = true; dst.seq = seq; dst.t_ms = now_ms;
+    dst.n = lx; dst.e = ly; dst.alt = alt; dst.yaw = yaw; dst.pitch = pitch; dst.roll = roll;
+    s_rk_have_last[cid] = true; s_rk_last_n[cid] = lx; s_rk_last_e[cid] = ly; s_rk_last_seq[cid] = seq;
+    return added;
+}
+
+void resid_layer_reset() {
+    for (int c = 0; c < 2; ++c) {
+        for (int k = 0; k < kResRing; ++k) s_rk[c][k].valid = false;
+        s_rk_next[c] = 0; s_rk_have_last[c] = false;
+    }
+}
+
 int export_nav_col_boxes(int16_t gn, int16_t ge, sentai_geom_box_t* out, int max_out) {
     // Bitmask over gz in [-10..30] (41 bins)
     uint64_t mask = 0;
@@ -1543,6 +1909,8 @@ void sentai_geom_clear(void) {
     memset(s_uchunks, 0, sizeof(s_uchunks));
     s_kf[0].valid = false;
     s_kf[1].valid = false;
+    resid_layer_reset();
+    s_res_pairs_c[0] = s_res_pairs_c[1] = 0;
     s_pair_id = 0;
     s_pairs_c[0] = s_pairs_c[1] = 0;
     s_vis_agl = -1.0f;
@@ -1562,6 +1930,7 @@ void sentai_geom_clear_land(void) {
 void sentai_geom_reset_kf(void) {
     s_kf[0].valid = false;
     s_kf[1].valid = false;
+    resid_layer_reset();
 }
 
 void sentai_geom_hx_clear(void) {
@@ -1717,6 +2086,12 @@ int sentai_geom_step(float alt, float lx, float ly, float yaw, float pitch, floa
         kf.yaw = yaw; kf.pitch = pitch; kf.roll = roll;
     }
 
+    for (int cid = 0; cid < 2; ++cid) {
+        if (!(cam_mask & kResCams & (1 << cid))) continue;
+        const int added = resid_layer_step(cid, alt, lx, ly, yaw, pitch, roll, now_ms);
+        if (added > 0) { ((cid == 0) ? hc0 : hc1) += added / 64; ran_mask |= (1 << cid); }
+    }
+
     if (hits_c0_out) *hits_c0_out = hc0;
     if (hits_c1_out) *hits_c1_out = hc1;
     if (vis_agl_out) *vis_agl_out = (s_vis_agl > 0.0f) ? s_vis_agl : alt;
@@ -1865,6 +2240,23 @@ void sentai_geom_chunk_counts(int* macro_chunks_out, int* micro_chunks_out) {
     if (macro_chunks_out) *macro_chunks_out = mc;
     if (micro_chunks_out) *micro_chunks_out = uc;
 }
+
+int sentai_geom_dbg_land_next(int* cursor, int16_t* gn, int16_t* ge, uint16_t* res_n, uint16_t* res_mean_q4,
+                              uint16_t* obs_votes, uint16_t* flat_votes) {
+    if (!cursor || !gn || !ge || !res_n || !res_mean_q4 || !obs_votes || !flat_votes) return -1;
+    for (int i = (*cursor < 0) ? 0 : *cursor; i < kLandCap; ++i) {
+        const LandCell& c = s_land[i];
+        if (!c.used) continue;
+        *gn = c.gn; *ge = c.ge; *res_n = c.res_n;
+        *res_mean_q4 = static_cast<uint16_t>(c.res_n ? (c.res_sum / c.res_n) : 0u);
+        *obs_votes = c.obs_votes; *flat_votes = c.flat_votes;
+        *cursor = i + 1;
+        return land_class(c);
+    }
+    return -1;
+}
+
+uint32_t sentai_geom_resid_pairs(int cam_id) { return (cam_id == 0 || cam_id == 1) ? s_res_pairs_c[cam_id] : 0u; }
 
 void sentai_geom_stats(sentai_geom_stats_t* st) {
     if (!st) return;

@@ -71,6 +71,12 @@ void sentai_geom_chunk_counts(int* macro_chunks_out, int* micro_chunks_out);
 
 void sentai_geom_stats(sentai_geom_stats_t* st);
 
+// cam0 residual layer (0.5 m cells): number of frame pairs fused, and a cursor over all landing cells for
+// offline evaluation (start *cursor = 0; returns the cell class 0 unknown / 1 obstacle / 2 flat, <0 when done).
+uint32_t sentai_geom_resid_pairs(int cam_id);
+int  sentai_geom_dbg_land_next(int* cursor, int16_t* gn, int16_t* ge, uint16_t* res_n, uint16_t* res_mean_q4,
+                               uint16_t* obs_votes, uint16_t* flat_votes);
+
 int  sentai_geom_fwd_hazard(float lx, float ly, float alt, float yaw,
                             float lookahead_m, float half_w_m,
                             float* dist_out, float* z0_out, float* z1_out);

@@ -39,6 +39,7 @@ int main(int argc, char** argv) {
         int32_t n = 0;
         if (fread(&n, 4, 1, f) != 1) return 2;
         uint32_t t_ms = 1000;
+        const uint32_t dt_ms = (argc > 3) ? static_cast<uint32_t>(atoi(argv[3])) : 900u;
         int tot_c0 = 0, tot_c1 = 0;
         for (int i = 0; i < n; ++i) {
             float pose[6];
@@ -53,10 +54,18 @@ int main(int argc, char** argv) {
             sentai_geom_step(pose[0], pose[1], pose[2], pose[3], pose[4], pose[5],
                              t_ms, 3, &hc0, &hc1, &vagl, &zs);
             tot_c0 += hc0; tot_c1 += hc1;
-            t_ms += 900;
+            t_ms += dt_ms;
         }
         sentai_geom_stats_t st{};
         sentai_geom_stats(&st);
+        printf("RESPAIRS %u %u\n", sentai_geom_resid_pairs(0), sentai_geom_resid_pairs(1));
+        int cur = 0;
+        for (int guard = 0; guard < 4096; ++guard) {
+            int16_t gn = 0, ge = 0; uint16_t rn = 0, rm = 0, ov = 0, fv = 0;
+            const int cls = sentai_geom_dbg_land_next(&cur, &gn, &ge, &rn, &rm, &ov, &fv);
+            if (cls < 0) break;
+            printf("CELL %d %d %d %u %u %u %u\n", gn, ge, cls, rn, rm, ov, fv);
+        }
         printf("STATS pairs=%u/%u nav=%d lh=%d lf=%d hc0=%d hc1=%d\n", st.pairs_c0, st.pairs_c1, st.nav_cols, st.land_haz, st.land_flat, tot_c0, tot_c1);
     } else if (strcmp(argv[1], "helix") == 0) {
         int32_t n1 = 0, n2 = 0;

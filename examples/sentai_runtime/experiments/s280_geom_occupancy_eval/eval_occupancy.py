@@ -59,7 +59,7 @@ def build_gt(n_views):
     return occ, free, np.array(drone)
 
 def run_replay():
-    subprocess.check_call(['g++', '-O2', '-std=c++17', '-I' + RT, os.path.join(HERE, 'host_geom_replay.cc'), os.path.join(RT, 'sentai_geom.cc'), '-o', BIN, '-lm'])
+    subprocess.check_call(['g++', '-O2', '-std=c++17', '-I' + RT] + os.environ.get('GEOM_DEFS', '').split() + [ os.path.join(HERE, 'host_geom_replay.cc'), os.path.join(RT, 'sentai_geom.cc'), '-o', BIN, '-lm'])
     binp = os.path.join(HERE, 'replay_lowalt.bin')
     if DENSE:
         d = np.load(os.path.join(HERE, 'dense_%s.npz' % DENSE), allow_pickle=True); P = d['pose']; meta = list(range(len(P)))

@@ -1,0 +1,9 @@
+== d1: RESPAIRS 45 40, cells in the observed area 621 (with residual samples 613)
+  0-2 m:  227 cells, occupied 46.7 % | AUC 0.882 | firmware class: recall 39.6 %  false-pos  3.3 %  precision 91.3 % (random map: 46.7 %) | 'flat' cells that are occupied 21.1 %
+  2-4 m:  181 cells, occupied 23.2 % | AUC 0.694 | firmware class: recall 28.6 %  false-pos  7.2 %  precision 54.5 % (random map: 23.2 %) | 'flat' cells that are occupied 14.7 %
+  3-6 m:  152 cells, occupied 27.6 % | AUC 0.802 | firmware class: recall 64.3 %  false-pos 16.4 %  precision 60.0 % (random map: 27.6 %) | 'flat' cells that are occupied 10.8 %
+  6-10 m:   45 cells, occupied 24.4 % | AUC 0.896 | firmware class: recall 72.7 %  false-pos 23.5 %  precision 50.0 % (random map: 24.4 %) | 'flat' cells that are occupied  0.0 %
+== d2: RESPAIRS 98 79, cells in the observed area 751 (with residual samples 751)
+  0-2 m:  337 cells, occupied 23.7 % | AUC 0.895 | firmware class: recall 38.8 %  false-pos  0.8 %  precision 93.9 % (random map: 23.7 %) | 'flat' cells that are occupied 10.3 %
+  2-4 m:  242 cells, occupied 24.4 % | AUC 0.806 | firmware class: recall 44.1 %  false-pos  4.9 %  precision 74.3 % (random map: 24.4 %) | 'flat' cells that are occupied 12.2 %
+  3-6 m:  173 cells, occupied 19.7 % | AUC 0.809 | firmware class: recall 50.0 %  false-pos  7.2 %  precision 63.0 % (random map: 19.7 %) | 'flat' cells that are occupied  7.7 %
