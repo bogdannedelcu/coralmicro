@@ -76,6 +76,37 @@ Mistakes in this step: the first two grabs returned stale frames (sequence numbe
 pipeline was stopped) and then the desktop wallpaper (an alignment target) instead of the pattern,
 because the pattern window never opened (no tkinter).  Check the sequence number and look at the frame.
 
+## 5. Nadir camera scale, from Neon's saved data (no flight)  — scale is roughly right, alignment is not
+
+Read first: Neon already verified camera identity and orientation three ways and calibrated the lenses with
+ChArUco (`~/.gemini/antigravity-cli/brain/0604e200-.../camera_orientation_check.md`,
+`scratch/charuco_cal/charuco_rig_calibration.json`).  Section 4 only repeated that.
+
+`ov_to_scene.py` (SIFT homography, 640x480 cam0 frame -> AirSim bottom Scene image at the same pose, 3 poses):
+
+| pose | inliers | zoom long / short | centre offset | tilt | ground/height per un / per vn at scene FOV 90 |
+|---|---|---|---|---|---|
+| 20 m | 40 | 0.322 / 0.321 | +3, -3 px | -0.6 deg | 0.382 / 0.286 |
+| 12 m | 39 | 0.329 / 0.324 | +3, -2 px | -0.8 deg | 0.390 / 0.288 |
+| 6 m  | 18 | 0.322 / 0.321 | +2, +0 px | -1.0 deg | 0.382 / 0.285 |
+
+- The view is isotropic, centred and upright with the documented rotation.  The constants in `sentai_geom.cc`
+  (0.357 / 0.298, from the "Step 1" fit) are off by about -7 % and +4 %: their ratio is 1.20 where an isotropic
+  lens gives 320/240 = 1.33.  Assumption: scene FOV 90 deg (not recorded in this dataset; the later
+  `lowalt_gt_*.npz` record 90).  Cross-check by motion (`scale_check.py`, the one pair without yaw change):
+  lateral axis 0.281.
+- The "ChArUco + Unreal FOV 115 deg" chain (1.94 / 1.46) is refuted: the monitors do not show a 115 deg view
+  (they show about 34 deg across the short side).
+- `scale_check.py`: on the same clean pair the forward shift is 0.65 of the prediction, a 5 px (of 80)
+  discrepancy that the recorded attitude change (0.7 deg) does not explain -> pose and frame are not
+  simultaneous, or attitude lags.
+- `solve_cam0_step()` ignores pitch/roll changes below 0.08 rad and searches the ground shift only +-7 px
+  around the pose prediction.  1 deg of tilt moves the ground 1.8 px at 80x60, so 4.6 deg is 8.4 px: outside
+  the window.  A person's whole parallax signal at 7.5 m is of the same size.
+- The 7-frame low-altitude set has 1.5 m steps = about 22 px shift at 80x60 and one frame taken while moving
+  (pitch -3.8 deg): not representative of the 20 Hz live loop.  Registration of the 80x60 frames against the
+  AirSim image failed (NCC <= 0.22), so nothing is concluded from them.
+
 ## Next
 1. (done, section 4) With Unreal running: the same check on what Unreal renders to each monitor
    (a marker drawn on the ground in front of the drone), orientation and field of view.
