@@ -81,6 +81,12 @@ TaskHandle_t g_accel_task_handle = nullptr;
 // Camera side: 0 = front, 1 = back.
 volatile int g_camera_side = 0;
 
+// True when at least one camera answered at power-up and streaming is enabled.
+// Without a camera, CameraTask::GetFrame() waits for a frame forever; the
+// HTTP handler runs in the lwIP thread, so one such request stalls every other
+// URI (/log, /command, the page itself).  The camera paths check this first.
+volatile bool g_camera_available = false;
+
 // Per-section log enable flags (set via /command/log_enable|log_disable/<section>).
 volatile bool g_log_camera = true;
 volatile bool g_log_accel  = true;
@@ -330,6 +336,18 @@ void TcpLogTask(void* param) {
 // Binary semaphore given by the SNVS HP RTC alarm ISR.
 static SemaphoreHandle_t g_rtc_alarm_sem = nullptr;
 
+// Heartbeat: blinks the green user LED (GPIO_SNVS_03) at 1 Hz.  Runs at
+// the lowest app priority, so a steady blink also shows the scheduler is
+// alive while the HTTP server is busy.
+static void LedBlinkTask(void*) {
+  bool on = false;
+  while (true) {
+    on = !on;
+    LedSet(Led::kUser, on);
+    vTaskDelay(pdMS_TO_TICKS(500));
+  }
+}
+
 // Task that blocks on the semaphore and handles the alarm action.
 static void RtcAlarmTask(void*) {
   while (true) {
@@ -439,6 +457,10 @@ static HttpServer::Content HandleCommand(const char* uri) {
     printf("[CMD] Camera 2 rails OFF\r\n");
 
   } else if (cmd == "switch_camera") {
+    if (!g_camera_available) {
+      printf("[CMD] switch_camera ignored: no camera detected\r\n");
+      return std::vector<uint8_t>{'N', 'O', ' ', 'C', 'A', 'M'};
+    }
     g_camera_side ^= 1;
     CameraTask::GetSingleton()->SwitchCamera(
         g_camera_side == 0 ? SwitchCameraId::kCameraFront
@@ -644,6 +666,11 @@ HttpServer::Content UriHandler(const char* uri) {
     return std::string(kIndexFileName);
   } else if (StrEndsWith(uri, kCameraStreamUrlPrefix))
   {
+    // No camera: answer at once with an empty body (the page shows a
+    // placeholder and backs off) instead of blocking the HTTP server.
+    if (!g_camera_available) {
+      return std::vector<uint8_t>{};
+    }
     // [start-snippet:jpeg]
     // Note: avoid discarding frames per-request here — `GetFrame` blocks
     // until a new frame is available. Calling `DiscardOldFrames` can cause
@@ -1003,8 +1030,19 @@ void Main() {
   // Turn on Status LED to show the board is on.
   LedSet(Led::kStatus, true);
 
-  CameraTask::GetSingleton()->SetPower(true);
-  CameraTask::GetSingleton()->Enable(CameraMode::kStreaming);
+  // SetPower(true) returns false when no camera answers on LPI2C1 / LPI2C6.
+  // Then the cameras are powered back down and the rest of the example
+  // (accelerometer, microphone, PMIC, HTTP log) runs without them.
+  if (CameraTask::GetSingleton()->SetPower(true) &&
+      CameraTask::GetSingleton()->Enable(CameraMode::kStreaming)) {
+    g_camera_available = true;
+    printf("[camera] streaming enabled (detected mask 0x%x)\r\n",
+           CameraTask::GetSingleton()->DetectedMask());
+  } else {
+    CameraTask::GetSingleton()->SetPower(false);
+    printf("[camera] no camera detected -- streaming disabled, "
+           "the rest of the example keeps running\r\n");
+  }
 
   // Register callback for the user button.
   GpioConfigureInterrupt(
@@ -1065,6 +1103,10 @@ void Main() {
     printf("Serving on---: http://%s\r\n", usb_ip.c_str());
   }
 #endif  // defined(CAMERA_STREAMING_HTTP_ETHERNET)
+
+  // Blink the user LED (heartbeat).
+  xTaskCreate(LedBlinkTask, "led_blink", configMINIMAL_STACK_SIZE,
+              nullptr, 1, nullptr);
 
   // Start RTC hardware alarm handler task.
   xTaskCreate(RtcAlarmTask, "rtc_alarm_task", configMINIMAL_STACK_SIZE * 4,

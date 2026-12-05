@@ -25,24 +25,33 @@
             return new Promise((resolve) => setTimeout(resolve, micro));
         }
 
+        // One frame request at a time: the next one starts only after the
+        // previous answer arrived, so camera requests can never pile up and
+        // starve /log and /command.  An empty answer means the board has no
+        // camera; show that and retry slowly.
         async function updateImage() {
-            const imgReader = new FileReader();
+            const imgElt = document.getElementById("coral-micro-camera-image");
             while (1) {
-                fetch(imgUrl)
-                    .then((resp) => { return resp.blob(); })
-                    .then((imageBlob) => {
-                        imgReader.readAsDataURL(imageBlob);
-                        imgReader.onloadend = () => {
-                            let imgElt = document.getElementById("coral-micro-camera-image");
-                            imgElt.src = imgReader.result;
-                            imgElt.width = document.getElementById("image-width").value;
-                            imgElt.height = document.getElementById("image-height").value;
-                        };
-                    })
-                    .catch((reason) => {
-                        console.error("Error while fetching image: " + reason.toString());
-                    });
-                await sleep(100);
+                let delayMs = 100;
+                try {
+                    const resp = await fetch(imgUrl);
+                    const imageBlob = await resp.blob();
+                    if (!resp.ok || imageBlob.size === 0) {
+                        imgElt.removeAttribute("src");
+                        imgElt.alt = "No camera detected on the board";
+                        delayMs = 2000;
+                    } else {
+                        const oldUrl = imgElt.src;
+                        imgElt.src = URL.createObjectURL(imageBlob);
+                        if (oldUrl.startsWith("blob:")) URL.revokeObjectURL(oldUrl);
+                        imgElt.width = document.getElementById("image-width").value;
+                        imgElt.height = document.getElementById("image-height").value;
+                    }
+                } catch (reason) {
+                    console.error("Error while fetching image: " + reason.toString());
+                    delayMs = 1000;
+                }
+                await sleep(delayMs);
             }
         }
 
@@ -369,8 +378,7 @@
             <audio id="cmd-audio" controls></audio>
         </div>
         <img id="coral-micro-camera-image"
-             src="https://picsum.photos/200/300"
-             alt="Image cannot be displayed">
+             alt="Waiting for the camera...">
     </div>
 
     <!-- Log panel (right) -->
