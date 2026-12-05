@@ -1,0 +1,6 @@
+board cells 703 (obstacle 150, flat 553); inside the truth area 644
+  0-2 m: classified cells  312, truly occupied 19.6 % (= precision of a random map) | obstacle cells  41: precision  92.7 % | recall  62.3 % | false-pos  1.2 % | flat cells 271, of which occupied  8.5 %
+  2-4 m: classified cells  224, truly occupied 24.1 % (= precision of a random map) | obstacle cells  41: precision  82.9 % | recall  63.0 % | false-pos  4.1 % | flat cells 183, of which occupied 10.9 %
+  0-3 m: classified cells  450, truly occupied 22.0 % (= precision of a random map) | obstacle cells  66: precision  93.9 % | recall  62.6 % | false-pos  1.1 % | flat cells 384, of which occupied  9.6 %
+  3-6 m: classified cells  163, truly occupied 20.2 % (= precision of a random map) | obstacle cells  34: precision  64.7 % | recall  66.7 % | false-pos  9.2 % | flat cells 129, of which occupied  8.5 %
+  6-10 m: classified cells   31, truly occupied 12.9 % (= precision of a random map) | obstacle cells  21: precision   9.5 % | recall  50.0 % | false-pos 70.4 % | flat cells  10, of which occupied 20.0 %

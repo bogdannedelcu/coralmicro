@@ -1576,6 +1576,10 @@ void land_res_add(int16_t gn, int16_t ge, uint32_t q4, float z_surf_m) {
     const int after = land_class(*c);
     if (after == before) return;
     c->zsurf_dm = clamp_i16(static_cast<int>(roundf(z_surf_m * 10.0f)), -200, 600);
+    if (after == 1 && c->z1_dm < -30000) {          // height unknown from the residual alone: nominal 1.5 m column
+        c->z0_dm = c->zsurf_dm;
+        c->z1_dm = static_cast<int16_t>(c->zsurf_dm + 15);
+    }
     c->haz_sent = 0; c->flt_sent = 0;
     chunk_sync_micro_cell(*c);
 }

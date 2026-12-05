@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TAG = sys.argv[1] if len(sys.argv) > 1 else "run"
 ALT = float(sys.argv[2]) if len(sys.argv) > 2 else 7.5
 PATTERN = sys.argv[3] if len(sys.argv) > 3 else "square"
+GEOM = len(sys.argv) > 4 and sys.argv[4] == "geom"   # also run the on-board GeomTask and dump its 0.5 m cells
 SPEED = 0.5                                   # m/s carrot speed
 PYC = "/home/bogdan/work/unreal/Colosseum/PythonClient"
 VPY = "/home/bogdan/.colosseum_venv/bin/python"
@@ -121,7 +122,7 @@ def main():
     r = SR.SentaiREPL()
     gt_path = f"{HERE}/dense_{TAG}_gtpoll.jsonl"
     poll = subprocess.Popen([VPY, "-c", GT_POLL, gt_path], env=env())
-    stop_evt = threading.Event(); log = []
+    stop_evt = threading.Event(); landed = threading.Event(); log = []
     recs = []
     try:
         for line in BOARD_INIT:
@@ -130,19 +131,28 @@ def main():
                 if any(s in l for s in ("INIT45", "PIPE_OK", "Traceback", "Error")):
                     print("  [58eb]", l.strip(), flush=True)
         r.run(BOARD_CAP, wait=2.0)
+        if GEOM:
+            print("  [58eb geom]", r.run("print(sentai.version()); sentai.geom.stop(); sentai.geom.clear(); print('GEOM_START', sentai.geom.start(3))", wait=3.0).strip().splitlines()[-2:], flush=True)
         print("  [58eb pose]", r.run("print(sentai.link.pose()[:13])", wait=2.0).strip().splitlines()[-1], flush=True)
 
-        px4.fly_to(-2.0, -5.0, 10.0, yaw_deg=0.0, hold_s=0.4)
-        if PATTERN == "zebra":      # plaza with people (x > -8) and the zebra crossing south of it (x -8 .. -14)
-            x0, y0 = -3.0, -6.0
-            px4.fly_to(x0, y0, ALT, yaw_deg=0.0, hold_s=0.8)
-            pts = [(-8.0, y0, ALT), (-13.0, y0, ALT), (-13.0, y0 + 2.5, ALT), (-8.0, y0 + 2.5, ALT), (x0, y0 + 2.5, ALT), (x0, y0, ALT)]
-        else:
-            px4.fly_to(-2.0, -5.0, ALT, yaw_deg=0.0, hold_s=0.8)
-            x0, y0 = -2.0, -5.0
-            pts = [(x0 - 4.0, y0, ALT), (x0 - 4.0, y0 + 4.0, ALT), (x0, y0 + 4.0, ALT), (x0, y0, ALT),
-                   (x0, y0, ALT + 5.0), (x0, y0, ALT - 2.5), (x0, y0, ALT)]
-        fl = threading.Thread(target=carrot, args=(px4, pts, ALT, 0.0, stop_evt, log)); fl.start()
+        def flight():                       # whole flight in one thread so that recording covers all of it
+            px4.fly_to(-2.0, -5.0, 10.0, yaw_deg=0.0, hold_s=0.4)
+            log.append((time.time(), "takeoff_done", -1, -2.0, -5.0, 10.0)); snap(90)
+            if PATTERN == "zebra":      # plaza with people (x > -8) and the zebra crossing south of it (x -8 .. -14)
+                x0, y0 = -3.0, -6.0
+                px4.fly_to(x0, y0, ALT, yaw_deg=0.0, hold_s=0.8)
+                pts = [(-8.0, y0, ALT), (-13.0, y0, ALT), (-13.0, y0 + 2.5, ALT), (-8.0, y0 + 2.5, ALT), (x0, y0 + 2.5, ALT), (x0, y0, ALT)]
+            else:
+                px4.fly_to(-2.0, -5.0, ALT, yaw_deg=0.0, hold_s=0.8)
+                x0, y0 = -2.0, -5.0
+                pts = [(x0 - 4.0, y0, ALT), (x0 - 4.0, y0 + 4.0, ALT), (x0, y0 + 4.0, ALT), (x0, y0, ALT),
+                       (x0, y0, ALT + 5.0), (x0, y0, ALT - 2.5), (x0, y0, ALT)]
+            carrot(px4, pts, ALT, 0.0, stop_evt, log)
+            px4.fly_to(0.0, -6.0, 8.0, yaw_deg=0.0, hold_s=0.5)
+            log.append((time.time(), "pre_land", -1, 0.0, -6.0, 8.0)); snap(91)
+            px4.land()
+            landed.set()
+        fl = threading.Thread(target=flight); fl.start()
 
         r.ser.reset_input_buffer()
         r.ser.write(b"_cap(100000)\r\n")
@@ -164,12 +174,27 @@ def main():
                     p = recs[-1][2]
                     print(f"  samples={len(recs)} board x={p[1]:.2f} y={p[2]:.2f} agl={p[12]:.2f} pitch={math.degrees(p[8]):+.1f}", flush=True)
         r.ser.write(b"\x03"); time.sleep(0.3)
+        if GEOM:
+            r.ser.reset_input_buffer()
+            st = r.run("print('GEOM_STATUS', sentai.geom.status()); print('GEOM_STATS', sentai.geom.stats()); sentai.geom.stop()", wait=3.0)
+            cells = []
+            for _ in range(80):                  # bounded: 80 x 64 cells > table capacity
+                out = r.run("_h,_f=sentai.geom.pop_land(64,64); print('LAND|'+';'.join('%d,%d' % (c[0],c[1]) for c in _h)+'|'+';'.join('%d,%d' % (c[0],c[1]) for c in _f))", wait=2.0)
+                ln = [l for l in out.splitlines() if l.startswith("LAND|")]
+                if not ln: break
+                h, f = ln[-1].strip().split("|")[1:3]
+                if not h and not f: break
+                cells += [(int(a), int(b), 1) for a, b in (c.split(",") for c in h.split(";") if c)]
+                cells += [(int(a), int(b), 2) for a, b in (c.split(",") for c in f.split(";") if c)]
+            np.save(f"{HERE}/dense_{TAG}_board_cells.npy", np.array(cells, dtype=np.int32).reshape(-1, 3))
+            print("  [58eb]", [l.strip() for l in st.splitlines() if "GEOM_" in l], "board cells:", len(cells), flush=True)
     finally:
         stop_evt.set()
         poll.terminate()
         try:
-            px4.fly_to(0.0, -6.0, 8.0, yaw_deg=0.0, hold_s=0.5)
-            px4.land()
+            if not landed.is_set():             # the flight thread did not finish: bring the drone down here
+                px4.fly_to(0.0, -6.0, 8.0, yaw_deg=0.0, hold_s=0.5)
+                px4.land()
         finally:
             try: r.reset_board()
             finally: r.close()
