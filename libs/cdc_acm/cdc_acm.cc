@@ -138,6 +138,7 @@ bool CdcAcm::Transmit(const uint8_t* buffer, const size_t length) {
 
   std::memcpy(tx_buffer_, buffer, length);
   tx_in_flight_ = true;
+  xSemaphoreTake(tx_semaphore_, 0);  // drop a stale completion token
   status = USB_DeviceCdcAcmSend(class_handle_, bulk_in_ep_, tx_buffer_, length);
 
   if (status != kStatus_USB_Success) {
