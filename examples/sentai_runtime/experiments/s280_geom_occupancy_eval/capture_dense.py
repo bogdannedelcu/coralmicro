@@ -24,6 +24,7 @@ from usb_debug_3d_xray import MavPX4          # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 TAG = sys.argv[1] if len(sys.argv) > 1 else "run"
 ALT = float(sys.argv[2]) if len(sys.argv) > 2 else 7.5
+PATTERN = sys.argv[3] if len(sys.argv) > 3 else "square"
 SPEED = 0.5                                   # m/s carrot speed
 PYC = "/home/bogdan/work/unreal/Colosseum/PythonClient"
 VPY = "/home/bogdan/.colosseum_venv/bin/python"
@@ -132,10 +133,15 @@ def main():
         print("  [58eb pose]", r.run("print(sentai.link.pose()[:13])", wait=2.0).strip().splitlines()[-1], flush=True)
 
         px4.fly_to(-2.0, -5.0, 10.0, yaw_deg=0.0, hold_s=0.4)
-        px4.fly_to(-2.0, -5.0, ALT, yaw_deg=0.0, hold_s=0.8)
-        x0, y0 = -2.0, -5.0
-        pts = [(x0 - 4.0, y0, ALT), (x0 - 4.0, y0 + 4.0, ALT), (x0, y0 + 4.0, ALT), (x0, y0, ALT),
-               (x0, y0, ALT + 5.0), (x0, y0, ALT - 2.5), (x0, y0, ALT)]
+        if PATTERN == "zebra":      # plaza with people (x > -8) and the zebra crossing south of it (x -8 .. -14)
+            x0, y0 = -3.0, -6.0
+            px4.fly_to(x0, y0, ALT, yaw_deg=0.0, hold_s=0.8)
+            pts = [(-8.0, y0, ALT), (-13.0, y0, ALT), (-13.0, y0 + 2.5, ALT), (-8.0, y0 + 2.5, ALT), (x0, y0 + 2.5, ALT), (x0, y0, ALT)]
+        else:
+            px4.fly_to(-2.0, -5.0, ALT, yaw_deg=0.0, hold_s=0.8)
+            x0, y0 = -2.0, -5.0
+            pts = [(x0 - 4.0, y0, ALT), (x0 - 4.0, y0 + 4.0, ALT), (x0, y0 + 4.0, ALT), (x0, y0, ALT),
+                   (x0, y0, ALT + 5.0), (x0, y0, ALT - 2.5), (x0, y0, ALT)]
         fl = threading.Thread(target=carrot, args=(px4, pts, ALT, 0.0, stop_evt, log)); fl.start()
 
         r.ser.reset_input_buffer()

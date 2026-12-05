@@ -194,6 +194,34 @@ Cell-level AUC: 0.865 within 2 m of the path, 0.61 at 2-4 m.  Limits, stated pla
 - at 2-4 m the tops of people are seen obliquely and land in the wrong cell; placing them needs the height
   from the size of the parallax, which the prototype does not estimate yet.
 
+## 9. Second capture (plaza + road with zebra crossing) and a check of what the monitors show
+
+`capture_dense.py d2 7.5 zebra`: 127 samples, 6 truth snapshots, path from the plaza (x -3) to the road (x -13).
+Cell scores at recall 46 % (`proto_residual_map.py d2`, `proto_height_map.py d2`, picture `proto_vs_gt_d2.png`):
+
+| score | plaza precision | plaza false-pos | road + zebra false-pos (246 free cells) |
+|---|---|---|---|
+| motion residual, accumulated | 87 % | 4.6 % | 5.3 % |
+| texture of one frame | 78 % | 9.2 % | 6.5 % |
+| height from parallax (plane sweep) | 69 % | 13.9 % | 6.8 % |
+
+AUC within 2 m of the path: motion 0.865, texture 0.763, plane sweep 0.783.  At 2-4 m: 0.63 / 0.81 / 0.67.
+The zebra crossing is not reported as an obstacle by any of them at 80x60.  The plain residual is the
+candidate to port; the plane sweep as written is worse and its height (median error 0.46-0.55 m) is only
+useful for placing a cell.  The 2-4 m band is still the weak point.
+
+Rig facts measured after the user noticed that the AirSim picture does not look like the monitor:
+- The monitor does NOT show the AirSim `Scene` image.  It shows its central part enlarged 3.2x (template match
+  NCC 0.79, centre on centre): horizontal tan half-FOV 0.49, vertical 0.87, against 1.57 / 2.79 for the
+  1080x1920 API image at `FOV_Degrees` 115.  3.2 is (16/9)^2.  The board therefore sees about 85 % of the
+  monitor width and 63 % of its height.  The camera model in `sentai_geom.cc` is not affected (it was
+  measured end to end, pose against image shift), but "FOV 115 reproduces the lens" only holds through this
+  crop, and AirSim pictures must not be used to judge what the board sees.
+- The AirSim depth image is 256x144 (no `CaptureSettings` for depth) with the same 115 deg across its width
+  (edge match against the colour image on 8 snapshots: best scale 4.25 = 4.22 expected, FOV 90 gives 0).
+  The truth grid built from it is therefore correctly scaled; it reaches +-11.8 m sideways but only +-6.7 m
+  forward at 7.5 m.
+
 ## Next
 1. (done, section 4) With Unreal running: the same check on what Unreal renders to each monitor
    (a marker drawn on the ground in front of the drone), orientation and field of view.
