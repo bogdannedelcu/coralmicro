@@ -175,6 +175,25 @@ Conclusion: keep 80x60, replace the pose-driven patch matcher of the 0.5 m layer
 estimated from the two images (pose + tilt as the initial guess, sub-pixel, with rotation and scale),
 (2) a dense residual score, (3) evidence accumulated per cell over many pairs instead of one-shot decisions.
 
+## 8. Prototype of the replacement for the 0.5 m layer (host only)
+
+`proto_residual_map.py d1`: 185 cam0 pairs 0.6-1.6 m apart; ground registered from the images (pose + tilt as
+first guess, phase correlation on top: median correction 0.86 px, 90th percentile 2.2 px); dense residual;
+every pixel projected to its 0.5 m cell with the pinhole model; evidence averaged per cell.
+
+| same recall 46 %, 0-3 m from the path | precision | false-pos |
+|---|---|---|
+| firmware map, camera models fixed (section 6) | 54 % | 27 % |
+| prototype | 81 % | 7 % |
+| random map | 42 % | 34 % |
+
+Cell-level AUC: 0.865 within 2 m of the path, 0.61 at 2-4 m.  Limits, stated plainly:
+- a one-frame texture score reaches 0.852 / 0.60 on the same cells: on this smooth plaza "textured" and
+  "obstacle" are almost the same thing, so this scene cannot show what the second frame adds.  A scene with
+  flat texture (zebra crossing, shadows, manhole covers) is needed for that.
+- at 2-4 m the tops of people are seen obliquely and land in the wrong cell; placing them needs the height
+  from the size of the parallax, which the prototype does not estimate yet.
+
 ## Next
 1. (done, section 4) With Unreal running: the same check on what Unreal renders to each monitor
    (a marker drawn on the ground in front of the drone), orientation and field of view.
