@@ -98,7 +98,14 @@ def carrot(px4, pts, alt, yaw_deg, stop_evt, log):
     x, y = st["x"], st["y"]
     for _ in range(12):
         px4.sp_ned(x, y, z_tgt, yaw); time.sleep(0.05)
-    px4.cmd_long(176, 1, 6, 0)                 # OFFBOARD
+    ok = False
+    for attempt in range(6):                    # the mode command travels over the radio and can be lost
+        px4.cmd_long(176, 1, 6, 0)             # OFFBOARD
+        for _ in range(15):
+            px4.sp_ned(x, y, z_tgt, yaw); time.sleep(0.08)
+        if RS.get_state()["telem"].get("mode") == "OFFBOARD": ok = True; break
+    print("  [carrot] OFFBOARD", "engaged" if ok else "NOT engaged -> pattern skipped", flush=True)
+    if not ok: return
     for k, (tx, ty, talt) in enumerate(pts):
         zt = (st["z"] + st["alt_rel"]) - talt
         d = math.hypot(tx - x, ty - y); dz = zt - z_tgt
@@ -117,9 +124,21 @@ def carrot(px4, pts, alt, yaw_deg, stop_evt, log):
     px4.cmd_long(176, 1, 4, 3)                 # AUTO.LOITER
 
 
+def save(recs, log):
+    if not recs: return
+    np.savez_compressed(f"{HERE}/dense_{TAG}.npz",
+                        t_host=np.array([x[0] for x in recs]), t_board=np.array([x[1] for x in recs]),
+                        pose=np.array([x[2] for x in recs], np.float32),
+                        seq0=np.array([x[3] for x in recs]), seq1=np.array([x[4] for x in recs]),
+                        c0=np.stack([x[5] for x in recs]), c1=np.stack([x[6] for x in recs]),
+                        legs=json.dumps(log))
+
+
 def main():
     px4 = MavPX4()
-    r = SR.SentaiREPL()
+    import glob
+    ports = glob.glob('/dev/serial/by-id/*SentAI*')
+    r = SR.SentaiREPL(ports[0]) if ports else SR.SentaiREPL()
     gt_path = f"{HERE}/dense_{TAG}_gtpoll.jsonl"
     poll = subprocess.Popen([VPY, "-c", GT_POLL, gt_path], env=env())
     stop_evt = threading.Event(); landed = threading.Event(); log = []
@@ -190,6 +209,7 @@ def main():
             print("  [58eb]", [l.strip() for l in st.splitlines() if "GEOM_" in l], "board cells:", len(cells), flush=True)
     finally:
         stop_evt.set()
+        save(recs, log)                         # first: keep what was recorded, whatever happens next
         poll.terminate()
         try:
             if not landed.is_set():             # the flight thread did not finish: bring the drone down here
@@ -198,13 +218,6 @@ def main():
         finally:
             try: r.reset_board()
             finally: r.close()
-    if recs:
-        np.savez_compressed(f"{HERE}/dense_{TAG}.npz",
-                            t_host=np.array([x[0] for x in recs]), t_board=np.array([x[1] for x in recs]),
-                            pose=np.array([x[2] for x in recs], np.float32),
-                            seq0=np.array([x[3] for x in recs]), seq1=np.array([x[4] for x in recs]),
-                            c0=np.stack([x[5] for x in recs]), c1=np.stack([x[6] for x in recs]),
-                            legs=json.dumps(log))
     print(f"SAVED dense_{TAG}.npz samples={len(recs)}", flush=True)
 
 
