@@ -248,6 +248,9 @@ bool InitDirect() {
 
   if (status != kStatus_Success) {
     printf("[SDCard] Init: FAILED - SD_Init returned error %ld\r\n", (long)status);
+    // SD_Init() leaves the host initialised on failure; undo it so a retry
+    // does not run SDMMCHOST_Init() a second time on the same host.
+    SD_HostDeinit(&s_sdCard);
     return false;
   }
 
