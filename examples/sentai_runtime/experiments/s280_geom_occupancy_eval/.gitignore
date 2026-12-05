@@ -1,3 +1,5 @@
+dense_*_gt_[0-9]*.npz
+*.log
 host_geom_replay
-replay_lowalt.bin
-__pycache__/
+replay_*.bin
+preflight_*.png

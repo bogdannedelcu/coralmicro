@@ -107,6 +107,46 @@ ChArUco (`~/.gemini/antigravity-cli/brain/0604e200-.../camera_orientation_check.
   (pitch -3.8 deg): not representative of the 20 Hz live loop.  Registration of the 80x60 frames against the
   AirSim image failed (NCC <= 0.22), so nothing is concluded from them.
 
+## 6. Root cause found: the rig's field of view changed under the firmware  (dense capture d1, 2026-12-05 evening)
+
+`capture_dense.py d1 7.5` (debug mission, board on USB REPL, PX4 commanded through the radio router because
+PX4's USB belongs to Unreal HIL; pre-flight PASS with 3250 active pedestrians): 151 samples of board pose
+(`sentai.link.pose()`), cam0 + cam1 80x60 frames, AirSim kinematics at 30 Hz and 7 depth snapshots.
+Slow 0.5 m/s square at 7.5 m plus a climb to 12.5 m and a descent to 5 m.  Landed, disarmed.
+
+`dense_analyze.py dense_d1.npz` (image shift by phase correlation vs board pose, 269 pairs with 6-20 px shift):
+
+| quantity | measured | firmware constant | real lens (ChArUco) |
+|---|---|---|---|
+| px of ground shift per (forward move / height), 80 px axis | 70 +- 2 | 112.1 | 71.3 |
+| px per (right move / height), 60 px axis | 70 +- 2 | 100.5 | 71.3 |
+| cross terms | < 1.5 | 1.4 / -5.8 | 0 |
+| px per rad of pitch / roll change | about 70-95 | ignored below 0.08 rad | 71 |
+| image lags the pose by | about 0.25 s (best fit) | 0 | - |
+
+Cause: every saved AirSim file up to 16:44 records camera FOV 89.9 deg, every file from 17:18 on records
+115 deg (`paris_hil_settings.json`, changed at 17:12).  The monitors follow that setting.  Both camera models in
+`sentai_geom.cc` were fitted and validated at 90 deg (Step 1 at 09:32, X-ray check at 14:18), and the whole C++
+engine (builds 1881-1892, from 17:54) flew at 115 deg: predicted ground motion 1.6x / 1.43x too large.  With the
+ground search limited to +-7 px and heights derived from the predicted baseline this explains the "two ground
+levels" (the plaza looked sunk by half the flight height) and the misplaced boxes.  115 deg is the right rig
+setting: it reproduces the real lens to 2 %.
+
+Fix in `sentai_geom.cc` (host-compiled, not flashed): cam0 constants from the ChArUco focal length; cam1
+affine rescaled by tan(57.5)/tan(44.95) = 1.5723 (rig-specific).  Score on d1 (`DENSE=d1 eval_occupancy.py`,
+0-3 m from the flight path, exact 0.5 m cells):
+
+| | recall | false-pos | precision | random map: recall / precision |
+|---|---|---|---|---|
+| as flown (build 1892 constants) | 41.0 % | 33.2 % | 46.3 % | 36.9 % / 41.7 % |
+| cam0 fixed | 48.2 % | 31.7 % | 51.5 % | 37.9 % / 40.5 % |
+| cam0 + cam1 fixed | 46.0 % | 27.1 % | 54.2 % | 35.9 % / 42.3 % |
+
+First result clearly above chance, still far from usable.  Open: only 15 of 150 frame pairs pass the gates
+of `sentai_geom_step()`; tilt is not compensated for cam0; pose is 0.25 s ahead of the image; beyond 3 m the
+map is still at chance.  The pre-flight check must also assert FOV 115.
+Note: `launch_paris_hil.sh` needs `MAP=/Game/Demo/Maps/Paris_Demo` (the default map has no pedestrian slots).
+
 ## Next
 1. (done, section 4) With Unreal running: the same check on what Unreal renders to each monitor
    (a marker drawn on the ground in front of the drone), orientation and field of view.

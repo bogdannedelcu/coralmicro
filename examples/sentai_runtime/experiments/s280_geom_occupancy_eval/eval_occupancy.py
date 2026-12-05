@@ -21,6 +21,7 @@ RT = os.path.join(HERE, '..', '..')
 GT_DIR = sys.argv[1] if len(sys.argv) > 1 else '/home/bogdan/.gemini/antigravity-cli/brain/0604e200-2e09-466f-ab1a-3658f4af778c/scratch'
 BIN = os.path.join(HERE, 'host_geom_replay')
 CELL = 0.5
+DENSE = os.environ.get('DENSE')          # e.g. DENSE=d1 -> dense_d1.npz + dense_d1_gt_<k>.npz in this folder
 H_OBST, H_FREE = 0.45, 0.25      # GT: a cell is occupied if it holds points above 0.45 m, free if all below 0.25 m
 
 def q2R(q):
@@ -42,9 +43,11 @@ def build_gt(n_views):
     of the plaza look occupied.  Heights are relative to each view's own ground level = median height of
     the view (the plaza is at about -0.27 m, not 0; ground is the majority of every nadir view)."""
     cells = {}; drone = []
-    for i in range(n_views):
-        g = np.load(os.path.join(GT_DIR, 'lowalt_gt_w%d.npz' % i)); drone.append(g['gt_pos'][:2])
-        n, e, h = depth_points(g['bot_dep'], g['bot_pos'], g['bot_q'], g['bot_fov'][0])
+    import glob
+    files = sorted(glob.glob(os.path.join(HERE, 'dense_%s_gt_[0-9]*.npz' % DENSE))) if DENSE else [os.path.join(GT_DIR, 'lowalt_gt_w%d.npz' % i) for i in range(n_views)]
+    for fn in files:
+        g = np.load(fn); drone.append(np.asarray(g['gt_pos'], float)[:2])
+        n, e, h = depth_points(g['bot_dep'], np.asarray(g['bot_pos'], float), g['bot_q'], np.ravel(g['bot_fov'])[0])
         h = h - float(np.median(h))
         for a, b, hh in zip(np.floor(n / CELL).astype(int), np.floor(e / CELL).astype(int), h):
             c = cells.setdefault((int(a), int(b)), [0, 0, -9.0]); c[0] += 1; c[1] += hh >= H_OBST; c[2] = max(c[2], hh)
@@ -57,9 +60,17 @@ def build_gt(n_views):
 
 def run_replay():
     subprocess.check_call(['g++', '-O2', '-std=c++17', '-I' + RT, os.path.join(HERE, 'host_geom_replay.cc'), os.path.join(RT, 'sentai_geom.cc'), '-o', BIN, '-lm'])
-    d = np.load(os.path.join(HERE, 'lowalt_crowd_7m_dataset.npz'), allow_pickle=True); meta = json.loads(str(d['meta']))
     binp = os.path.join(HERE, 'replay_lowalt.bin')
-    with open(binp, 'wb') as f:
+    if DENSE:
+        d = np.load(os.path.join(HERE, 'dense_%s.npz' % DENSE), allow_pickle=True); P = d['pose']; meta = list(range(len(P)))
+        with open(binp, 'wb') as f:
+            f.write(struct.pack('<i', len(P)))
+            for i in meta:      # board pose tuple: valid,x,y,z,vx,vy,vz,roll,pitch,yaw,rel_alt,amsl,agl
+                f.write(struct.pack('<6f', P[i, 12], P[i, 1], P[i, 2], P[i, 9], P[i, 8], P[i, 7]))
+                f.write(d['c0'][i].astype(np.uint8).tobytes()); f.write(d['c1'][i].astype(np.uint8).tobytes())
+    else:
+      d = np.load(os.path.join(HERE, 'lowalt_crowd_7m_dataset.npz'), allow_pickle=True); meta = json.loads(str(d['meta']))
+      with open(binp, 'wb') as f:
         f.write(struct.pack('<i', len(meta)))
         for i, m in enumerate(meta):
             t = m['telem']

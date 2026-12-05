@@ -31,30 +31,36 @@ constexpr float kPi = 3.14159265f;
 constexpr float kTwoPi = 6.28318530f;
 constexpr float kC45 = 0.70710678f;
 
-// ChArUco-calibrated (0.33 px) cam1 (-45 deg) ray affine & inverse on 80x60 pure-Y
-constexpr float C1_A00 =  0.01840f;
-constexpr float C1_A01 =  0.28379f;
-constexpr float C1_B0  =  0.00211f;
-constexpr float C1_A10 = -0.38277f;
-constexpr float C1_A11 =  0.01422f;
-constexpr float C1_B1  = -0.01122f;
-constexpr float C1_I00 =  0.13059f;
-constexpr float C1_I01 = -2.60616f;
-constexpr float C1_I10 =  3.51513f;
-constexpr float C1_I11 =  0.16897f;
+// cam1 (-45 deg) ray affine & inverse on 80x60 pure-Y.  Calibrated on the HIL rig while it rendered at
+// FOV 90 deg (validated to 0.6 px there); EXP-s280 rescaled it by tan(57.5)/tan(44.95) = 1.5723 for the
+// rig's current FOV 115 deg.  Rig-specific (about 6 % wider than the bare lens): re-fit before real flight.
+constexpr float C1_A00 =   0.02893f;
+constexpr float C1_A01 =   0.44620f;
+constexpr float C1_B0  =   0.00332f;
+constexpr float C1_A10 = -0.60183f;
+constexpr float C1_A11 =   0.02236f;
+constexpr float C1_B1  = -0.01764f;
+constexpr float C1_I00 =   0.08306f;
+constexpr float C1_I01 = -1.65755f;
+constexpr float C1_I10 =   2.23566f;
+constexpr float C1_I11 =   0.10747f;
 
-// Step-1 calibrated cam0 (-90 deg nadir) affine & inverse on 80x60 pure-Y
-constexpr float C0_F0 = -0.3566f;
-constexpr float C0_F1 =  0.0037f;
-constexpr float C0_FB =  0.0124f;
-constexpr float C0_R0 = -0.0207f;
-constexpr float C0_R1 = -0.2983f;
-constexpr float C0_RB =  0.0158f;
+// cam0 (-90 deg nadir) pinhole model on the 80x60 frame, from the ChArUco lens calibration
+// (f = 570.7 px at 640x480 -> tan half-FOV 0.5607 along u, 0.4205 along v; -u = forward, -v = right).
+// EXP-s280: the earlier "Step-1" fit (0.3566 / 0.2983) was made with the HIL rig rendering at
+// FOV 90 deg; since the rig renders at 115 deg (the value that reproduces the real lens) the measured
+// ground motion is 70 px per unit of (move / height) on both axes, i.e. 0.571 / 0.429.
+constexpr float C0_F0 = -0.5607f;
+constexpr float C0_F1 =  0.0f;
+constexpr float C0_FB =  0.0f;
+constexpr float C0_R0 =  0.0f;
+constexpr float C0_R1 = -0.4205f;
+constexpr float C0_RB =  0.0f;
 
-constexpr float C0_TX_F =  2.8022f;
-constexpr float C0_TX_R =  0.0348f;
-constexpr float C0_TY_F = -0.1945f;
-constexpr float C0_TY_R =  3.3499f;
+constexpr float C0_TX_F =  1.7835f;
+constexpr float C0_TX_R =  0.0f;
+constexpr float C0_TY_F =  0.0f;
+constexpr float C0_TY_R =  2.3781f;
 
 inline float clampf(float v, float lo, float hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
