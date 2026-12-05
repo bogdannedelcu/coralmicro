@@ -53,10 +53,32 @@ not verified by eye cell by cell).  All three gave "map ≈ random" and "flat ce
   best transform at every waypoint.  So: a suspicion from looking, no measurement.
 - No timestamps: GeomTask pairs "latest PX4 pose" with "latest frame".
 
+## 4. Rig check: which camera sees which monitor, and how  ✅ matches `camera_setup.json`
+
+`pattern_F_2160x1920.png` shown as a spanned wallpaper (black F on white on the left monitor HDMI-3,
+white F on black on the right monitor DP-2), both streams read with `grab_streams.py` through
+`sentai.flow.gray_snap(cam, 1)` = `sentai_prep_copy_cam_gray()`, build 1890, sequence numbers advancing.
+Result in `view_rig_F_both.png` (`rig_F_cam{0,1}.npy`):
+
+| stream | sees | monitor top appears at | monitor right appears at | mirrored |
+|---|---|---|---|---|
+| cam 0 | left monitor (HDMI-3) | image left | image top | no |
+| cam 1 | right monitor (DP-2) | image right | image bottom | no |
+
+This is what `camera_setup.json` documents (cam0 = nadir monitor, left edge = drone forward, top = drone
+right; cam1 = front-45 monitor, right edge = far / up).  **The "streams swapped" suspicion of section 3
+is refuted at the camera-to-monitor level**, and so is a 90 deg error in the camera mounting model.
+cam0 covers about 69 % of the monitor's long side and 86 % of its short side.
+Not checked (Unreal was not running): which view Unreal puts on which monitor, in which orientation and
+with which field of view.
+
+Mistakes in this step: the first two grabs returned stale frames (sequence number not advancing, the
+pipeline was stopped) and then the desktop wallpaper (an alignment target) instead of the pattern,
+because the pattern window never opened (no tkinter).  Check the sequence number and look at the frame.
+
 ## Next
-1. On the rig, with the drone on the ground: one solid test image per monitor (different on each),
-   read both streams through `sentai_prep_copy_cam_gray` → which camera id sees which monitor, in which
-   orientation.  Settles the label question in minutes.
+1. (done, section 4) With Unreal running: the same check on what Unreal renders to each monitor
+   (a marker drawn on the ground in front of the drone), orientation and field of view.
 2. A capture with 100+ frames, each with the pose that belongs to it and the AirSim depth, including a
    pure translation at constant height (checks scale and axis of the nadir model).
 3. Pose-to-frame latency on the rig; PX4 vs AirSim yaw.
