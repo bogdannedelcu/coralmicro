@@ -86,6 +86,26 @@ int sentai_relief_get_stats(sentai_relief_stats_t* out);
 // Optional microsecond clock (wrapping uint32) for the per-stage times in the stats.  Null = no timing.
 void sentai_relief_set_clock(uint32_t (*now_us_fn)(void));
 
+// Map export for the ground console (EXP-s289).  The grid is cut into chunks of SENTAI_RELIEF_CHUNK x
+// SENTAI_RELIEF_CHUNK cells; a chunk is "dirty" when a point was added to it since it was last popped.
+#define SENTAI_RELIEF_CHUNK 8
+#define SENTAI_RELIEF_CHUNKS ((SENTAI_RELIEF_GRID / SENTAI_RELIEF_CHUNK) * (SENTAI_RELIEF_GRID / SENTAI_RELIEF_CHUNK))
+#define SENTAI_RELIEF_OBSTACLE_M 0.4f  // cells at or above this height are sent as obstacle boxes
+
+typedef struct {
+    int16_t x0_dm, y0_dm, z0_dm;       // world north, east, up from the ground (decimetres)
+    int16_t dx_dm, dy_dm, dz_dm;
+    uint8_t cls;                       // 0 = ground seen free, 1 = obstacle
+} sentai_relief_box_t;
+
+// Take the next dirty chunk whose last export is at least min_gap_ms old (now_ms: caller's millisecond
+// clock).  Cells with at least 2 points are exported at the 90th percentile, merged along east into runs.
+// Returns the number of boxes (0 = nothing to send), writes the chunk index and its corner (decimetres).
+// May be called from another task than the solver: it only reads the histogram (a cell changing under the
+// read gives at worst a height one bin off, corrected by the next export).
+int sentai_relief_pop_dirty_chunk(uint32_t now_ms, uint32_t min_gap_ms, int* chunk_out, int16_t* bx_dm, int16_t* by_dm,
+                                  sentai_relief_box_t* out, int max_out);
+
 // 2x2 box average, 320x240 -> 160x120.
 void sentai_relief_downsample2(const uint8_t* src320, uint8_t* dst160);
 

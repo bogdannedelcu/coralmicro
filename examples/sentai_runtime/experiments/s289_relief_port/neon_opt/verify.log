@@ -1,0 +1,24 @@
+== neon C3 s2
+arena 1816548 bytes | frames 3913 keyframes 538 (no neighbours 410, no corners 0) | pairs 4572 used of 6437 (lk 829, plane 981, scale 55) | points 35680 (off grid 0) | candidate overflow 0 | errors 0 | host: 3.09 ms per solved keyframe, max 7.00 ms
+  grid_s2_neonC3_q85         cells  503 (17 %) | AUC 0.869 | found at 20/10/5 % false: 82/77/60 % | >= 0.4 m: found 77 %, false 10.1 % (away from obstacles  6.1 %) | >= 0.8 m: found 55 %, false  4.4 % (away from obstacles  0.0 %) | height error -0.30 m
+  grid_s2_neonC3_q90         cells  503 (17 %) | AUC 0.883 | found at 20/10/5 % false: 82/78/63 % | >= 0.4 m: found 82 %, false 13.7 % (away from obstacles  7.6 %) | >= 0.8 m: found 64 %, false  5.5 % (away from obstacles  0.0 %) | height error -0.21 m
+== neon C3 s3
+arena 1816548 bytes | frames 4619 keyframes 659 (no neighbours 386, no corners 0) | pairs 5489 used of 6790 (lk 652, plane 595, scale 54) | points 31199 (off grid 0) | candidate overflow 0 | errors 0 | host: 2.34 ms per solved keyframe, max 6.01 ms
+  grid_s3_neonC3_q85         cells  543 (19 %) | AUC 0.878 | found at 20/10/5 % false: 81/76/68 % | >= 0.4 m: found 76 %, false  9.5 % (away from obstacles  5.3 %) | >= 0.8 m: found 60 %, false  3.5 % (away from obstacles  0.4 %) | height error -0.29 m
+  grid_s3_neonC3_q90         cells  543 (19 %) | AUC 0.872 | found at 20/10/5 % false: 80/76/64 % | >= 0.4 m: found 80 %, false 12.1 % (away from obstacles  6.7 %) | >= 0.8 m: found 64 %, false  4.5 % (away from obstacles  0.4 %) | height error -0.24 m
+== neon C3 s4
+arena 1816548 bytes | frames 2951 keyframes 466 (no neighbours 199, no corners 0) | pairs 3855 used of 5846 (lk 236, plane 1702, scale 53) | points 31557 (off grid 0) | candidate overflow 0 | errors 0 | host: 4.11 ms per solved keyframe, max 7.91 ms
+  grid_s4_neonC3_q85         cells  691 (31 %) | AUC 0.863 | found at 20/10/5 % false: 78/63/51 % | >= 0.4 m: found 78 %, false 16.4 % (away from obstacles  5.5 %) | >= 0.8 m: found 60 %, false  7.5 % (away from obstacles  0.6 %) | height error -0.41 m
+  grid_s4_neonC3_q90         cells  691 (31 %) | AUC 0.867 | found at 20/10/5 % false: 78/63/45 % | >= 0.4 m: found 83 %, false 21.6 % (away from obstacles  8.5 %) | >= 0.8 m: found 66 %, false 10.9 % (away from obstacles  0.6 %) | height error -0.36 m
+== neon C6 s2
+arena 1885668 bytes | frames 3913 keyframes 442 (no neighbours 506, no corners 0) | pairs 3654 used of 6437 (lk 421, plane 2125, scale 237) | points 25455 (off grid 0) | candidate overflow 0 | errors 0 | host: 3.20 ms per solved keyframe, max 8.27 ms
+  grid_s2_neonC6_q85         cells  470 (16 %) | AUC 0.888 | found at 20/10/5 % false: 81/77/68 % | >= 0.4 m: found 77 %, false  9.5 % (away from obstacles  5.5 %) | >= 0.8 m: found 57 %, false  3.3 % (away from obstacles  0.0 %) | height error -0.28 m
+  grid_s2_neonC6_q90         cells  470 (16 %) | AUC 0.895 | found at 20/10/5 % false: 83/79/65 % | >= 0.4 m: found 83 %, false 11.9 % (away from obstacles  6.4 %) | >= 0.8 m: found 65 %, false  4.2 % (away from obstacles  0.0 %) | height error -0.23 m
+== neon C6 s3
+arena 1885668 bytes | frames 4619 keyframes 511 (no neighbours 534, no corners 0) | pairs 3985 used of 6790 (lk 349, plane 2400, scale 56) | points 21714 (off grid 0) | candidate overflow 0 | errors 0 | host: 2.31 ms per solved keyframe, max 6.59 ms
+  grid_s3_neonC6_q85         cells  518 (18 %) | AUC 0.867 | found at 20/10/5 % false: 79/75/65 % | >= 0.4 m: found 75 %, false  8.6 % (away from obstacles  4.4 %) | >= 0.8 m: found 56 %, false  2.8 % (away from obstacles  0.5 %) | height error -0.28 m
+  grid_s3_neonC6_q90         cells  518 (18 %) | AUC 0.887 | found at 20/10/5 % false: 83/77/67 % | >= 0.4 m: found 83 %, false 12.1 % (away from obstacles  6.9 %) | >= 0.8 m: found 65 %, false  4.0 % (away from obstacles  1.0 %) | height error -0.24 m
+== neon C6 s4
+arena 1885668 bytes | frames 2951 keyframes 388 (no neighbours 277, no corners 0) | pairs 3128 used of 5846 (lk 11, plane 2592, scale 115) | points 23233 (off grid 0) | candidate overflow 0 | errors 0 | host: 3.97 ms per solved keyframe, max 9.76 ms
+  grid_s4_neonC6_q85         cells  636 (28 %) | AUC 0.864 | found at 20/10/5 % false: 79/67/49 % | >= 0.4 m: found 79 %, false 15.4 % (away from obstacles  4.2 %) | >= 0.8 m: found 65 %, false  8.2 % (away from obstacles  2.1 %) | height error -0.36 m
+  grid_s4_neonC6_q90         cells  636 (28 %) | AUC 0.863 | found at 20/10/5 % false: 80/65/47 % | >= 0.4 m: found 83 %, false 20.2 % (away from obstacles  6.3 %) | >= 0.8 m: found 70 %, false 10.8 % (away from obstacles  2.1 %) | height error -0.32 m

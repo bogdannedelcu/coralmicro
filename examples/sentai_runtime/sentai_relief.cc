@@ -1,5 +1,12 @@
 // sentai_relief.cc -- see sentai_relief.h.  EXP-s287 / EXP-s289.
 //
+// Fast form (EXP-s289, variants measured by AgentNeon in agent2/cpp_opt and reproduced in
+// experiments/s289_relief_port/neon_opt): no image warp and no pyramid -- the neighbour is sampled directly
+// on a grid rotated by the pose prior; keyframe templates, gradients and inverse Hessians are computed once
+// per keyframe and reused for all neighbours; 9x9 window, at most 8 iterations, backward pass warm-started
+// from the forward result; RANSAC 60 iterations with early stop.  The first version (full warp, 2 levels,
+// 11x11) is kept for reference in experiments/s289_relief_port/sentai_relief_v1_warp_lk2.cc.txt.
+//
 // Failure containment: every stage that cannot produce a result skips the pair or the keyframe and counts it
 // in the stats; nothing here blocks, allocates or touches hardware.  Bad input (null, non-finite pose) is
 // rejected with an error code before any state changes.
@@ -8,26 +15,29 @@
 #include <math.h>
 #include <string.h>
 
+
 namespace {
 
 constexpr int W = SENTAI_RELIEF_W, H = SENTAI_RELIEF_H, NPIX = W * H;
-constexpr int RING = SENTAI_RELIEF_RING, MAXC = SENTAI_RELIEF_MAX_CORNERS, MAXNB = SENTAI_RELIEF_MAX_NB;
+constexpr int RING = SENTAI_RELIEF_RING;
+constexpr int MAXC = SENTAI_RELIEF_MAX_CORNERS, MAXNB = SENTAI_RELIEF_MAX_NB;
 constexpr int GRID = SENTAI_RELIEF_GRID, BINS = SENTAI_RELIEF_BINS;
-constexpr int MAX_LEVELS = 3;              // pyramid storage: 160x120, 80x60, 40x30
-constexpr int LEVELS = 2;                  // levels used by the tracker (EXP-s289: the 40x30 level hurts)
-constexpr int LK_HALF = 5;                 // 11 x 11 window
+constexpr int MAX_LEVELS = 3;
+constexpr int LEVELS = 1;
+constexpr int LK_HALF = 4;
 constexpr int LK_N = 2 * LK_HALF + 1;
-constexpr int LK_MAX_ITER = 20;
-constexpr int MAX_CAND = 4800;             // corner candidates (local maxima) kept
-constexpr int RANSAC_ITERS = 100;
-constexpr int KEY_STEP = 4;                // every 4th frame is a keyframe
+constexpr int LK_AREA = LK_N * LK_N;
+constexpr int LK_MAX_ITER = 8;
+constexpr int MAX_CAND = 4800;
+constexpr int RANSAC_ITERS = 60;
+constexpr int KEY_STEP = 4;
 constexpr int MIN_NB = 4;
 constexpr int MIN_CORNERS = 25;
-constexpr float PXR = 285.36f;             // image shift per radian of roll / pitch, 320-wide pixels
-constexpr float RIM = 0.82f;               // corners inside this ellipse (fraction of the half-size)
+constexpr float PXR = 285.36f;
+constexpr float RIM = 0.82f;
 constexpr float ALT_MIN = 3.0f, ALT_MAX = 14.5f, KEY_ALT_MIN = 3.5f, DALT_MAX = 0.35f;
-constexpr float BASE_MIN = 0.04f, BASE_MAX = 0.18f;   // neighbour baseline, fraction of the height
-constexpr float FB_MAX = 0.5f;             // forward-backward tracking error (px)
+constexpr float BASE_MIN = 0.04f, BASE_MAX = 0.18f;
+constexpr float FB_MAX = 0.5f;
 constexpr float RANSAC_PX = 0.7f;
 constexpr float INLIER_MIN = 0.42f;
 constexpr float SCALE_MIN = 0.72f, SCALE_MAX = 1.25f;
@@ -37,34 +47,42 @@ struct Pyr {
     int w[MAX_LEVELS], h[MAX_LEVELS];
 };
 
+// Precomputed keyframe corner template (used when 1=1)
+struct KeyTpl {
+    uint8_t ok[2];
+    int16_t tpl[2][LK_AREA];
+    int16_t ix[2][LK_AREA];
+    int16_t iy[2][LK_AREA];
+    float h_xx[2], h_xy[2], h_yy[2]; // inv_H * kb pre-multiplied!
+};
+
 struct Ctx {
     uint32_t magic;
     float n0, e0, ku, kv, u_off, v_off;
-    uint32_t count;                                    // frames pushed
+    uint32_t count;
     sentai_relief_stats_t st;
     sentai_relief_pose_t pose[RING];
     uint8_t img[RING][NPIX];
-    uint8_t key_l1[NPIX / 4], key_l2[NPIX / 16];       // keyframe pyramid levels 1, 2
-    uint8_t warp[NPIX], warp_l1[NPIX / 4], warp_l2[NPIX / 16];
-    uint8_t tmp[NPIX / 2];                             // pyramid row filter scratch
     float eig[NPIX];
-    int16_t gx[NPIX], gy[NPIX];                        // Sobel gradients of the keyframe (corner response)
+    int16_t gx[NPIX], gy[NPIX];
     uint8_t blocked[NPIX];
     uint16_t cand[MAX_CAND];
     float p0[MAXC][2];
-    float res[MAXC][MAXNB][2];                         // parallax residual of corner i in neighbour j
-    float base[MAXC][MAXNB][2];                        // baseline (160-wide px) of that neighbour
+    KeyTpl kt[MAXC];
+    float res[MAXC][MAXNB][2];
+    float base[MAXC][MAXNB][2];
     uint8_t cnt[MAXC];
     uint8_t hist[GRID][GRID][BINS];
+    volatile uint8_t chunk_dirty[SENTAI_RELIEF_CHUNKS];
+    uint32_t chunk_sent_ms[SENTAI_RELIEF_CHUNKS];
+    uint32_t chunk_cursor;
 };
 
-constexpr uint32_t MAGIC = 0x52454C46u;                // 'RELF'
+constexpr uint32_t MAGIC = 0x52454C46u;
 Ctx* g = nullptr;
-uint32_t (*g_clock)(void) = nullptr;                   // optional microsecond clock for the stage timers
-
+uint32_t (*g_clock)(void) = nullptr;
 inline uint32_t now_us() { return g_clock != nullptr ? g_clock() : 0u; }
 
-// ---- small numeric helpers -------------------------------------------------------------------------------
 
 void shell_sort(float* a, int n) {
     for (int gap = n / 2; gap > 0; gap /= 2) {
@@ -77,18 +95,16 @@ void shell_sort(float* a, int n) {
     }
 }
 
-float median_of(float* a, int n) {                     // sorts a
+float median_of(float* a, int n) {
     shell_sort(a, n);
     return (n & 1) ? a[n / 2] : 0.5f * (a[n / 2 - 1] + a[n / 2]);
 }
 
-// Solve the 8x8 system m * x = b in place (Gaussian elimination, partial pivoting).  False when singular.
 bool solve8(double m[8][8], double b[8], double x[8]) {
     for (int c = 0; c < 8; ++c) {
         int piv = c;
-        for (int r = c + 1; r < 8; ++r) {
+        for (int r = c + 1; r < 8; ++r)
             if (fabs(m[r][c]) > fabs(m[piv][c])) piv = r;
-        }
         if (fabs(m[piv][c]) < 1e-12) return false;
         if (piv != c) {
             for (int k = 0; k < 8; ++k) { const double t = m[c][k]; m[c][k] = m[piv][k]; m[piv][k] = t; }
@@ -108,66 +124,11 @@ bool solve8(double m[8][8], double b[8], double x[8]) {
     return true;
 }
 
-// ---- images ----------------------------------------------------------------------------------------------
-
-// Half-size image with a [1 4 6 4 1] / 16 filter in both directions (borders replicated).
-void pyr_down(const uint8_t* src, int w, int h, uint8_t* dst, uint8_t* tmp) {
-    const int w2 = w / 2, h2 = h / 2;
-    for (int y = 0; y < h; ++y) {                      // horizontal pass -> tmp (w2 x h)
-        const uint8_t* s = src + y * w;
-        uint8_t* t = tmp + y * w2;
-        for (int x = 0; x < w2; ++x) {
-            const int c = 2 * x;
-            const int xm2 = c - 2 < 0 ? 0 : c - 2, xm1 = c - 1 < 0 ? 0 : c - 1;
-            const int xp1 = c + 1 >= w ? w - 1 : c + 1, xp2 = c + 2 >= w ? w - 1 : c + 2;
-            t[x] = static_cast<uint8_t>((s[xm2] + 4 * s[xm1] + 6 * s[c] + 4 * s[xp1] + s[xp2] + 8) >> 4);
-        }
-    }
-    for (int y = 0; y < h2; ++y) {                     // vertical pass
-        const int c = 2 * y;
-        const int ym2 = c - 2 < 0 ? 0 : c - 2, ym1 = c - 1 < 0 ? 0 : c - 1;
-        const int yp1 = c + 1 >= h ? h - 1 : c + 1, yp2 = c + 2 >= h ? h - 1 : c + 2;
-        for (int x = 0; x < w2; ++x) {
-            dst[y * w2 + x] = static_cast<uint8_t>((tmp[ym2 * w2 + x] + 4 * tmp[ym1 * w2 + x] + 6 * tmp[c * w2 + x] +
-                                                    4 * tmp[yp1 * w2 + x] + tmp[yp2 * w2 + x] + 8) >> 4);
-        }
-    }
-}
-
-void build_pyr(const uint8_t* l0, uint8_t* l1, uint8_t* l2, uint8_t* tmp, Pyr* p) {
-    pyr_down(l0, W, H, l1, tmp);
-    if (LEVELS > 2) pyr_down(l1, W / 2, H / 2, l2, tmp);
-    p->lv[0] = l0; p->w[0] = W;     p->h[0] = H;
-    p->lv[1] = l1; p->w[1] = W / 2; p->h[1] = H / 2;
-    p->lv[2] = l2; p->w[2] = W / 4; p->h[2] = H / 4;
-}
-
-// dst(x, y) = src(a*x - b*y + tx, b*x + a*y + ty), bilinear, 0 outside.  Source coordinates run in 16.16
-// fixed point along a row (error below 0.002 px over 160 pixels).
-void warp_rigid(const uint8_t* src, uint8_t* dst, float a, float b, float tx, float ty) {
-    const int32_t da = static_cast<int32_t>(a * 65536.0f), db = static_cast<int32_t>(b * 65536.0f);
-    for (int y = 0; y < H; ++y) {
-        int32_t sx = static_cast<int32_t>((-b * static_cast<float>(y) + tx) * 65536.0f);
-        int32_t sy = static_cast<int32_t>((a * static_cast<float>(y) + ty) * 65536.0f);
-        uint8_t* d = dst + y * W;
-        for (int x = 0; x < W; ++x, sx += da, sy += db) {
-            const int ix = sx >> 16, iy = sy >> 16;
-            if (sx < 0 || sy < 0 || ix >= W - 1 || iy >= H - 1) { d[x] = 0; continue; }
-            const int fx = (sx >> 8) & 255, fy = (sy >> 8) & 255;
-            const uint8_t* p = src + iy * W + ix;
-            const int top = p[0] * 256 + fx * (p[1] - p[0]);
-            const int bot = p[W] * 256 + fx * (p[W + 1] - p[W]);
-            d[x] = static_cast<uint8_t>((top * 256 + fy * (bot - top) + 32768) >> 16);
-        }
-    }
-}
-
-// Bilinear patch of side n centred on (cx, cy), values in 1/32 grey levels (int16).  False when it does not
-// fit in the image.
+// Bilinear patch of side n centred on (cx, cy), values in 1/32 grey levels.  False when it does not fit.
 bool patch(const uint8_t* im, int w, int h, float cx, float cy, int half, int16_t* out) {
     const int n = 2 * half + 1;
     const float fx0 = cx - static_cast<float>(half), fy0 = cy - static_cast<float>(half);
-    if (!(fx0 >= 0.0f) || !(fy0 >= 0.0f)) return false;            // also rejects NaN
+    if (!(fx0 >= 0.0f) || !(fy0 >= 0.0f)) return false;
     const int ix = static_cast<int>(fx0), iy = static_cast<int>(fy0);
     if (ix + n >= w || iy + n >= h) return false;
     const int ax = static_cast<int>((fx0 - static_cast<float>(ix)) * 256.0f), ay = static_cast<int>((fy0 - static_cast<float>(iy)) * 256.0f);
@@ -176,20 +137,62 @@ bool patch(const uint8_t* im, int w, int h, float cx, float cy, int half, int16_
         const uint8_t* p = im + (iy + r) * w + ix;
         const uint8_t* q = p + w;
         int16_t* o = out + r * n;
-        for (int c = 0; c < n; ++c) {
+        for (int c = 0; c < n; ++c)
             o[c] = static_cast<int16_t>((w00 * p[c] + w01 * p[c + 1] + w10 * q[c] + w11 * q[c + 1] + 1024) >> 11);
+    }
+    return true;
+}
+
+// Sample a rotated bilinear patch directly from raw neighbor image `im` (w x h) without warping the whole frame!
+// Warped coordinate (wx, wy) maps to raw coordinate: sx = ca*wx - sa*wy + tx, sy = sa*wx + ca*wy + ty.
+// Uses 16.16 fixed-point stepping along each row (2 additions/px, identical speed to unrotated patch!).
+bool patch_rot(const uint8_t* im, int w, int h, float wx_c, float wy_c, int half,
+               float ca, float sa, float tx, float ty, int16_t* out) {
+    // Fast path: when |dyaw| < ~1.1 deg (ca ~ 1, |sa| < 0.02), corner error over half=5px is < 0.1 px!
+    // Delegate directly to axis-aligned patch() with hoisted bilinear weights!
+    if (fabsf(sa) < 0.02f) {
+        const float sx_c = ca * wx_c - sa * wy_c + tx;
+        const float sy_c = sa * wx_c + ca * wy_c + ty;
+        return patch(im, w, h, sx_c, sy_c, half, out);
+    }
+    const int n = 2 * half + 1;
+    const float wx0 = wx_c - static_cast<float>(half), wy0 = wy_c - static_cast<float>(half);
+    const float sx00 = ca * wx0 - sa * wy0 + tx;
+    const float sy00 = sa * wx0 + ca * wy0 + ty;
+    // Fast bounding-box OOB check on the 4 corners of the patch
+    const float span = static_cast<float>(n - 1);
+    const float sx10 = sx00 + ca * span, sy10 = sy00 + sa * span;
+    const float sx01 = sx00 - sa * span, sy01 = sy00 + ca * span;
+    const float sx11 = sx10 - sa * span, sy11 = sy10 + ca * span;
+    const float minx = fminf(fminf(sx00, sx10), fminf(sx01, sx11));
+    const float maxx = fmaxf(fmaxf(sx00, sx10), fmaxf(sx01, sx11));
+    const float miny = fminf(fminf(sy00, sy10), fminf(sy01, sy11));
+    const float maxy = fmaxf(fmaxf(sy00, sy10), fmaxf(sy01, sy11));
+    if (!(minx >= 0.0f) || !(miny >= 0.0f) || maxx >= static_cast<float>(w - 1) || maxy >= static_cast<float>(h - 1))
+        return false;
+    const int32_t dcx = static_cast<int32_t>(ca * 65536.0f), dcy = static_cast<int32_t>(sa * 65536.0f);
+    const int32_t drx = static_cast<int32_t>(-sa * 65536.0f), dry = static_cast<int32_t>(ca * 65536.0f);
+    int32_t rx0 = static_cast<int32_t>(sx00 * 65536.0f), ry0 = static_cast<int32_t>(sy00 * 65536.0f);
+    for (int r = 0; r < n; ++r, rx0 += drx, ry0 += dry) {
+        int32_t sx = rx0, sy = ry0;
+        int16_t* o = out + r * n;
+        for (int c = 0; c < n; ++c, sx += dcx, sy += dcy) {
+            const int ix = sx >> 16, iy = sy >> 16;
+            const int fx = (sx >> 8) & 255, fy = (sy >> 8) & 255;
+            const uint8_t* p = im + iy * w + ix;
+            const int top = (p[0] << 8) + fx * (p[1] - p[0]);
+            const int bot = (p[w] << 8) + fx * (p[w + 1] - p[w]);
+            o[c] = static_cast<int16_t>(((top << 8) + fy * (bot - top) + 1024) >> 11);
         }
     }
     return true;
 }
 
-// ---- corners (Shi-Tomasi minimum eigenvalue, as OpenCV goodFeaturesToTrack with blockSize 3) -------------
-
 int detect_corners(const uint8_t* im, float (*out)[2]) {
     const float cx = (W - 1) * 0.5f, cy = (H - 1) * 0.5f;
     const int x0 = static_cast<int>(cx - RIM * W * 0.5f) - 1, x1 = static_cast<int>(cx + RIM * W * 0.5f) + 2;
     const int y0 = static_cast<int>(cy - RIM * H * 0.5f) - 1, y1 = static_cast<int>(cy + RIM * H * 0.5f) + 2;
-    for (int y = y0 - 1; y <= y1 + 1; ++y) {           // the rim keeps (x, y) at least 8 px from the border
+    for (int y = y0 - 1; y <= y1 + 1; ++y) {
         for (int x = x0 - 1; x <= x1 + 1; ++x) {
             const uint8_t* p = im + y * W + x;
             g->gx[y * W + x] = static_cast<int16_t>((p[-W + 1] + 2 * p[1] + p[W + 1]) - (p[-W - 1] + 2 * p[-1] + p[W - 1]));
@@ -217,7 +220,7 @@ int detect_corners(const uint8_t* im, float (*out)[2]) {
     }
     const float thr = 0.01f * vmax;
     int nc = 0;
-    for (int y = y0 + 1; y < y1; ++y) {                // local maxima above the threshold, inside the rim
+    for (int y = y0 + 1; y < y1; ++y) {
         for (int x = x0 + 1; x < x1; ++x) {
             const float e = g->eig[y * W + x];
             if (e <= thr || e <= 0.0f) continue;
@@ -229,7 +232,6 @@ int detect_corners(const uint8_t* im, float (*out)[2]) {
             g->cand[nc++] = static_cast<uint16_t>(y * W + x);
         }
     }
-    // Max-heap on the eigenvalue; pop strongest first, keep those at least 5 px from every kept corner.
     uint16_t* hp = g->cand;
     for (int i = nc / 2 - 1; i >= 0; --i) {
         int r = i;
@@ -259,27 +261,130 @@ int detect_corners(const uint8_t* im, float (*out)[2]) {
         if (g->blocked[top]) continue;
         const int x = top % W, y = top / W;
         out[n_out][0] = static_cast<float>(x); out[n_out][1] = static_cast<float>(y); ++n_out;
-        for (int dy = -4; dy <= 4; ++dy) {             // the rim keeps the disc inside the image
-            for (int dx = -4; dx <= 4; ++dx) {
+        for (int dy = -4; dy <= 4; ++dy)
+            for (int dx = -4; dx <= 4; ++dx)
                 if (dx * dx + dy * dy < 25) g->blocked[(y + dy) * W + (x + dx)] = 1;
-            }
-        }
     }
     return n_out;
 }
 
-// ---- pyramid Lucas-Kanade, one point ---------------------------------------------------------------------
+void precompute_key_templates(const Pyr& pyr_s, int nc) {
+    int16_t raw[(LK_N + 2) * (LK_N + 2)];
+    const int n2 = LK_N + 2;
+    const float k = 1.0f / (64.0f * 64.0f);
+    const float kb = 1.0f / (32.0f * 64.0f);
+    for (int i = 0; i < nc; ++i) {
+        KeyTpl& kt = g->kt[i];
+        kt.ok[0] = 0; kt.ok[1] = 0;
+        const float px = g->p0[i][0], py = g->p0[i][1];
+        for (int lv = 0; lv < LEVELS; ++lv) {
+            const float s = 1.0f / static_cast<float>(1 << lv);
+            const float cx = px * s, cy = py * s;
+            bool got = false;
+            if (lv == 0) {
+                // Exact integer corner! Zero bilinear math needed!
+                const int ix = static_cast<int>(px) - (LK_HALF + 1);
+                const int iy = static_cast<int>(py) - (LK_HALF + 1);
+                if (ix >= 0 && iy >= 0 && ix + n2 <= W && iy + n2 <= H) {
+                    for (int r = 0; r < n2; ++r) {
+                        const uint8_t* p = pyr_s.lv[0] + (iy + r) * W + ix;
+                        int16_t* o = raw + r * n2;
+                        for (int c = 0; c < n2; ++c) o[c] = static_cast<int16_t>(p[c] << 5);
+                    }
+                    got = true;
+                }
+            } else {
+                got = patch(pyr_s.lv[lv], pyr_s.w[lv], pyr_s.h[lv], cx, cy, LK_HALF + 1, raw);
+            }
+            if (!got) continue;
+            int64_t sxx = 0, sxy = 0, syy = 0;
+            for (int r = 0; r < LK_N; ++r) {
+                const int16_t* t = raw + (r + 1) * n2 + 1;
+                for (int c = 0; c < LK_N; ++c) {
+                    const int dx = t[c + 1] - t[c - 1], dy = t[c + n2] - t[c - n2];
+                    kt.tpl[lv][r * LK_N + c] = t[c];
+                    kt.ix[lv][r * LK_N + c] = static_cast<int16_t>(dx);
+                    kt.iy[lv][r * LK_N + c] = static_cast<int16_t>(dy);
+                    sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
+                }
+            }
+            const float gxx = static_cast<float>(sxx) * k, gxy = static_cast<float>(sxy) * k, gyy = static_cast<float>(syy) * k;
+            const float det = gxx * gyy - gxy * gxy;
+            const float min_eig = 0.5f * (gxx + gyy) - sqrtf(0.25f * (gxx - gyy) * (gxx - gyy) + gxy * gxy);
+            if (det > 1e-3f && min_eig > 1.0f * LK_AREA) {
+                const float inv_kb = kb / det;
+                kt.h_xx[lv] = gyy * inv_kb;
+                kt.h_xy[lv] = gxy * inv_kb;
+                kt.h_yy[lv] = gxx * inv_kb;
+                kt.ok[lv] = 1;
+            }
+        }
+    }
+}
 
-// Track (px, py) of pyramid a into pyramid b.  False when the point is lost.  Patches are int16 in 1/32
-// grey levels, gradients are central differences (so 1/64 grey level per pixel); sums are 64-bit.
-bool lk_track(const Pyr& a, const Pyr& b, float px, float py, float* qx, float* qy) {
-    int16_t tpl[(LK_N + 2) * (LK_N + 2)], win[LK_N * LK_N], ix[LK_N * LK_N], iy[LK_N * LK_N];
+// Forward tracking: keyframe corner i -> neighbor (either warped pyr_k or direct rotated raw pyr_k!)
+bool lk_track_fwd(const Pyr& pyr_s, const Pyr& pyr_k, int ci, float px, float py,
+                  float ca, float sa, float tx, float ty, float* qx, float* qy, int* out_sad) {
+    (void)pyr_s; (void)ci; (void)ca; (void)sa; (void)tx; (void)ty;
+    int16_t win[LK_AREA];
     float vx = 0.0f, vy = 0.0f;
+    int last_sad = 999999;
     for (int lv = LEVELS - 1; lv >= 0; --lv) {
         const float s = 1.0f / static_cast<float>(1 << lv);
         const float cx = px * s, cy = py * s;
         bool done = false;
-        if (patch(a.lv[lv], a.w[lv], a.h[lv], cx, cy, LK_HALF + 1, tpl)) {
+        const KeyTpl& kt = g->kt[ci];
+        if (kt.ok[lv]) {
+            const int16_t* tpl_p = kt.tpl[lv];
+            const int16_t* ix_p = kt.ix[lv];
+            const int16_t* iy_p = kt.iy[lv];
+            const float hxx = kt.h_xx[lv], hxy = kt.h_xy[lv], hyy = kt.h_yy[lv];
+            done = true;
+            const float tx_l = tx * s, ty_l = ty * s;
+            int it = 0;
+            for (; it < LK_MAX_ITER; ++it) {
+                if (!patch_rot(pyr_k.lv[lv], pyr_k.w[lv], pyr_k.h[lv], cx + vx, cy + vy, LK_HALF, ca, sa, tx_l, ty_l, win)) { done = false; break; }
+                int64_t sbx = 0, sby = 0;
+                int32_t sad = 0;
+                for (int idx = 0; idx < LK_AREA; ++idx) {
+                    const int d = tpl_p[idx] - win[idx];
+                    sbx += static_cast<int32_t>(d) * ix_p[idx];
+                    sby += static_cast<int32_t>(d) * iy_p[idx];
+                    if (0 > 0) sad += d < 0 ? -d : d;
+                }
+                last_sad = sad;
+                const float fbx = static_cast<float>(sbx), fby = static_cast<float>(sby);
+                const float dx = hxx * fbx - hxy * fby, dy = hyy * fby - hxy * fbx;
+                vx += dx; vy += dy;
+                if (dx * dx + dy * dy < 0.03f * 0.03f) { ++it; break; }
+            }
+        }
+        if (lv == 0) {
+            if (!done) return false;
+        } else {
+            vx *= 2.0f; vy *= 2.0f;
+        }
+    }
+    *qx = px + vx; *qy = py + vy;
+    if (out_sad) *out_sad = last_sad;
+    return isfinite(*qx) && isfinite(*qy);
+}
+
+// Backward tracking: neighbor (x1, y1) -> keyframe (xb, yb).
+// When 1=1, starts at level 0 directly with initial guess (-vx_fwd, -vy_fwd)!
+bool lk_track_bwd(const Pyr& pyr_k, const Pyr& pyr_s, float x1, float y1, float init_vx, float init_vy,
+                  float ca, float sa, float tx, float ty, float* qx, float* qy) {
+    (void)ca; (void)sa; (void)tx; (void)ty;
+    int16_t tpl[(LK_N + 2) * (LK_N + 2)], win[LK_AREA], ix[LK_AREA], iy[LK_AREA];
+    const int start_lv = 0;
+    float vx = init_vx, vy = init_vy;
+    for (int lv = start_lv; lv >= 0; --lv) {
+        const float s = 1.0f / static_cast<float>(1 << lv);
+        const float cx = x1 * s, cy = y1 * s;
+        const float tx_l = tx * s, ty_l = ty * s;
+        bool done = false;
+        const bool got_t = patch_rot(pyr_k.lv[lv], pyr_k.w[lv], pyr_k.h[lv], cx, cy, LK_HALF + 1, ca, sa, tx_l, ty_l, tpl);
+        if (got_t) {
             int64_t sxx = 0, sxy = 0, syy = 0;
             const int n2 = LK_N + 2;
             for (int r = 0; r < LK_N; ++r) {
@@ -294,19 +399,20 @@ bool lk_track(const Pyr& a, const Pyr& b, float px, float py, float* qx, float* 
             const float gxx = static_cast<float>(sxx) * k, gxy = static_cast<float>(sxy) * k, gyy = static_cast<float>(syy) * k;
             const float det = gxx * gyy - gxy * gxy;
             const float min_eig = 0.5f * (gxx + gyy) - sqrtf(0.25f * (gxx - gyy) * (gxx - gyy) + gxy * gxy);
-            if (det > 1e-3f && min_eig > 1.0f * LK_N * LK_N) {
+            if (det > 1e-3f && min_eig > 1.0f * LK_AREA) {
                 const float inv = 1.0f / det;
                 const float kb = 1.0f / (32.0f * 64.0f);
                 done = true;
-                for (int it = 0; it < LK_MAX_ITER; ++it) {
-                    if (!patch(b.lv[lv], b.w[lv], b.h[lv], cx + vx, cy + vy, LK_HALF, win)) { done = false; break; }
+                int it = 0;
+                for (; it < LK_MAX_ITER; ++it) {
+                    if (!patch(pyr_s.lv[lv], pyr_s.w[lv], pyr_s.h[lv], cx + vx, cy + vy, LK_HALF, win)) { done = false; break; }
                     int64_t sbx = 0, sby = 0;
                     for (int r = 0; r < LK_N; ++r) {
                         const int16_t* t = tpl + (r + 1) * n2 + 1;
                         const int16_t* wr = win + r * LK_N;
                         const int16_t* gxr = ix + r * LK_N;
                         const int16_t* gyr = iy + r * LK_N;
-                        int32_t rx = 0, ry = 0;                    // one row: 11 * 8160 * 16320 < 2^31
+                        int32_t rx = 0, ry = 0;
                         for (int c = 0; c < LK_N; ++c) {
                             const int d = t[c] - wr[c];
                             rx += d * gxr[c]; ry += d * gyr[c];
@@ -316,21 +422,19 @@ bool lk_track(const Pyr& a, const Pyr& b, float px, float py, float* qx, float* 
                     const float bx = static_cast<float>(sbx) * kb, by = static_cast<float>(sby) * kb;
                     const float dx = inv * (gyy * bx - gxy * by), dy = inv * (gxx * by - gxy * bx);
                     vx += dx; vy += dy;
-                    if (dx * dx + dy * dy < 0.03f * 0.03f) break;
+                    if (dx * dx + dy * dy < 0.03f * 0.03f) { ++it; break; }
                 }
             }
         }
         if (lv == 0) {
             if (!done) return false;
         } else {
-            vx *= 2.0f; vy *= 2.0f;                    // a coarse level that failed leaves the guess as it was
+            vx *= 2.0f; vy *= 2.0f;
         }
     }
-    *qx = px + vx; *qy = py + vy;
+    *qx = x1 + vx; *qy = y1 + vy;
     return isfinite(*qx) && isfinite(*qy);
 }
-
-// ---- homography ------------------------------------------------------------------------------------------
 
 struct Hom { double h[9]; };
 
@@ -341,7 +445,6 @@ inline void hom_apply(const Hom& m, double x, double y, double* u, double* v) {
     *v = (m.h[3] * x + m.h[4] * y + m.h[5]) * inv;
 }
 
-// Least-squares homography (h33 = 1) src -> dst over the points listed in idx.
 bool hom_fit(const float (*src)[2], const float (*dst)[2], const int16_t* idx, int n, Hom* out) {
     double m[8][8], b[8], x[8];
     memset(m, 0, sizeof(m)); memset(b, 0, sizeof(b));
@@ -360,8 +463,6 @@ bool hom_fit(const float (*src)[2], const float (*dst)[2], const int16_t* idx, i
     return true;
 }
 
-// RANSAC homography src -> dst (pixel coordinates, n <= MAXC).  inl[i] = 1 for inliers.  Returns the inlier
-// count, 0 on failure.  Coordinates are normalised to about +-1 inside.
 int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, Hom* out, uint8_t* inl) {
     float src[MAXC][2], dst[MAXC][2];
     int16_t idx[MAXC];
@@ -375,6 +476,7 @@ int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, Hom* o
     int best = 0;
     Hom hb;
     memset(&hb, 0, sizeof(hb));
+    const int early_thr = static_cast<int>(0.72f * static_cast<float>(n));
     for (int it = 0; it < RANSAC_ITERS; ++it) {
         int16_t pick[4];
         bool ok = true;
@@ -392,11 +494,14 @@ int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, Hom* o
             const double du = u - dst[i][0], dv = v - dst[i][1];
             cnt += (du * du + dv * dv < thr2) ? 1 : 0;
         }
-        if (cnt > best) { best = cnt; hb = hc; }
+        if (cnt > best) {
+            best = cnt; hb = hc;
+            if (best >= early_thr && it >= 12) break;
+        }
     }
     if (best < 8) return 0;
     int n_in = 0;
-    for (int pass = 0; pass < 2; ++pass) {             // refit on the inliers, twice
+    for (int pass = 0; pass < 2; ++pass) {
         n_in = 0;
         for (int i = 0; i < n; ++i) {
             double u, v;
@@ -409,7 +514,6 @@ int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, Hom* o
         if (n_in < 8 || !hom_fit(src, dst, idx, n_in, &hr)) return 0;
         hb = hr;
     }
-    // Back to pixels: H = T^-1 * Hn * T with T = [1/80 0 -1; 0 1/80 -0.75; 0 0 1].
     const double* a = hb.h;
     const double t[9] = {a[0] * sc, a[1] * sc, a[2] - a[0] - 0.75 * a[1],
                          a[3] * sc, a[4] * sc, a[5] - a[3] - 0.75 * a[4],
@@ -422,12 +526,8 @@ int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, Hom* o
     return n_in;
 }
 
-// ---- one keyframe ----------------------------------------------------------------------------------------
-
 inline int ring_slot(uint32_t frame) { return static_cast<int>(frame % RING); }
 
-// Neighbours of keyframe s among the earlier frames in the ring: same height, baseline 4..18 % of the
-// height, up to MAXNB spread evenly over the baseline range.  Returns the count; frame numbers in nb[].
 int select_neighbours(uint32_t s, uint32_t* nb) {
     const sentai_relief_pose_t& ps = g->pose[ring_slot(s)];
     float bl[RING];
@@ -439,7 +539,7 @@ int select_neighbours(uint32_t s, uint32_t* nb) {
         if (pk.alt < ALT_MIN || pk.alt > ALT_MAX || fabsf(pk.alt - ps.alt) > DALT_MAX) continue;
         const float b = hypotf(pk.n - ps.n, pk.e - ps.e);
         if (b < BASE_MIN * ps.alt || b > BASE_MAX * ps.alt) continue;
-        int j = n++;                                    // insertion sort by baseline
+        int j = n++;
         for (; j > 0 && bl[j - 1] > b; --j) { bl[j] = bl[j - 1]; fr[j] = fr[j - 1]; }
         bl[j] = b; fr[j] = k;
     }
@@ -447,32 +547,33 @@ int select_neighbours(uint32_t s, uint32_t* nb) {
         for (int i = 0; i < n; ++i) nb[i] = fr[i];
         return n;
     }
-    for (int i = 0; i < MAXNB; ++i) {
+    for (int i = 0; i < MAXNB; ++i)
         nb[i] = fr[lrintf(static_cast<float>(i) * static_cast<float>(n - 1) / static_cast<float>(MAXNB - 1))];
-    }
     return MAXNB;
 }
 
-// One keyframe / neighbour pair: fills res / base for the corners that tracked.  True when the pair was used.
 bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     const sentai_relief_pose_t& ps = g->pose[ring_slot(s)];
     const sentai_relief_pose_t& pk = g->pose[ring_slot(k)];
     const float zs = ps.alt, tn = pk.n - ps.n, te = pk.e - ps.e;
     const float cys = cosf(ps.yaw), sys = sinf(ps.yaw);
     const float df = tn * cys + te * sys, dr = -tn * sys + te * cys;
-    const float bpx = (W / 4.0f) * df / (g->ku * zs), bpy = (H / 4.0f) * dr / (g->kv * zs);   // baseline, 80-wide px
+    const float bpx = (W / 4.0f) * df / (g->ku * zs), bpy = (H / 4.0f) * dr / (g->kv * zs);
     if (hypotf(bpx, bpy) < 2.2f) return false;
-    // Pose prior: rigid 2D map from keyframe pixels to neighbour pixels.
     const float dyaw = pk.yaw - ps.yaw, cyk = cosf(pk.yaw), syk = sinf(pk.yaw);
     const float dfk = tn * cyk + te * syk, drk = -tn * syk + te * cyk;
     const float du = (W / 2.0f) * dfk / (g->ku * zs) + (PXR / 2.0f) * (pk.pitch - ps.pitch);
     const float dv = (H / 2.0f) * drk / (g->kv * zs) - (PXR / 2.0f) * (pk.roll - ps.roll);
     const float c = cosf(-dyaw), sn = sinf(-dyaw), cx = W / 2.0f, cy = H / 2.0f;
     const float tx = cx - c * cx + sn * cy + du, ty = cy - sn * cx - c * cy + dv;
+
     const uint32_t t_a = now_us();
-    warp_rigid(g->img[ring_slot(k)], g->warp, c, sn, tx, ty);
     Pyr pyr_k;
-    build_pyr(g->warp, g->warp_l1, g->warp_l2, g->tmp, &pyr_k);
+    // ZERO warp_rigid, ZERO per-neighbor build_pyr! Point straight at ring slot k!
+    const int sk = ring_slot(k);
+    pyr_k.lv[0] = g->img[sk]; pyr_k.w[0] = W; pyr_k.h[0] = H;
+    pyr_k.lv[1] = nullptr; pyr_k.w[1] = 0; pyr_k.h[1] = 0;
+    pyr_k.lv[2] = nullptr; pyr_k.w[2] = 0; pyr_k.h[2] = 0;
     const uint32_t t_b = now_us();
     g->st.us_warp += t_b - t_a;
 
@@ -480,10 +581,12 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     int16_t id[MAXC];
     int n_ok = 0;
     for (int i = 0; i < nc; ++i) {
+        if (n_ok + (nc - i) < 20) break;
         float x1, y1, xb, yb;
-        if (!lk_track(pyr_s, pyr_k, g->p0[i][0], g->p0[i][1], &x1, &y1)) continue;
+        int sad = 0;
+        if (!lk_track_fwd(pyr_s, pyr_k, i, g->p0[i][0], g->p0[i][1], c, sn, tx, ty, &x1, &y1, &sad)) continue;
         if (x1 < 4.0f || x1 >= W - 4.0f || y1 < 4.0f || y1 >= H - 4.0f) continue;
-        if (!lk_track(pyr_k, pyr_s, x1, y1, &xb, &yb)) continue;
+        if (!lk_track_bwd(pyr_k, pyr_s, x1, y1, g->p0[i][0] - x1, g->p0[i][1] - y1, c, sn, tx, ty, &xb, &yb)) continue;
         const float ex = xb - g->p0[i][0], ey = yb - g->p0[i][1];
         if (ex * ex + ey * ey >= FB_MAX * FB_MAX) continue;
         a[n_ok][0] = x1; a[n_ok][1] = y1; q0[n_ok][0] = g->p0[i][0]; q0[n_ok][1] = g->p0[i][1];
@@ -497,10 +600,8 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     const int n_in = hom_ransac(a, q0, n_ok, &hr, inl);
     g->st.us_plane += now_us() - t_c;
     if (n_in == 0 || static_cast<float>(n_in) < INLIER_MIN * static_cast<float>(n_ok)) { g->st.pairs_h_fail++; return false; }
-    // Image shift of the keyframe centre under (residual homography * inverse prior): the baseline seen by the
-    // image.  Its ratio to the pose baseline must be near 1 (catches a wrong height or a wrong plane).
-    const double ccx = 79.0, ccy = 59.0;                // centre of the 80x60 grid, in 160-wide px
-    const double wx = ccx - tx, wy = ccy - ty;          // inverse prior = R^T (x - t)
+    const double ccx = 79.0, ccy = 59.0;
+    const double wx = ccx - tx, wy = ccy - ty;
     const double kx = c * wx + sn * wy, ky = -sn * wx + c * wy;
     double hx, hy;
     hom_apply(hr, kx, ky, &hx, &hy);
@@ -509,7 +610,6 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     const float scale = (bix * bpx + biy * bpy) / (bpx * bpx + bpy * bpy + 1e-6f);
     if (scale < SCALE_MIN || scale > SCALE_MAX) { g->st.pairs_scale_fail++; return false; }
     const float b160x = 2.0f * scale * bpx, b160y = 2.0f * scale * bpy;
-    // Parallax residual of every tracked corner; the median over the plane inliers is the zero.
     float rx[MAXC], ry[MAXC], mx[MAXC], my[MAXC];
     int nm = 0;
     for (int i = 0; i < n_ok; ++i) {
@@ -536,13 +636,12 @@ void hist_add(int gi, int gj, float h) {
     if (b < 0) b = 0;
     if (b >= BINS) b = BINS - 1;
     uint8_t* cell = g->hist[gi][gj];
-    if (cell[b] == 255) {                               // keep the proportions: halve the whole cell
+    if (cell[b] == 255)
         for (int i = 0; i < BINS; ++i) cell[i] = static_cast<uint8_t>(cell[i] >> 1);
-    }
     cell[b]++;
+    g->chunk_dirty[(gi / SENTAI_RELIEF_CHUNK) * (GRID / SENTAI_RELIEF_CHUNK) + gj / SENTAI_RELIEF_CHUNK] = 1;
 }
 
-// One height per corner from its residuals over the neighbours (Huber fit along the baselines).
 int solve_corners(uint32_t s, int nc) {
     const sentai_relief_pose_t& ps = g->pose[ring_slot(s)];
     const float zs = ps.alt, cy = cosf(ps.yaw), sy = sinf(ps.yaw);
@@ -558,7 +657,7 @@ int solve_corners(uint32_t s, int nc) {
         if (sqrtf(sbb / static_cast<float>(m)) < 5.0f) continue;
         float gain = srb / (sbb > 1e-9f ? sbb : 1e-9f);
         float e[MAXNB];
-        for (int it = 0; it < 4; ++it) {                // 3 reweighted steps, the 4th pass only measures
+        for (int it = 0; it < 4; ++it) {
             float num = 0.0f, den = 0.0f;
             for (int j = 0; j < m; ++j) {
                 const float ex = g->res[i][j][0] - gain * g->base[i][j][0], ey = g->res[i][j][1] - gain * g->base[i][j][1];
@@ -572,7 +671,6 @@ int solve_corners(uint32_t s, int nc) {
         if (median_of(e, m) >= 0.55f || gain <= -0.35f || gain >= 0.75f) continue;
         const float h = zs * gain / (1.0f + gain);
         if (h <= -0.8f || h >= 3.5f) continue;
-        // Ground position under the corner, at the corner's own height.
         const float u = (g->p0[i][0] + 0.5f) * 2.0f - 0.5f - g->u_off - PXR * ps.pitch;
         const float v = (g->p0[i][1] + 0.5f) * 2.0f - 0.5f - g->v_off + PXR * ps.roll;
         const float f = -g->ku * (u - 159.5f) / 160.0f, r = -g->kv * (v - 119.5f) / 120.0f;
@@ -600,7 +698,11 @@ int solve_keyframe(uint32_t s) {
     g->st.last_corners = static_cast<uint32_t>(nc);
     if (nc < MIN_CORNERS) { g->st.key_no_corners++; return 0; }
     Pyr pyr_s;
-    build_pyr(im, g->key_l1, g->key_l2, g->tmp, &pyr_s);
+    const int ss = ring_slot(s);
+    pyr_s.lv[0] = g->img[ss]; pyr_s.w[0] = W; pyr_s.h[0] = H;
+    pyr_s.lv[1] = nullptr; pyr_s.w[1] = 0; pyr_s.h[1] = 0;
+    pyr_s.lv[2] = nullptr; pyr_s.w[2] = 0; pyr_s.h[2] = 0;
+    precompute_key_templates(pyr_s, nc);
     memset(g->cnt, 0, sizeof(g->cnt));
     int used = 0;
     for (int j = 0; j < n_nb; ++j) {
@@ -637,12 +739,12 @@ int sentai_relief_set_camera(float ku, float kv, float u_off_px, float v_off_px)
 
 int sentai_relief_push(const uint8_t* img160, const sentai_relief_pose_t* pose) {
     if (g == nullptr || g->magic != MAGIC || img160 == nullptr || pose == nullptr) return SENTAI_RELIEF_E_ARG;
-    if (!isfinite(pose->n) || !isfinite(pose->e) || !isfinite(pose->alt) || !isfinite(pose->roll) || !isfinite(pose->pitch) || !isfinite(pose->yaw)) {
+    if (!isfinite(pose->n) || !isfinite(pose->e) || !isfinite(pose->alt) || !isfinite(pose->roll) || !isfinite(pose->pitch) || !isfinite(pose->yaw))
         return SENTAI_RELIEF_E_POSE;
-    }
     const uint32_t s = g->count;
-    memcpy(g->img[ring_slot(s)], img160, NPIX);
-    g->pose[ring_slot(s)] = *pose;
+    const int sl = ring_slot(s);
+    memcpy(g->img[sl], img160, NPIX);
+    g->pose[sl] = *pose;
     g->count = s + 1;
     g->st.frames = g->count;
     if (s % KEY_STEP != 1 || s < 25) return 0;
@@ -650,9 +752,8 @@ int sentai_relief_push(const uint8_t* img160, const sentai_relief_pose_t* pose) 
 }
 
 int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) {
-    if (g == nullptr || g->magic != MAGIC || h_m == nullptr || gi < 0 || gi >= GRID || gj < 0 || gj >= GRID || pct < 1 || pct > 100) {
+    if (g == nullptr || g->magic != MAGIC || h_m == nullptr || gi < 0 || gi >= GRID || gj < 0 || gj >= GRID || pct < 1 || pct > 100)
         return SENTAI_RELIEF_E_ARG;
-    }
     const uint8_t* cell = g->hist[gi][gj];
     int tot = 0;
     for (int i = 0; i < BINS; ++i) tot += cell[i];
@@ -667,8 +768,52 @@ int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) {
     return 1;
 }
 
-const uint8_t* sentai_relief_hist(void) {
-    return (g != nullptr && g->magic == MAGIC) ? &g->hist[0][0][0] : nullptr;
+const uint8_t* sentai_relief_hist(void) { return (g != nullptr && g->magic == MAGIC) ? &g->hist[0][0][0] : nullptr; }
+int sentai_relief_pop_dirty_chunk(uint32_t now_ms, uint32_t min_gap_ms, int* chunk_out, int16_t* bx_dm, int16_t* by_dm,
+                                  sentai_relief_box_t* out, int max_out) {
+    if (g == nullptr || g->magic != MAGIC || chunk_out == nullptr || bx_dm == nullptr || by_dm == nullptr || out == nullptr || max_out < 1) {
+        return SENTAI_RELIEF_E_ARG;
+    }
+    const int per_side = GRID / SENTAI_RELIEF_CHUNK;
+    for (int n = 0; n < SENTAI_RELIEF_CHUNKS; ++n) {   // round robin from the chunk after the last one sent
+        const int c = static_cast<int>((g->chunk_cursor + 1u + static_cast<uint32_t>(n)) % SENTAI_RELIEF_CHUNKS);
+        if (!g->chunk_dirty[c]) continue;
+        if (g->chunk_sent_ms[c] != 0u && (now_ms - g->chunk_sent_ms[c]) < min_gap_ms) continue;
+        g->chunk_dirty[c] = 0;
+        g->chunk_sent_ms[c] = now_ms != 0u ? now_ms : 1u;
+        g->chunk_cursor = static_cast<uint32_t>(c);
+        const int ci0 = (c / per_side) * SENTAI_RELIEF_CHUNK, cj0 = (c % per_side) * SENTAI_RELIEF_CHUNK;
+        const float cell_dm = SENTAI_RELIEF_CELL_M * 10.0f;
+        const int16_t ox = static_cast<int16_t>(lrintf(g->n0 * 10.0f + static_cast<float>(ci0) * cell_dm));
+        const int16_t oy = static_cast<int16_t>(lrintf(g->e0 * 10.0f + static_cast<float>(cj0) * cell_dm));
+        int nb = 0;
+        for (int i = 0; i < SENTAI_RELIEF_CHUNK; ++i) {
+            int run_cls = -1, run_dz = 0, run_j0 = 0;      // current run along east: class, height, first cell
+            for (int j = 0; j <= SENTAI_RELIEF_CHUNK; ++j) {
+                int cls = -1, dz = 0;
+                float hm = 0.0f;
+                if (j < SENTAI_RELIEF_CHUNK && sentai_relief_cell(ci0 + i, cj0 + j, 90, 2, &hm) == 1) {
+                    cls = hm >= SENTAI_RELIEF_OBSTACLE_M ? 1 : 0;
+                    dz = cls == 1 ? static_cast<int>(ceilf(hm / SENTAI_RELIEF_CELL_M)) : 0;
+                }
+                if (cls == run_cls && dz == run_dz) continue;
+                if (run_cls >= 0 && nb < max_out) {
+                    sentai_relief_box_t& b = out[nb++];
+                    b.x0_dm = static_cast<int16_t>(ox + static_cast<int16_t>(static_cast<float>(i) * cell_dm));
+                    b.y0_dm = static_cast<int16_t>(oy + static_cast<int16_t>(static_cast<float>(run_j0) * cell_dm));
+                    b.z0_dm = 0;
+                    b.dx_dm = static_cast<int16_t>(cell_dm);
+                    b.dy_dm = static_cast<int16_t>(static_cast<float>(j - run_j0) * cell_dm);
+                    b.dz_dm = static_cast<int16_t>(static_cast<float>(run_dz) * cell_dm);
+                    b.cls = static_cast<uint8_t>(run_cls);
+                }
+                run_cls = cls; run_dz = dz; run_j0 = j;
+            }
+        }
+        *chunk_out = c; *bx_dm = ox; *by_dm = oy;
+        if (nb > 0) return nb;
+    }
+    return 0;
 }
 
 void sentai_relief_set_clock(uint32_t (*now_us_fn)(void)) { g_clock = now_us_fn; }

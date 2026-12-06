@@ -50,3 +50,33 @@ it must be measured on the board.
 
 `relief_host.cc` (harness), `relief_run.py` (export, run, score), `parity.log`.
 Build: `g++ -O2 -Wall -Wextra -Werror -std=c++17 -o relief_host relief_host.cc ../../sentai_relief.cc`.
+
+## Fast form and console export (2026-12-06, builds 1963-1965)
+
+Speed-up variants were measured by AgentNeon (`s287.../agent2/cpp_opt`) and reproduced here from an
+unchanged copy (`neon_opt/`, log `neon_opt/verify.log`). Adopted preset "C3": no image warp and no pyramid
+(the neighbour is sampled on a grid rotated by the pose prior), keyframe templates computed once, 9x9
+window, at most 8 iterations, backward pass warm-started, RANSAC 60 iterations with early stop. The first
+form is kept as `sentai_relief_v1_warp_lk2.cc.txt`. The solver file is built with -O2 (-O3 does not fit
+the OCRAM section).
+
+| q90 AUC | s2 | s3 | s4 (blind) | r4 (short path) |
+|---|---|---|---|---|
+| first form (warp, 2 levels, 11x11, 20 iterations) | 0.879 | 0.850 | 0.870 | 0.829 |
+| fast form C3 (firmware file) | 0.883 | 0.872 | 0.867 | 0.850 |
+
+Board, same short path (logs `fly_r4.log`, `fly_r5.log`, `r4_host_vs_board.log`):
+
+| Flight | Build | Wall / CPU per keyframe | Frames dropped | Board map AUC |
+|---|---|---|---|---|
+| r3 | 1962 first form | 0.69 s / 0.31 s | 20 % | 0.776 |
+| r4 | 1962 first form + SD recorder | 0.92 s / 0.32 s | 61 % | 0.786 (host on the same frames: 0.829) |
+| r5 | 1965 fast form | 0.34 s / 0.15 s | 0 | 0.812 |
+
+Open: the board map is about 0.04 below the host on the same flight; the short path itself scores
+0.83-0.85 on the host, below the long flights.
+
+Console export: `sentai_relief_pop_dirty_chunk()` cuts the grid into 8 x 8 cell (4 x 4 m) chunks; the link
+task sends a changed chunk at most every 2.5 s as chunk ids 1000.. in the existing `#0 EVT C` / `#0 EVT V`
+protocol (obstacle boxes from 0.4 m, ground slabs for free cells), only when the old voxel engine has
+nothing to send. Flight r5: the web console held 371 boxes (210 obstacles) in 22 chunks at landing.

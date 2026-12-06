@@ -375,7 +375,7 @@ target_compile_definitions(sentai_runtime PRIVATE
 
 # EXP-s289: the height-map solver is one tight numeric loop (corner response, warp, Lucas-Kanade); with the
 # default -Os it took about 1 s per keyframe on the M7.  Speed matters more than the few kB (it lives in OCRAM).
-set_source_files_properties(sentai_relief.cc PROPERTIES COMPILE_OPTIONS "-O3;-fno-math-errno")
+set_source_files_properties(sentai_relief.cc PROPERTIES COMPILE_OPTIONS "-O2;-fno-math-errno")  # -O3 does not fit OCRAM (2.8 kB over)
 
 target_link_libraries(sentai_runtime
     libs_base-m7_freertos

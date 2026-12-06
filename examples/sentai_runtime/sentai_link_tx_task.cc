@@ -8,6 +8,7 @@
 
 #include "sentai_link.h"
 #include "sentai_geom.h"
+#include "sentai_relief.h"
 
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
 #include "third_party/freertos_kernel/include/task.h"
@@ -117,6 +118,29 @@ bool pop_due_say(uint32_t t_now, char out[50], uint8_t* sev_out) {
     return found;
 }
 
+// EXP-s289: chunk ids of the plane + parallax height map (sentai_relief) on the console.  The old voxel
+// engine uses 100.. (macro) and 200.. (micro).
+constexpr uint16_t kReliefCidBase = 1000;
+constexpr uint32_t kReliefMinGapMs = 2500;         // one chunk is re-sent at most this often
+extern "C" int sentai_relief_pop_dirty_chunk(uint32_t now_ms, uint32_t min_gap_ms, int* chunk_out, int16_t* bx_dm, int16_t* by_dm,
+                                             sentai_relief_box_t* out, int max_out) __attribute__((weak));
+
+// Next dirty chunk of the height map into the streaming buffer.  Returns the number of boxes (0 = none).
+int pop_relief_chunk(uint32_t t_now, uint16_t* cid, int16_t* bx, int16_t* by) {
+    if (!sentai_relief_pop_dirty_chunk) return 0;
+    static sentai_relief_box_t rb[kMaxChunkBoxes];
+    int chunk = 0;
+    const int n = sentai_relief_pop_dirty_chunk(t_now, kReliefMinGapMs, &chunk, bx, by, rb, kMaxChunkBoxes);
+    if (n <= 0) return 0;                            // not running / nothing new
+    for (int i = 0; i < n; ++i) {
+        s_cur_boxes[i].x0_dm = rb[i].x0_dm; s_cur_boxes[i].y0_dm = rb[i].y0_dm; s_cur_boxes[i].z0_dm = rb[i].z0_dm;
+        s_cur_boxes[i].dx_dm = rb[i].dx_dm; s_cur_boxes[i].dy_dm = rb[i].dy_dm; s_cur_boxes[i].dz_dm = rb[i].dz_dm;
+        s_cur_boxes[i].cls = rb[i].cls;
+    }
+    *cid = static_cast<uint16_t>(kReliefCidBase + chunk);
+    return n;
+}
+
 void tick_map_chunk_stream(uint32_t t_now, uint32_t* last_map_tx_ms, uint32_t* last_stat_tx_ms, uint32_t* last_tot_p) {
     if (!s_map_stream_en && s_dump_cursor < 0) return;
     // 5x Turbo Chunk Streaming: 85ms pacing x 5 boxes/pkt = up to 58 boxes/sec over 57.6k radio!
@@ -144,6 +168,10 @@ void tick_map_chunk_stream(uint32_t t_now, uint32_t* last_map_tx_ms, uint32_t* l
                 n = sentai_geom_pop_dirty_chunk(&cid, s_cur_boxes, kMaxChunkBoxes);
                 if (n > 0) sentai_geom_chunk_meta(cid, &bx, &by, &bz, &step);
                 sentai_geom_unlock();
+            }
+            if (n == 0 && cid == 0) {                // nothing from the voxel engine: the height map (EXP-s289)
+                n = pop_relief_chunk(t_now, &cid, &bx, &by);
+                if (n > 0) { bz = 0; step = 5; } else { cid = 0; }
             }
         }
         if (n > 0) {

@@ -220,7 +220,7 @@ void sentai_relief_task_stats(uint32_t* out20) {
     out16[5] = s_solves; out16[6] = (s_solves > 0u) ? (s_solve_us_sum / s_solves) : 0u;
     out16[7] = s_solve_us_max; out16[8] = s_solve_us_last;
     out16[9] = (s_solves > 0u) ? (s_cpu_us_sum / s_solves) : 0u;
-    out16[10] = st.keyframes;                        // (the largest queue fill is out[4] >> 16) out16[11] = st.pairs_used; out16[12] = st.pairs_tried; out16[13] = st.points;
+    out16[10] = st.keyframes; out16[11] = st.pairs_used; out16[12] = st.pairs_tried; out16[13] = st.points;                        // (the largest queue fill is out[4] >> 16)
     out16[14] = st.last_corners; out16[15] = st.last_nb;
     out20[16] = st.us_corners; out20[17] = st.us_warp; out20[18] = st.us_track; out20[19] = st.us_plane;
 }

@@ -1,0 +1,96 @@
+// sentai_relief.h -- ground relief (height above the ground plane) from the nadir camera in motion.
+//
+// EXP-s287 / EXP-s289.  Method: plane + parallax (Irani & Anandan 1996) on sparse corners, star topology:
+// corners of a keyframe are tracked (pyramid Lucas-Kanade, both ways) into up to SENTAI_RELIEF_MAX_NB earlier
+// frames that were first warped by the pose prior; a RANSAC homography takes out the ground plane; what is
+// left along the baseline is parallax, i.e. height.  One height per corner (Huber fit over the neighbours),
+// accumulated in a per-cell height histogram.  Host reference with the same maths: experiments/
+// s287_local_map_forgetting/m17_stream.py (derived from AgentNeon's m16).
+//
+// Plain C++, no OS, no heap, no I/O: all state lives in a caller-supplied arena (SDRAM on the board).  Not
+// re-entrant: one context, one caller task.  Every loop is bounded by the SENTAI_RELIEF_* constants.
+#ifndef SENTAI_RELIEF_H_
+#define SENTAI_RELIEF_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SENTAI_RELIEF_W 160
+#define SENTAI_RELIEF_H 120
+#define SENTAI_RELIEF_RING 32          // frames kept (keyframe + up to 31 earlier ones)
+#define SENTAI_RELIEF_MAX_CORNERS 220
+#define SENTAI_RELIEF_MAX_NB 10        // neighbours per keyframe
+#define SENTAI_RELIEF_GRID 128         // cells per side
+#define SENTAI_RELIEF_CELL_M 0.5f
+#define SENTAI_RELIEF_BINS 44          // height histogram, 0.1 m bins from -0.8 m
+#define SENTAI_RELIEF_BIN_M 0.1f
+#define SENTAI_RELIEF_H_LO_M (-0.8f)
+
+// Return codes of this module (negative = error).  Mapped to error_codes.csv when the task is wired in.
+#define SENTAI_RELIEF_OK 0
+#define SENTAI_RELIEF_E_ARG (-1)       // null pointer / arena too small / not initialised
+#define SENTAI_RELIEF_E_POSE (-2)      // pose not finite
+
+typedef struct {
+    float n, e;                        // position, local north / east (m)
+    float alt;                         // height above the take-off ground (m)
+    float roll, pitch, yaw;            // rad
+} sentai_relief_pose_t;
+
+typedef struct {
+    uint32_t frames;                   // frames pushed
+    uint32_t keyframes;                // keyframes that produced points
+    uint32_t key_no_nb;                // keyframes skipped: fewer than 4 usable neighbours
+    uint32_t key_no_corners;           // keyframes skipped: fewer than 25 corners
+    uint32_t pairs_tried;
+    uint32_t pairs_used;
+    uint32_t pairs_lk_fail;            // fewer than 20 corners survived tracking
+    uint32_t pairs_h_fail;             // homography inlier share below the limit
+    uint32_t pairs_scale_fail;         // image shift / pose baseline ratio outside the limits
+    uint32_t points;                   // corner heights accepted
+    uint32_t points_off_grid;
+    uint32_t cand_overflow;            // corner candidate list was full
+    uint32_t last_corners;             // corners of the last keyframe
+    uint32_t last_nb;                  // neighbours used by the last keyframe
+    uint32_t us_corners, us_warp, us_track, us_plane;   // stage times of the last keyframe (needs set_clock)
+} sentai_relief_stats_t;
+
+// Bytes the arena must have.
+size_t sentai_relief_arena_bytes(void);
+
+// Take the arena and clear all state.  (n0, e0) is the world position of the grid corner (cell 0, 0).
+int sentai_relief_init(void* arena, size_t bytes, float n0, float e0);
+
+// Camera constants: ground metres per unit of normalised image coordinate at 1 m height (ku along the image
+// u axis, kv along v), and the optical-centre offset in 320x240 pixels.  Defaults: 0.5607, 0.4205, 0, 0.
+int sentai_relief_set_camera(float ku, float kv, float u_off_px, float v_off_px);
+
+// Push one 160x120 luma frame with the pose valid at the time the frame was exposed.  Every 4th frame is a
+// keyframe and is solved here (this is the expensive call).  Returns the number of points added (>= 0) or a
+// negative error code.
+int sentai_relief_push(const uint8_t* img160, const sentai_relief_pose_t* pose);
+
+// Height of a cell at a percentile of its histogram (e.g. 90).  Returns 1 and writes *h_m when the cell has
+// at least min_count points, 0 when it has not, negative on a bad argument.
+int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m);
+
+// Raw histogram, SENTAI_RELIEF_GRID * SENTAI_RELIEF_GRID * SENTAI_RELIEF_BINS bytes (north, east, bin).
+const uint8_t* sentai_relief_hist(void);
+
+int sentai_relief_get_stats(sentai_relief_stats_t* out);
+
+// Optional microsecond clock (wrapping uint32) for the per-stage times in the stats.  Null = no timing.
+void sentai_relief_set_clock(uint32_t (*now_us_fn)(void));
+
+// 2x2 box average, 320x240 -> 160x120.
+void sentai_relief_downsample2(const uint8_t* src320, uint8_t* dst160);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // SENTAI_RELIEF_H_

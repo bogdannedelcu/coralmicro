@@ -1,0 +1,12 @@
+== host module on the frames recorded in flight r4 (same code as the board build)
+arena 1597832 bytes | frames 2779 keyframes 353 (no neighbours 311, no corners 0) | pairs 3052 used of 5834 (lk 298, plane 2239, scale 245) | points 19001 (off grid 0) | candidate overflow 0 | errors 0 | host: 9.80 ms per solved keyframe, max 22.20 ms
+  grid_r4_relief_q85         cells  605 (25 %) | AUC 0.822 | found at 20/10/5 % false: 71/49/26 % | >= 0.4 m: found 71 %, false 19.7 % (away from obstacles  4.1 %) | >= 0.8 m: found 57 %, false 11.2 % (away from obstacles  2.1 %) | height error -0.34 m
+  grid_r4_relief_q90         cells  605 (25 %) | AUC 0.829 | found at 20/10/5 % false: 74/52/30 % | >= 0.4 m: found 78 %, false 24.9 % (away from obstacles  6.2 %) | >= 0.8 m: found 62 %, false 14.3 % (away from obstacles  2.1 %) | height error -0.30 m
+== neon C3 on r4
+arena 1816548 bytes | frames 2779 keyframes 384 (no neighbours 280, no corners 0) | pairs 3239 used of 5834 (lk 488, plane 1982, scale 125) | points 22241 (off grid 0) | candidate overflow 0 | errors 0 | host: 3.13 ms per solved keyframe, max 8.71 ms
+  grid_r4_neonC3_q85         cells  623 (26 %) | AUC 0.846 | found at 20/10/5 % false: 75/64/47 % | >= 0.4 m: found 75 %, false 19.8 % (away from obstacles  8.1 %) | >= 0.8 m: found 64 %, false 10.0 % (away from obstacles  1.8 %) | height error -0.31 m
+  grid_r4_neonC3_q90         cells  623 (26 %) | AUC 0.850 | found at 20/10/5 % false: 77/63/45 % | >= 0.4 m: found 79 %, false 25.5 % (away from obstacles 10.8 %) | >= 0.8 m: found 69 %, false 12.3 % (away from obstacles  1.8 %) | height error -0.25 m
+== python reference m17 on r4
+r4 BACK=30 FWD=0 NNB=10 RSTEP=4: 398 keyframes, 3305 pairs used of 5822 tried, 18753 points, 19 s
+  grid_r4_m17_b30f0n10_q85   cells  605 (25 %) | AUC 0.830 | found at 20/10/5 % false: 74/61/46 % | >= 0.4 m: found 74 %, false 16.8 % (away from obstacles  7.9 %) | >= 0.8 m: found 60 %, false  7.7 % (away from obstacles  1.0 %) | height error -0.39 m
+  grid_r4_m17_b30f0n10_q90   cells  605 (25 %) | AUC 0.821 | found at 20/10/5 % false: 74/59/38 % | >= 0.4 m: found 78 %, false 23.0 % (away from obstacles  8.9 %) | >= 0.8 m: found 63 %, false 11.5 % (away from obstacles  1.0 %) | height error -0.34 m
