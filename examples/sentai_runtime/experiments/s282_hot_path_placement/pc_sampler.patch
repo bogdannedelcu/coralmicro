@@ -1,0 +1,68 @@
+diff --git a/libs/base/timer.cc b/libs/base/timer.cc
+index 99249e18..e1be6ce1 100644
+--- a/libs/base/timer.cc
++++ b/libs/base/timer.cc
+@@ -119,8 +119,63 @@ void TimerSetRtcTime(uint32_t sec) {
+ // builds without the camera library (and the M4) link unchanged.
+ extern "C" __attribute__((weak)) void sentai_cam_deferred_flip_isr(void) {}
+ 
++// EXP-s282 (diagnostic, not for release): program-counter sampler on GPT1
++// output compare 3.  Armed from the REPL by writing OCR3 and setting OF3IE
++// (before the camera starts, so IR is not shared yet); re-arms itself every
++// kPcsPeriodUs until the buffer is full, then polls at 10 Hz for g_pcs_count = 0.  A sample is the
++// stacked PC of the interrupted task and the running TCB; 0xFFFExxxx when
++// the interrupt nested on another handler (see below); the stacked LR is kept too.  GPT1_IRQn runs at priority 5, so
++// critical sections and handlers at priority 0..4 are seen only at their exit.
++#if (__CORTEX_M == 7)
++extern "C" void* volatile pxCurrentTCB;
++namespace {
++constexpr uint32_t kPcsSamples = 32768u;
++constexpr uint32_t kPcsPeriodUs = 487u;
++}  // namespace
++extern "C" {
++volatile uint32_t g_pcs_count = 0;
++uint32_t g_pcs_pc[kPcsSamples] __attribute__((section(".sdram_bss.pcs")));
++uint32_t g_pcs_tcb[kPcsSamples] __attribute__((section(".sdram_bss.pcs")));
++uint32_t g_pcs_lr[kPcsSamples] __attribute__((section(".sdram_bss.pcs")));
++}
++#endif
++
+ extern "C" void GPT1_IRQHandler() {
+   uint32_t sr = GPT1->SR;
++#if (__CORTEX_M == 7)
++  if ((sr & GPT_SR_OF3_MASK) && (GPT1->IR & GPT_IR_OF3IE_MASK)) {
++    GPT1->SR = GPT_SR_OF3_MASK;
++    const uint32_t i = g_pcs_count;
++    if (i < kPcsSamples) {
++      uint32_t pc = 0xFFFE0000u;  // nested: | 0x1000 + IRQ number, or SHCSR active bits
++      uint32_t lr = 0u;
++      if (SCB->ICSR & SCB_ICSR_RETTOBASE_Msk) {
++        const uint32_t* f = reinterpret_cast<const uint32_t*>(__get_PSP());
++        pc = f[6];
++        lr = f[5];
++      } else {
++        pc |= (SCB->SHCSR & 0x0FFFu);
++        for (uint32_t w = 0u; w < 7u; ++w) {
++          uint32_t act = NVIC->IABR[w];
++          if (w == (static_cast<uint32_t>(GPT1_IRQn) >> 5)) {
++            act &= ~(1u << (static_cast<uint32_t>(GPT1_IRQn) & 31u));
++          }
++          if (act != 0u) {
++            pc = 0xFFFE1000u | (w * 32u + static_cast<uint32_t>(__builtin_ctz(act)));
++            break;
++          }
++        }
++      }
++      g_pcs_lr[i] = lr;
++      g_pcs_pc[i] = pc;
++      g_pcs_tcb[i] = reinterpret_cast<uint32_t>(pxCurrentTCB);
++      g_pcs_count = i + 1u;
++      GPT1->OCR[2] = GPT1->CNT + kPcsPeriodUs;
++    } else {
++      GPT1->OCR[2] = GPT1->CNT + 100000u;  // idle poll: restart by writing g_pcs_count = 0
++    }
++  }
++#endif
+   if (sr & GPT_SR_OF2_MASK) {
+     GPT1->SR = GPT_SR_OF2_MASK;
+     GPT1->IR &= ~GPT_IR_OF2IE_MASK;

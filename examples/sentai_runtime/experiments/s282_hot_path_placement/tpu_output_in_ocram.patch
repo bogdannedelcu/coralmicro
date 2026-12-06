@@ -1,0 +1,56 @@
+diff --git a/libs/tpu/edgetpu_executable.cc b/libs/tpu/edgetpu_executable.cc
+index bd25e39f..0edf38c4 100644
+--- a/libs/tpu/edgetpu_executable.cc
++++ b/libs/tpu/edgetpu_executable.cc
+@@ -233,14 +233,25 @@ int TensorDataTypeSize(platforms::darwinn::DataType data_type) {
+ }
+ }  // namespace
+ 
++extern "C" { volatile uint32_t g_exp_ocram_out_used = 0; }
++
+ namespace coralmicro {
+ 
+ EdgeTpuExecutable::EdgeTpuExecutable(const platforms::darwinn::Executable* exe)
+     : executable_(exe) {
+   if (executable_->output_layers()) {
+     for (const auto* output_layer : *(executable_->output_layers())) {
+-      output_layers_[output_layer->name()->c_str()] =
+-          new OutputLayer(output_layer);
++      OutputLayer* ol_x = new OutputLayer(output_layer);
++      output_layers_[output_layer->name()->c_str()] = ol_x;
++      {  // EXP-s282 experiment: bump-allocate the raw output buffers from OCRAM.
++        static uint8_t s_ocram_out[60 * 1024]
++            __attribute__((aligned(32), section(".ocram_bss")));
++        const uint32_t need = (ol_x->alloc_size() + 31u) & ~31u;
++        if (g_exp_ocram_out_used + need <= sizeof(s_ocram_out)) {
++          ol_x->fast_ = s_ocram_out + g_exp_ocram_out_used;
++          g_exp_ocram_out_used += need;
++        }
++      }
+     }
+   }
+ }
+@@ -747,7 +758,7 @@ bool OutputLayer::SignedDataType(platforms::darwinn::DataType type) {
+ }
+ 
+ void OutputLayer::Relayout(uint8_t* dest) const {
+-  uint8_t* src = output_buffer_.get();
++  uint8_t* src = fast_ ? fast_ : output_buffer_.get();
+   const auto data_type_size = DataTypeSize();
+   const int z_bytes = z_dim() * data_type_size;
+ 
+diff --git a/libs/tpu/edgetpu_executable.h b/libs/tpu/edgetpu_executable.h
+index ec04c3b9..4f0555d1 100644
+--- a/libs/tpu/edgetpu_executable.h
++++ b/libs/tpu/edgetpu_executable.h
+@@ -36,7 +36,9 @@ class OutputLayer {
+         active_tile_x_sizes_(std::make_unique<int[]>(x_dim())) {}
+   OutputLayer(const OutputLayer&) = delete;
+   OutputLayer& operator=(const OutputLayer&) = delete;
+-  uint8_t* output_buffer() { return output_buffer_.get(); }
++  uint8_t* output_buffer() { return fast_ ? fast_ : output_buffer_.get(); }
++  // EXP-s282 experiment: raw TPU output in OCRAM instead of the SDRAM heap.
++  uint8_t* fast_ = nullptr;
+   // sentai diag: the size of the heap buffer actually allocated (must be >=
+   // the output bulk-IN DMA size or GetOutputs overflows it).
+   uint32_t alloc_size() const {
