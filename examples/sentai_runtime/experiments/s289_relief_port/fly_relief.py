@@ -8,6 +8,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); S287 = os.path.join(os.path.dirname(HERE), "s287_local_map_forgetting")
 TAG = sys.argv[1]; DIV = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[1] != "check" else 3
 CHECK_YAW = float(sys.argv[2]) if TAG == "check" and len(sys.argv) > 2 else 170.0   # fly_relief.py check <heading deg>: path check only
+LOOP_ALT = float(os.environ.get("LOOP_ALT", "7.0"))
 PATH = os.environ.get("PATH_KIND", "eight")     # eight: short figure-eight at 5-7.5 m; shark: spirals and double laps, 5-9 m; wide: the facade path at 11 m
 FWD = int(os.environ.get("FWD", "0"))        # every FWD-th forward-camera frame also goes into the map (0 = off)
 REC = os.environ.get("REC", "0") == "1"      # also record the frames to SD (EXP-s287 recorder) for a host run on the same flight
@@ -29,6 +30,18 @@ def path(x0, y0, yaw0, long_way=False, home_leg=3.0, high=False):
         t.turn(2.5, 720.0, 7.5, "A", snaps=(18, 36, 54)); t.turn(2.5, -720.0, 7.5, "B", snaps=(18, 36, 54))
         t.fwd(0.5, 7.5, "leave"); t.turn(4.0, 90.0, 7.5, "home_turn", snaps=(9,)); t.fwd(home_leg, 7.5, "home_leg")
         if not high: t.turn(1.5, -360.0, 4.0, "descent")
+        return t.P
+    if PATH == "rings":                                              # three circles of growing radius through one point, east of the pad
+        t.fwd(2.0, a0, "clear_post"); t.turn(2.0, 90.0, a0, "to_east"); t.fwd(3.0, LOOP_ALT, "ramp")
+        t.turn(2.0, -360.0, LOOP_ALT, "ring_a", snaps=(18,)); t.turn(2.75, -360.0, LOOP_ALT, "ring_b", snaps=(18,)); t.turn(3.5, -360.0, LOOP_ALT, "ring_c", snaps=(9, 27))
+        t.turn(2.0, -360.0, LOOP_ALT, "ring_d", snaps=(18,))
+        t.turn(1.5, 180.0, LOOP_ALT, "home_turn"); t.fwd(home_leg, 5.5, "home_leg", snap=True)
+        return t.P
+    if PATH == "loop":                                               # survey: two rounded rectangles east of the pad, 7 m
+        t.fwd(2.0, a0, "clear_post"); t.turn(2.0, 90.0, a0, "to_east"); t.fwd(3.0, LOOP_ALT, "ramp")
+        t.fwd(5.0, LOOP_ALT, "a1", snap=True); t.turn(2.0, 180.0, LOOP_ALT, "a2"); t.fwd(5.0, LOOP_ALT, "a3", snap=True); t.turn(2.0, 180.0, LOOP_ALT, "a4")
+        t.fwd(9.0, LOOP_ALT, "b1"); t.turn(2.0, 180.0, LOOP_ALT, "b2", snaps=(9,)); t.fwd(9.0, LOOP_ALT, "b3", snap=True); t.turn(2.0, 180.0, LOOP_ALT, "b4")
+        t.turn(1.5, 180.0, LOOP_ALT, "home_turn"); t.fwd(home_leg, 5.5, "home_leg", snap=True)
         return t.P
     left = (0.0 - yaw0 + math.pi) % (2 * math.pi) - math.pi          # turn onto north on a circle, never in place
     if long_way: left -= math.copysign(2 * math.pi, left)            # the other way round
@@ -123,7 +136,7 @@ def main():
             try: r.reset_board()
             finally: r.close()
     print("DONE, board reset to its mission script, USB closed", flush=True)
-    print(subprocess.run([CD.VPY, os.path.join(HERE, "board_eval.py"), TAG], capture_output=True, text=True).stdout.strip()[-1500:], flush=True)
+    print(subprocess.run([CD.VPY, os.path.join(HERE, "board_eval.py"), TAG], capture_output=True, text=True).stdout.strip()[-2400:], flush=True)
 
 
 def checked_path(x0, y0, yaw0, show=print):

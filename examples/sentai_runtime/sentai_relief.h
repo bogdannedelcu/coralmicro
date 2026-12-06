@@ -52,6 +52,7 @@ typedef struct {
     uint32_t pairs_lk_fail;            // fewer than 20 corners survived tracking
     uint32_t pairs_h_fail;             // homography inlier share below the limit
     uint32_t pairs_scale_fail;         // image shift / pose baseline ratio outside the limits
+    uint32_t pairs_neg_fail;           // ground model sat on a crowd: too many corners below it
     uint32_t points;                   // corner heights accepted
     uint32_t points_off_grid;
     uint32_t cand_overflow;            // corner candidate list was full
@@ -85,8 +86,9 @@ int sentai_relief_push(const uint8_t* img160, const sentai_relief_pose_t* pose);
 // at least min_count points, 0 when it has not, negative on a bad argument.
 int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m);
 
-// Landing use of the map.  A cell is safe when its 90th percentile is below 0.3 m and none of its 4 neighbours
-// is flagged at 0.5 m.  Returns 1 / 0.
+// Landing use of the map.  A cell is safe when it has at least 5 points, its 90th percentile is below 0.3 m,
+// the dense evidence (when on) does not flag it, and each of its 4 neighbours was seen and is below 0.5 m
+// (85th percentile).  Returns 1 / 0.
 int sentai_relief_cell_safe(int gi, int gj);
 // Centre (world north / east, m) of the largest square of safe cells, the nearest to (ref_n, ref_e) among
 // equals.  Returns the side of the square in cells (0 = none), negative on a bad argument.  One caller at a time.

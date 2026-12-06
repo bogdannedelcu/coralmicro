@@ -29,6 +29,17 @@ for k in (2, 3):
             if safe[i:i + k, j:j + k].all() and (T[i:i + k, j:j + k] >= 0).all(): calls += 1; wrong += bool((T[i:i + k, j:j + k] == 1).any())
     print("  squares %.1f m of board-safe cells: %d, with a true obstacle inside: %d (%.1f %%)" % (k * 0.5, calls, wrong, 100.0 * wrong / max(1, calls)))
 P = np.load(os.path.join(HERE, "truth_plaza.npz")); ph = P["h"]; pn0, pe0 = float(P["n0"]), float(P["e0"])
+PL = np.full((G, G), np.nan)                        # the plaza scan on the board grid: also covers what the flight snapshots did not
+for i in range(G):
+    for j in range(G):
+        pi, pj = int(np.floor((n0 + (i + 0.5) * 0.5 - pn0) / 0.5)), int(np.floor((e0 + (j + 0.5) * 0.5 - pe0) / 0.5))
+        if 0 <= pi < ph.shape[0] and 0 <= pj < ph.shape[1]: PL[i, j] = ph[pi, pj]
+for k in (2, 3):
+    calls = wrong = 0
+    for i in range(G - k):
+        for j in range(G - k):
+            if safe[i:i + k, j:j + k].all() and np.isfinite(PL[i:i + k, j:j + k]).all(): calls += 1; wrong += bool(PL[i:i + k, j:j + k].max() >= 0.4)
+    print("  squares %.1f m of board-safe cells against the plaza scan: %d, with an obstacle (>= 0.4 m) inside: %d (%.1f %%)" % (k * 0.5, calls, wrong, 100.0 * wrong / max(1, calls)))
 if pad[2] > 0:
     half = pad[2] / 2.0
     def box(h2):

@@ -42,7 +42,10 @@ constexpr int LK_AREA = LK_N * LK_N;
 constexpr int LK_MAX_ITER = 8;
 constexpr int MAX_CAND = 4800;
 constexpr int RANSAC_ITERS = 60;
-constexpr int KEY_STEP = 4;
+#ifndef SENTAI_RELIEF_KEY_STEP
+#define SENTAI_RELIEF_KEY_STEP 4
+#endif
+constexpr int KEY_STEP = SENTAI_RELIEF_KEY_STEP;   // every KEY_STEP-th kept frame is a keyframe
 constexpr int MIN_NB = 4;
 constexpr int MIN_CORNERS = 25;
 constexpr float PXR = 285.36f;
@@ -55,6 +58,11 @@ constexpr float BASE_MIN = 0.04f, BASE_MAX = 0.18f;
 constexpr float STEP_MIN = SENTAI_RELIEF_STEP_MIN;   // least move between kept frames, as a share of the height (0 = keep all)
 constexpr float FB_MAX = 0.20f;                    // forward-backward tracking error (px); 0.5 let tracks straddling an obstacle edge through (EXP-s289)
 constexpr float RANSAC_PX = 0.7f;
+#ifndef SENTAI_RELIEF_NEG_GATE
+#define SENTAI_RELIEF_NEG_GATE 1
+#endif
+constexpr bool NEG_GATE = SENTAI_RELIEF_NEG_GATE != 0;
+constexpr float NEG_SHARE = 0.08f, NEG_RATIO = 0.7f;   // pair dropped: corners below the ground > 8 % of all and > 0.7 x those above
 constexpr float INLIER_MIN = 0.42f;
 constexpr float SCALE_MIN = 0.72f, SCALE_MAX = 1.25f;
 constexpr float EIG_RATIO = 20.0f;
@@ -687,6 +695,30 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     // Angle from the baseline the poses predict to the one the image shows: the heading error of the pose
     // (PX4 yaw bias plus camera mount yaw), seen by every pair; averaged in the stats.
     const float yerr = atan2f(bpx * biy - bpy * bix, bpx * bix + bpy * biy);
+    const float b160x = 2.0f * scale * bpx, b160y = 2.0f * scale * bpy;
+    float rx[MAXC], ry[MAXC], mx[MAXC], my[MAXC];
+    int nm = 0;
+    for (int i = 0; i < n_ok; ++i) {
+        double u, v;
+        hom_apply(hr, a[i][0], a[i][1], &u, &v);
+        rx[i] = static_cast<float>(u) - q0[i][0]; ry[i] = static_cast<float>(v) - q0[i][1];
+        if (inl[i]) { mx[nm] = rx[i]; my[nm] = ry[i]; ++nm; }
+    }
+    float zx = 0.0f, zy = 0.0f;
+    if (nm >= 10) { zx = median_of(mx, nm); zy = median_of(my, nm); }
+    // Ground model caught on a crowd: over many people most corners sit on heads and shoulders, and the plane
+    // fit can settle on them instead of the pavement (seen at 11 m, where the scale check no longer rejects
+    // it: flight f2 0.764 -> 0.83).  Then the real ground shows parallax AGAINST the baseline, i.e. below the
+    // "ground", which nothing is.  Such a pair is dropped.  Found and tuned by AgentNeon (agent2/f2_diag).
+    if (NEG_GATE) {
+        const float bn = hypotf(bpx, bpy) + 1e-6f, ux = bpx / bn, uy = bpy / bn;
+        int n_neg = 0, n_pos = 0;
+        for (int i = 0; i < n_ok; ++i) {
+            const float pr = (rx[i] - zx) * ux + (ry[i] - zy) * uy;
+            if (pr < -RANSAC_PX) ++n_neg; else if (pr > RANSAC_PX) ++n_pos;
+        }
+        if (static_cast<float>(n_neg) > NEG_SHARE * static_cast<float>(n_ok) && static_cast<float>(n_neg) > NEG_RATIO * static_cast<float>(n_pos)) { g->st.pairs_neg_fail++; return false; }
+    }
     g->st.yaw_err_sum += yerr; g->st.yaw_err_n++;
     // Along-track test of the pose time stamp: in a turn, a pose that is d metres ahead of the image along
     // the path turns the baseline by curvature * d.  Sums for the regression of the heading error on the path
@@ -699,17 +731,6 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
         }
     }
     g->key_yaw_sum += yerr; g->key_yaw_n++;
-    const float b160x = 2.0f * scale * bpx, b160y = 2.0f * scale * bpy;
-    float rx[MAXC], ry[MAXC], mx[MAXC], my[MAXC];
-    int nm = 0;
-    for (int i = 0; i < n_ok; ++i) {
-        double u, v;
-        hom_apply(hr, a[i][0], a[i][1], &u, &v);
-        rx[i] = static_cast<float>(u) - q0[i][0]; ry[i] = static_cast<float>(v) - q0[i][1];
-        if (inl[i]) { mx[nm] = rx[i]; my[nm] = ry[i]; ++nm; }
-    }
-    float zx = 0.0f, zy = 0.0f;
-    if (nm >= 10) { zx = median_of(mx, nm); zy = median_of(my, nm); }
     for (int i = 0; i < n_ok; ++i) {
         const int ci = id[i];
         const int j = g->cnt[ci];
@@ -1134,7 +1155,7 @@ int sentai_relief_push(const uint8_t* img160, const sentai_relief_pose_t* pose) 
     g->pose[sl] = *pose;
     g->count = s + 1;
     g->st.frames = g->count;
-    if (s % KEY_STEP != 1 || s < 25) return 0;
+    if (s % KEY_STEP != (KEY_STEP > 1 ? 1 : 0) || s < 25) return 0;
     return solve_keyframe(s);
 }
 
@@ -1160,11 +1181,19 @@ int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) {
 // that holds ground and the skirt of an obstacle reads low itself, but its neighbour gives it away.
 RELIEF_COLD int sentai_relief_cell_safe(int gi, int gj) {
     float h = 0.0f;
-    if (sentai_relief_cell(gi, gj, 90, 2, &h) != 1 || h >= 0.3f) return 0;
+    // At least 5 points: cells with fewer are near chance (EXP-s289: wrong 1 m squares on five flights 7 of 303
+    // with 2 points, 2 of 206 with 5).
+    if (sentai_relief_cell(gi, gj, 90, 5, &h) != 1 || h >= 0.3f) return 0;
     if (gd != nullptr && gd->rn[gi][gj] >= DENSE_MIN_PIX && gd->rsum[gi][gj] >= DENSE_VETO * static_cast<float>(gd->rn[gi][gj])) return 0;   // dense evidence of an obstacle
+    // The 4 neighbours: each must have been seen (unknown is not free: flight z1 chose a pad whose corner
+    // touched an unseen cell with a person in it) and must stay below 0.5 m at the 85th percentile (a cell that
+    // holds ground and the skirt of an obstacle reads low itself, but its neighbour gives it away).  Seven
+    // board flights, 1 m squares of safe cells with an obstacle in the plaza scan: 35 of 252 without the
+    // "seen" condition, 2 of 83 with it.  Stricter neighbour tests (90th percentile, dense flag) only lost
+    // free space.
     static const int8_t d[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
     for (int k = 0; k < 4; ++k)
-        if (sentai_relief_cell(gi + d[k][0], gj + d[k][1], 85, 2, &h) == 1 && h >= 0.5f) return 0;
+        if (sentai_relief_cell(gi + d[k][0], gj + d[k][1], 85, 2, &h) != 1 || h >= 0.5f) return 0;
     return 1;
 }
 
