@@ -254,6 +254,7 @@ extern void sentai_hirec_stats(uint32_t* out7) __attribute__((weak));
 extern int sentai_relief_task_start(int div) __attribute__((weak));
 extern int sentai_relief_task_stop(void) __attribute__((weak));
 extern void sentai_relief_task_stats(uint32_t* out20) __attribute__((weak));
+extern int sentai_relief_task_origin_cm(int axis) __attribute__((weak));
 extern int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) __attribute__((weak));
 static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
     // EXP-s287 debug capture: gray_snap(cam, 1, 2) prints the 320x240 snapshot as "H|cam|seq|320|240" plus
@@ -311,6 +312,8 @@ static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
                 return mp_obj_new_tuple(20, tup);
             }
             float h_m = 0.0f;
+            // cell 16384 / 16385: world north / east of the grid corner, in cm (the task snaps it to the cell size)
+            if ((cam_id == 16384 || cam_id == 16385) && sentai_relief_task_origin_cm) return mp_obj_new_int(sentai_relief_task_origin_cm(cam_id - 16384));
             if (cam_id < 0 || sentai_relief_cell(cam_id / 128, cam_id % 128, 90, 2, &h_m) != 1) return mp_const_none;
             return mp_obj_new_int((int)(h_m * 100.0f + (h_m >= 0.0f ? 0.5f : -0.5f)));
         }

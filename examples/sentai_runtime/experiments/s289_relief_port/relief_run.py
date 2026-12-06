@@ -10,6 +10,7 @@ GRID, BINS, CELL, H_LO, BIN = 128, 44, 0.5, -0.8, 0.1
 tag = sys.argv[1]; cam = sys.argv[2:6]
 P, IMG, _, _ = sd_load.load(tag, 0.25, cam=0); air = (P[:, 10] > 3.0) & (P[:, 10] < 15.0)
 n0 = math.floor(P[air, 1].min() / CELL) * CELL - 6.0; e0 = math.floor(P[air, 2].min() / CELL) * CELL - 6.0
+if "ORIGIN" in os.environ: n0, e0 = [float(v) for v in os.environ["ORIGIN"].split(",")]   # e.g. the origin the board used
 SUF0 = os.environ.get("SUF", "relief"); binf = os.path.join(HERE, "in_%s_%s.bin" % (tag, SUF0)); outf = os.path.join(HERE, "hist_%s_%s.bin" % (tag, SUF0))
 with open(binf, "wb") as f:
     f.write(struct.pack("<iff", len(P), n0, e0))
@@ -21,6 +22,6 @@ print(subprocess.run([EXE, binf, outf] + cam, capture_output=True, text=True).st
 os.remove(binf)
 hist = np.fromfile(outf, np.uint8).reshape(GRID, GRID, BINS).astype(np.int32); tot = hist.sum(axis=2); cdf = np.cumsum(hist, axis=2)
 for q in (85, 90):
-    g = np.full((GRID, GRID), np.nan, np.float32); m = tot >= 2
+    g = np.full((GRID, GRID), np.nan, np.float32); m = tot >= int(os.environ.get("MINC", "2"))
     b = np.argmax(cdf >= ((tot * q + 99) // 100).clip(1)[:, :, None], axis=2); g[m] = H_LO + (b[m] + 0.5) * BIN
     p = os.path.join(HERE, "grid_%s_%s_q%d.npz" % (tag, SUF, q)); np.savez_compressed(p, h=g, n0=n0, e0=e0, cell=CELL); print(" ", SG.score(tag, p), flush=True)

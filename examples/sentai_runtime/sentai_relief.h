@@ -99,7 +99,8 @@ typedef struct {
 } sentai_relief_box_t;
 
 // Take the next dirty chunk whose last export is at least min_gap_ms old (now_ms: caller's millisecond
-// clock).  Cells with at least 2 points are exported at the 90th percentile, merged along east into runs.
+// clock).  Cells with at least 2 points are exported at the 85th percentile (fewer false
+// obstacle cells than the 90th at the same AUC, EXP-s289), merged along east into runs.
 // Returns the number of boxes (0 = nothing to send), writes the chunk index and its corner (decimetres).
 // May be called from another task than the solver: it only reads the histogram (a cell changing under the
 // read gives at worst a height one bin off, corrected by the next export).

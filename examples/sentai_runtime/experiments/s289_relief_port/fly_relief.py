@@ -64,8 +64,9 @@ def main():
             a = line.split()
             if len(a) == 3 and a[0] == "C": g[int(a[1]) // GRID, int(a[1]) % GRID] = int(a[2]) / 100.0
         p = os.path.join(HERE, "grid_%s_board_q90.npz" % TAG)
-        np.savez_compressed(p, h=g, n0=origin[0] - GRID * CELL / 2, e0=origin[1] - GRID * CELL / 2, cell=CELL)
-        show("  board map: %d cells, grid corner (%.2f, %.2f)" % (int(np.isfinite(g).sum()), origin[0] - 32.0, origin[1] - 32.0))
+        corner = [int(q("sentai.flow.gray_snap(%d, 1, 10)" % c)[0].split()[1]) / 100.0 for c in (16384, 16385)]   # as the board holds it
+        np.savez_compressed(p, h=g, n0=corner[0], e0=corner[1], cell=CELL)
+        show("  board map: %d cells, grid corner (%.2f, %.2f)" % (int(np.isfinite(g).sum()), corner[0], corner[1]))
         json.dump(log, open(os.path.join(HERE, "legs_%s.json" % TAG), "w"))
         if REC:
             show("  recorder: " + str(HR.rec_stats(r)) + " " + str(HR.rec_stop(r)))

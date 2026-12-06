@@ -20,6 +20,7 @@
 //   F5 no valid PX4 pose for a frame       -> frame not used, no_pose++
 //   F6 queue full when a frame arrives     -> frame dropped, drops++
 //   F7 module returns an error for a frame -> errors++, map unchanged for that frame
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -37,6 +38,7 @@ namespace {
 constexpr uint32_t kStackWords = 8192;             // 32 kB: the solver keeps about 16 kB of corner arrays on the stack
 constexpr int kPoseHist = 16;                      // poses kept (one per camera-0 frame, about 22 per second)
 constexpr uint32_t kPoseLagMs = 250;               // the image is this much older than the pose with the same tick (EXP-s287)
+constexpr uint32_t kPoseGapMs = 120;                // history entries further than this from the wanted time are not used
 constexpr uint32_t kPoseMaxAgeMs = 300;            // a PX4 pose older than this is not used
 
 struct pose_rec_t {
@@ -45,6 +47,7 @@ struct pose_rec_t {
 };
 
 void* s_arena = nullptr;
+float s_n0 = 0.0f, s_e0 = 0.0f;                     // world position of the grid corner of the running map
 StackType_t s_stack[kStackWords] __attribute__((section(".sdram_bss")));
 StaticTask_t s_tcb;
 StaticSemaphore_t s_sem_buf;
@@ -117,17 +120,33 @@ void relief_task(void*) {
     }
 }
 
-// Pose held kPoseLagMs before `now_ms`: the history entry nearest to that time.  False when there is none
-// within one frame period.
+// Pose held kPoseLagMs before `now_ms`, interpolated between the two history entries around that time
+// (entries carry the time the pose was received).  False when the history does not bracket it within
+// kPoseGapMs.  Picking the nearest entry instead cost 0.02 AUC in turns (EXP-s289, flight r4).
 bool pose_at_lag(uint32_t now_ms, sentai_relief_pose_t* out) {
     const uint32_t want = now_ms - kPoseLagMs;
     const uint32_t n = s_hist_n < static_cast<uint32_t>(kPoseHist) ? s_hist_n : static_cast<uint32_t>(kPoseHist);
-    uint32_t best = 0xFFFFFFFFu;
+    int ib = -1, ia = -1;                              // newest entry at or before `want`, oldest entry after it
+    uint32_t db = 0xFFFFFFFFu, da = 0xFFFFFFFFu;
     for (uint32_t i = 0; i < n; ++i) {
-        const uint32_t d = s_hist[i].tick_ms > want ? s_hist[i].tick_ms - want : want - s_hist[i].tick_ms;
-        if (d < best) { best = d; *out = s_hist[i].p; }
+        const int32_t d = static_cast<int32_t>(s_hist[i].tick_ms - want);
+        if (d <= 0) { if (static_cast<uint32_t>(-d) < db) { db = static_cast<uint32_t>(-d); ib = static_cast<int>(i); } }
+        else if (static_cast<uint32_t>(d) < da) { da = static_cast<uint32_t>(d); ia = static_cast<int>(i); }
     }
-    return best <= 60u;
+    if (ib < 0 || db > kPoseGapMs) return false;
+    const sentai_relief_pose_t& a = s_hist[ib].p;
+    if (ia < 0 || da > kPoseGapMs) {                   // nothing newer: use the older one if it is close enough
+        if (db > kPoseGapMs / 2u) return false;
+        *out = a; return true;
+    }
+    const sentai_relief_pose_t& b = s_hist[ia].p;
+    const float w = static_cast<float>(db) / static_cast<float>(db + da);
+    float dyaw = b.yaw - a.yaw;                        // shortest way round
+    if (dyaw > 3.14159265f) dyaw -= 6.28318531f; else if (dyaw < -3.14159265f) dyaw += 6.28318531f;
+    out->n = a.n + w * (b.n - a.n); out->e = a.e + w * (b.e - a.e); out->alt = a.alt + w * (b.alt - a.alt);
+    out->roll = a.roll + w * (b.roll - a.roll); out->pitch = a.pitch + w * (b.pitch - a.pitch);
+    out->yaw = a.yaw + w * dyaw;
+    return true;
 }
 
 }  // namespace
@@ -152,7 +171,11 @@ int sentai_relief_task_start(int div) {
     memset(&p, 0, sizeof(p));
     const bool have = sentai_link_get_pose(&p) == 1 && p.have_lpos;
     const float half = 0.5f * SENTAI_RELIEF_GRID * SENTAI_RELIEF_CELL_M;
-    if (sentai_relief_init(s_arena, sentai_relief_arena_bytes(), (have ? p.x : 0.0f) - half, (have ? p.y : 0.0f) - half) != SENTAI_RELIEF_OK) return -5;
+    // Cell edges on whole multiples of the cell size in world coordinates, so maps of different flights (and
+    // the truth grid of the scorer) line up cell on cell.
+    auto snap = [](float v) { return floorf(v / SENTAI_RELIEF_CELL_M) * SENTAI_RELIEF_CELL_M; };
+    s_n0 = snap(have ? p.x : 0.0f) - half; s_e0 = snap(have ? p.y : 0.0f) - half;
+    if (sentai_relief_init(s_arena, sentai_relief_arena_bytes(), s_n0, s_e0) != SENTAI_RELIEF_OK) return -5;
     sentai_relief_set_clock(clock_us);
     s_div = (div < 1) ? 1u : static_cast<uint32_t>(div);
     s_frame_no = 0; s_hist_n = 0;
@@ -166,6 +189,9 @@ int sentai_relief_task_start(int div) {
 
 // Stop feeding the solver.  The map stays readable.  Waits (bounded) for a solve in progress; -3 if it is
 // still running after 3 s.
+// World north (axis 0) or east (axis 1) of the grid corner, in cm.
+int sentai_relief_task_origin_cm(int axis) { return static_cast<int>(lrintf((axis == 0 ? s_n0 : s_e0) * 100.0f)); }
+
 int sentai_relief_task_stop(void) {
     __atomic_store_n(&s_active, 0u, __ATOMIC_RELEASE);
     for (uint32_t waited = 0; waited < 3000u; waited += 20u) {
@@ -184,12 +210,15 @@ void sentai_relief_offer(int cam, uint32_t seq, const uint8_t* luma) {
     sentai_link_pose_t p;
     memset(&p, 0, sizeof(p));
     if (sentai_link_get_pose(&p) == 1 && p.have_lpos && p.have_att && (now_ms - p.t_ms) <= kPoseMaxAgeMs) {
-        pose_rec_t& r = s_hist[s_hist_n % static_cast<uint32_t>(kPoseHist)];
-        r.tick_ms = now_ms;
-        r.p.n = p.x; r.p.e = p.y;
-        r.p.alt = p.home_set ? -(p.z - p.home_z) : p.rel_alt;   // same rule as the nav task
-        r.p.roll = p.roll; r.p.pitch = p.pitch; r.p.yaw = p.yaw;
-        s_hist_n = s_hist_n + 1u;
+        const bool same = s_hist_n != 0u && s_hist[(s_hist_n - 1u) % static_cast<uint32_t>(kPoseHist)].tick_ms == p.t_ms;
+        if (!same) {                                   // one entry per pose received, not per frame
+            pose_rec_t& r = s_hist[s_hist_n % static_cast<uint32_t>(kPoseHist)];
+            r.tick_ms = p.t_ms;                        // time the pose arrived, not the frame time
+            r.p.n = p.x; r.p.e = p.y;
+            r.p.alt = p.home_set ? -(p.z - p.home_z) : p.rel_alt;   // same rule as the nav task
+            r.p.roll = p.roll; r.p.pitch = p.pitch; r.p.yaw = p.yaw;
+            s_hist_n = s_hist_n + 1u;
+        }
     }
     const uint32_t fn = s_frame_no++;
     if ((fn % s_div) != 0u) return;

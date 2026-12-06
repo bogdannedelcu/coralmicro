@@ -792,7 +792,7 @@ int sentai_relief_pop_dirty_chunk(uint32_t now_ms, uint32_t min_gap_ms, int* chu
             for (int j = 0; j <= SENTAI_RELIEF_CHUNK; ++j) {
                 int cls = -1, dz = 0;
                 float hm = 0.0f;
-                if (j < SENTAI_RELIEF_CHUNK && sentai_relief_cell(ci0 + i, cj0 + j, 90, 2, &hm) == 1) {
+                if (j < SENTAI_RELIEF_CHUNK && sentai_relief_cell(ci0 + i, cj0 + j, 85, 2, &hm) == 1) {
                     cls = hm >= SENTAI_RELIEF_OBSTACLE_M ? 1 : 0;
                     dz = cls == 1 ? static_cast<int>(ceilf(hm / SENTAI_RELIEF_CELL_M)) : 0;
                 }

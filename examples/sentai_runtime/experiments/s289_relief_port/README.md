@@ -80,3 +80,16 @@ Console export: `sentai_relief_pop_dirty_chunk()` cuts the grid into 8 x 8 cell 
 task sends a changed chunk at most every 2.5 s as chunk ids 1000.. in the existing `#0 EVT C` / `#0 EVT V`
 protocol (obstacle boxes from 0.4 m, ground slabs for free cells), only when the old voxel engine has
 nothing to send. Flight r5: the web console held 371 boxes (210 obstacles) in 22 chunks at landing.
+
+## Board-vs-host gap explained, plaza reference (2026-12-06, build 1966)
+
+AgentNeon's audit, reproduced: the board centred the grid on the raw take-off position, so its cells were
+offset against the 0.5 m truth grid (host C3 on r4: 0.752 with the board's origin, 0.850 with a snapped
+one). Fixed: origin snapped to the cell size; the pose attached to a frame is interpolated in a history
+stamped with the pose time. Flight r6: board map 0.835, no frames dropped (`fly_r6.log`).
+Console export uses the 85th percentile (false obstacle cells 25.5 -> 19.8 % on r4 at the same AUC).
+
+`truth_heightmap.py` scans the simulator's nadir depth camera over the plaza with the drone on the ground
+(camera restored afterwards) -> `truth_plaza.npz`; `plaza_compare.py <tag>` compares a board map with it
+(`plaza_r6.png`): 81 % of obstacle cells found, 24 % of free cells flagged at 0.4 m; the board maps 3.6 %
+of the scanned plaza (nadir camera only). `truth_cubes.py` draws the flight-snapshot truth as cubes.
