@@ -3258,14 +3258,36 @@ extern "C" volatile uint32_t g_sentai_pxp_deadline_ms = 50;
  * >10x the longest legitimate VGA conversion.  On timeout the PXP is reset
 
  * so the next conversion starts clean; the caller must fail the frame. */
-static bool sentai_pxp_wait_complete(void) {
+// EXP-s283 (2026-12-06): wait on the PXP completion interrupt instead of
+// polling.  The poll loop with taskYIELD() kept the calling task runnable
+// for the whole conversion: measured 4.3 % CPU at VGA and 50 % at SXGA
+// spent in PendSV and in this loop (EXP-s282), time taken from every task
+// of lower priority.
+//
+// Execution model: the interrupt is enabled only for the duration of one
+// wait.  The ISR does NOT clear the complete flag; it masks its own source
+// (CTRL_CLR, atomic) and gives the semaphore, so the other PXP users that
+// poll the flag (libs/camera/camera.cc, aruco_bench.cc) are unaffected.
+// PXP conversions are serialised by their callers, so one semaphore is
+// enough.  Before the scheduler runs, or if the semaphore cannot be
+// created, the old bounded poll is used.
+static StaticSemaphore_t s_pxp_done_storage;
+static SemaphoreHandle_t s_pxp_done = nullptr;
+extern "C" volatile uint32_t g_sentai_pxp_irq_waits = 0;   // conversions completed through the interrupt
+extern "C" volatile uint32_t g_sentai_pxp_poll_waits = 0;  // conversions that used the poll fallback
+
+extern "C" void PXP_IRQHandler(void) {
+  BaseType_t woken = pdFALSE;
+  PXP_DisableInterrupts(DEMO_PXP, kPXP_CompleteInterruptEnable);
+  if (s_pxp_done != nullptr) {
+    (void)xSemaphoreGiveFromISR(s_pxp_done, &woken);  // pdFAIL = already given, harmless
+  }
+  portYIELD_FROM_ISR(woken);
+}
+
+static bool sentai_pxp_wait_poll(void) {
   const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(g_sentai_pxp_deadline_ms);
   while (!(kPXP_CompleteFlag & PXP_GetStatusFlags(DEMO_PXP))) {
-    // W24-T11: PrepTask and InferTask share priority 2 with time slicing
-    // OFF, so a busy-poll here starves InferTask's per-chunk URB submits for
-    // the whole PXP pass (42 ms at SXGA -> prep and invoke serialised, 9.5
-    // fps instead of ~15).  Yield each poll; costs nothing when nobody else
-    // of equal priority is ready.
     taskYIELD();
     if ((int32_t)(xTaskGetTickCount() - deadline) >= 0) {
       PXP_Reset(DEMO_PXP);
@@ -3274,6 +3296,34 @@ static bool sentai_pxp_wait_complete(void) {
     taskYIELD();
   }
   PXP_ClearStatusFlags(DEMO_PXP, kPXP_CompleteFlag);
+  g_sentai_pxp_poll_waits = g_sentai_pxp_poll_waits + 1u;
+  return true;
+}
+
+static bool sentai_pxp_wait_complete(void) {
+  if (xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) {
+    return sentai_pxp_wait_poll();
+  }
+  if (s_pxp_done == nullptr) {
+    s_pxp_done = xSemaphoreCreateBinaryStatic(&s_pxp_done_storage);
+    if (s_pxp_done == nullptr) {
+      return sentai_pxp_wait_poll();
+    }
+    // Must not preempt FreeRTOS critical sections (FromISR API in the handler).
+    NVIC_SetPriority(PXP_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY + 3);
+    NVIC_EnableIRQ(PXP_IRQn);
+  }
+  (void)xSemaphoreTake(s_pxp_done, 0);  // drop a stale give from a timed-out wait
+  // Level interrupt on the complete flag: fires at once if the PXP is already done.
+  PXP_EnableInterrupts(DEMO_PXP, kPXP_CompleteInterruptEnable);
+  const BaseType_t got = xSemaphoreTake(s_pxp_done, pdMS_TO_TICKS(g_sentai_pxp_deadline_ms));
+  PXP_DisableInterrupts(DEMO_PXP, kPXP_CompleteInterruptEnable);
+  if ((got != pdTRUE) || !(kPXP_CompleteFlag & PXP_GetStatusFlags(DEMO_PXP))) {
+    PXP_Reset(DEMO_PXP);
+    return false;
+  }
+  PXP_ClearStatusFlags(DEMO_PXP, kPXP_CompleteFlag);
+  g_sentai_pxp_irq_waits = g_sentai_pxp_irq_waits + 1u;
   return true;
 }
 
