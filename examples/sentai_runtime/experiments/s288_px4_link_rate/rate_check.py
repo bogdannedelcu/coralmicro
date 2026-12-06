@@ -15,7 +15,7 @@ R = []
 while time.time() - t0 < secs:
     time.sleep(1.0); R.append(q("sentai.link.pose(1)"))
 b = q("sentai.link.pose(2)"); dt = time.time() - t0
-for x in R: print("  arming allowed %d | attitude %.1f Hz, local position %.1f Hz, global position %.1f Hz | newest message age %d / %d / %d ms | requests %d" % x)
+for x in R: print("  arming allowed %d | attitude %.1f Hz, local position %.1f Hz, global position %.1f Hz | newest message age %d / %d / %d ms | rate requests %d, stream-off commands %d" % (x[:7] + (x[7] & 0xFFFF, x[7] >> 16)))
 fr, lost, by = b[0] - a[0], b[1] - a[1], b[2] - a[2]
 print("wire: %.0f PX4 frames/s decoded, %.0f/s lost (%.1f %%), %.0f B/s" % (fr / dt, lost / dt, 100.0 * lost / max(1, fr + lost), by / dt))
 print("arm command now returns:", q("sentai.link.command(1, 1, 400, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)"), "(disarm, always allowed)")

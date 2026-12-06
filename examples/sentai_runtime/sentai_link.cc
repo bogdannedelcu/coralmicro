@@ -102,10 +102,10 @@ static volatile int s_rx_filter_telem = 0;
 static constexpr uint32_t kRateMsgId[3]   = {MAVLINK_MSG_ID_ATTITUDE, MAVLINK_MSG_ID_LOCAL_POSITION_NED,
                                              MAVLINK_MSG_ID_GLOBAL_POSITION_INT};
 static constexpr uint32_t kRateWantHz[3]  = {50u, 50u, 10u};   // asked from PX4 (MAV_CMD_SET_MESSAGE_INTERVAL)
-static constexpr uint32_t kRateMinHz[3]   = {20u, 20u, 1u};    // below this: no arming, no take-off
-// Newest message older than this: stream lost.  GLOBAL_POSITION_INT arrives irregularly on the HIL rig
-// (2-7 Hz, gaps up to 1 s, cause not found yet, see experiments/s288), so it only has to be alive.
-static constexpr uint32_t kRateMaxAgeMs[3] = {300u, 300u, 3000u};
+static constexpr uint32_t kRateMinHz[3]   = {20u, 20u, 4u};    // below this: no arming, no take-off
+// Newest message older than this: stream lost.  (GLOBAL_POSITION_INT was irregular, 1-8 Hz, while PX4
+// flooded the port with 430 frames per second; with the unused streams off it is a steady 10 Hz.)
+static constexpr uint32_t kRateMaxAgeMs[3] = {300u, 300u, 1000u};
 static constexpr uint32_t kRateWindowMs   = 1000u;
 static constexpr uint32_t kRateRequestMs  = 2000u;             // at most one request round per 2 s
 static volatile uint32_t s_rate_cnt[3]     = {0, 0, 0};
@@ -118,6 +118,25 @@ static uint32_t s_rate_win_ms = 0, s_rate_req_ms = 0;
 static volatile uint32_t s_px4_frames = 0, s_px4_lost = 0, s_rx_bytes = 0;
 static uint8_t s_px4_seq = 0;
 static bool s_px4_seq_valid = false;
+// Streams of PX4 this board has no use for are switched off on this port (interval -1), as they show up.
+// PX4 "Onboard" mode sends about 430 frames per second here; the board uses four message types.
+static constexpr uint32_t kKeepMsgId[] = {MAVLINK_MSG_ID_HEARTBEAT, MAVLINK_MSG_ID_ATTITUDE,
+    MAVLINK_MSG_ID_LOCAL_POSITION_NED, MAVLINK_MSG_ID_GLOBAL_POSITION_INT, MAVLINK_MSG_ID_STATUSTEXT,
+    MAVLINK_MSG_ID_COMMAND_ACK, MAVLINK_MSG_ID_COMMAND_LONG, MAVLINK_MSG_ID_EXTENDED_SYS_STATE};
+static constexpr int kUnwantedSlots = 32;          // distinct unwanted message ids tracked
+static constexpr int kUnwantedPerTick = 4;         // at most this many "off" commands per second
+static uint32_t s_unw_id[kUnwantedSlots];
+static uint16_t s_unw_cnt[kUnwantedSlots];
+static int s_unw_n = 0, s_unw_next = 0;
+static volatile uint32_t s_unw_cmds = 0;
+
+static void link_note_unwanted(uint32_t msgid) {
+    for (size_t k = 0; k < sizeof(kKeepMsgId) / sizeof(kKeepMsgId[0]); ++k) if (kKeepMsgId[k] == msgid) return;
+    for (int k = 0; k < s_unw_n; ++k) {
+        if (s_unw_id[k] == msgid) { if (s_unw_cnt[k] < 0xFFFFu) s_unw_cnt[k]++; return; }
+    }
+    if (s_unw_n < kUnwantedSlots) { s_unw_id[s_unw_n] = msgid; s_unw_cnt[s_unw_n] = 1; s_unw_n++; }
+}
 
 static void link_rate_note(int idx, uint32_t now_ms) {
     s_rate_cnt[idx] = s_rate_cnt[idx] + 1u;
@@ -236,13 +255,26 @@ static int link_send_msg(mavlink_message_t* msg) {
 static void link_rate_tick(uint32_t now_ms) {
     const uint32_t el = now_ms - s_rate_win_ms;
     if (el < kRateWindowMs) return;
+    // Unwanted streams seen during the last window: switch off a few of them, round robin.
+    int sent = 0;
+    for (int k = 0; k < s_unw_n && sent < kUnwantedPerTick; ++k) {
+        const int idx = (s_unw_next + k) % s_unw_n;
+        if (s_unw_cnt[idx] == 0) continue;
+        s_unw_cnt[idx] = 0;
+        if (!link_tx_lock()) break;
+        mavlink_msg_command_long_pack(g_link_sysid, g_link_compid, &s_tx_msg, 1, 1, MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+                                      static_cast<float>(s_unw_id[idx]), -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        (void)link_send_locked(&s_tx_msg);
+        s_unw_cmds = s_unw_cmds + 1u;
+        ++sent;
+        s_unw_next = (idx + 1) % s_unw_n;
+    }
     bool low = false;
     for (int i = 0; i < 3; ++i) {
         const uint32_t hz10 = (s_rate_cnt[i] * 10000u) / el;
         s_rate_cnt[i] = 0;
         s_rate_hz_x10[i] = hz10;
-        if (i < 2 && hz10 < (kRateWantHz[i] * 8u)) low = true; // attitude or position below 80 % of the wanted rate
-        if (i == 2 && hz10 < (kRateMinHz[i] * 10u)) low = true;
+        if (hz10 < (kRateWantHz[i] * 8u)) low = true;          // below 80 % of the wanted rate
     }
     s_rate_win_ms = now_ms;
     if (!low || (now_ms - s_rate_req_ms) < kRateRequestMs) return;
@@ -272,6 +304,7 @@ static void link_rx_task(void* param) {
     s_rate_win_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
     s_rate_req_ms = s_rate_win_ms - kRateRequestMs;
     for (int i = 0; i < 3; ++i) { s_rate_cnt[i] = 0; s_rate_hz_x10[i] = 0; }
+    s_unw_n = 0; s_unw_next = 0;
 
     while (g_link_running) {
         uint8_t buf[256];
@@ -307,6 +340,7 @@ static void link_rx_task(void* param) {
                     s_px4_seq = rx_msg.seq;
                     s_px4_seq_valid = true;
                     s_px4_frames = s_px4_frames + 1u;
+                    link_note_unwanted(rx_msg.msgid);
                 }
                 if (rx_msg.compid == 1) {
                     if (rx_msg.msgid == MAVLINK_MSG_ID_ATTITUDE) {
@@ -1076,7 +1110,7 @@ extern "C" int sentai_link_get_rates(uint32_t* out7) {
             out7[i] = s_rate_hz_x10[i];
             out7[3 + i] = now_ms - s_rate_last_ms[i];
         }
-        out7[6] = s_rate_requests;
+        out7[6] = s_rate_requests + (s_unw_cmds << 16);       // low 16 bits: rate requests, high: "off" commands
     }
     return (g_link_running && link_rates_ok(now_ms)) ? 1 : 0;
 }

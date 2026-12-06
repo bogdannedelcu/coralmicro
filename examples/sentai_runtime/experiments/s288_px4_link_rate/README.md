@@ -58,14 +58,34 @@ PARAM_SET, PX4 was rebooted and the value read back (921600).
 Bench checks: with no pose stream the arm command returns -6 and prints the measured rates; disarm
 returns 0. With the stream up the gate opens.
 
+## Unused PX4 streams switched off by the board (builds 1956-1957)
+
+Sampled on the board, PX4 sent 430 frames per second on TELEM2: HIL_ACTUATOR_CONTROLS 28 %, HIGHRES_IMU 11 %,
+GPS_RAW_INT 11 %, ATTITUDE_QUATERNION 10 %, ODOMETRY 5 % and a dozen more; the three messages the board
+decodes were 22 % of it. The receive task now keeps a table of message ids from PX4 that are not in its
+keep list (HEARTBEAT, ATTITUDE, LOCAL_POSITION_NED, GLOBAL_POSITION_INT, STATUSTEXT, COMMAND_ACK,
+COMMAND_LONG, EXTENDED_SYS_STATE) and sends MAV_CMD_SET_MESSAGE_INTERVAL with interval -1 for them, at
+most four per second. This acts on the TELEM2 instance only (the radio and the simulator link keep their
+streams) and needs no PX4 parameter; after a PX4 reboot the streams come back and are switched off again.
+
+| | build 1955 | build 1957 |
+|---|---|---|
+| PX4 frames per second on the port | 433 | 117 |
+| Bytes per second | 28 600 | 4 600 |
+| Frames lost | 6.7 % | 0.0-0.3 % |
+| ATTITUDE / LOCAL_POSITION_NED | 43-45 Hz | 49-51 Hz |
+| GLOBAL_POSITION_INT | 1-8 Hz, gaps to 0.9 s | 10 Hz, steady |
+
+The irregular GLOBAL_POSITION_INT was a consequence of the overloaded port. The arming gate asks for it
+again (4 Hz, newest message at most 1 s old). Logs: `rate_921600_b1956*.log`, `rate_921600_b1957.log`.
+`sentai.link.pose(1)[7]`: low 16 bits = rate request rounds, high bits = stream-off commands sent.
+
 ## Open
 
-- GLOBAL_POSITION_INT (relative altitude, used as height by the mapping) arrives irregularly. Not caused
-  by the repeated requests (build 1955 sent none and shows the same). The gate therefore only requires it
-  to be alive (1 Hz, 3 s). Candidate fix: take height from the local position (44 Hz).
-- 6.7 % of PX4 frames are lost. The board reads the UART one byte at a time through the debug console
-  (`ConsoleM7::M7ConsoleTaskRxFn` -> `DbgConsole_Getchar`); suspected, not proven. Reducing what PX4
-  streams (it sends 433 frames per second, most of them unused here) is the other lever.
-- Not yet flown with the new link settings.
-- The image-to-pose delay of the optical rig is a separate item (to be calibrated from `sd_s1` and a new
-  capture).
+- Why frames were lost at 433 per second is still not proven (suspected: the UART is read one byte at a
+  time through the debug console, `ConsoleM7::M7ConsoleTaskRxFn`). At 117 per second the loss is gone, so
+  this is no longer blocking; the board-to-PX4 direction has not been measured.
+- Flown with 921600 and build 1955 (captures c1 and s2: pose age at the frame 11 ms median); not yet flown
+  with build 1957.
+- MAV_1_MODE is still "Onboard" in PX4; setting it to "Custom" would make PX4 start with the reduced set.
+- The image-to-pose delay of the optical rig is 0.2-0.3 s (EXP-s287 `sync_lag.py`).
