@@ -72,3 +72,27 @@ from SDRAM (`sentai_geom_step` 25 %, `solve_cam0_resid` 24 %, `land_get_or_creat
 - No direct per-region memory speed benchmark under pipeline load (would turn point 2 into numbers).
 - Task stacks and DTCM contents were not profiled (data addresses are not sampled).
 - Only the ground scenario; NavTask and GeomTask in flight were not sampled.
+
+## Second pass after the EXP-s283 fixes, TPU active (build 1945 = 1944 + sampler + GeomTask slot reference)
+
+The mapper works only above 2.6 m, so on the ground GeomTask idles (`full_b1945.txt`, `fullnoflow_b1945.txt`:
+geom 0.0 %).  To load it, `geom` / `geomnoflow` step the same C++ code from the REPL with synthetic poses
+(it then shows under `mp_repl`).
+
+| scenario | idle | flow_pub | det_infer | det_prep | mapper | fps |
+|---|---|---|---|---|---|---|
+| detection + flow, mapper idle (`full`) | 42.7 | 37.0 | 13.8 | 2.6 | 0 | 37.2 |
+| detection, no flow, mapper idle (`fullnoflow`) | 81.6 | - | 11.7 | 3.2 | 0 | 40.7 |
+| detection + flow + mapper stepped (`geom`) | 20.3 | 36.8 | 13.4 | 2.6 | 23.1 | 34.2 |
+| detection + mapper stepped, no flow (`geomnoflow`) | 41.9 | - | 11.4 | 3.1 | 39.3 | 39.4 |
+
+(The stepped mapper runs as fast as the loop allows, so it did 133 pairs without flow against 91 with it;
+its share is not a fixed cost per pair.)
+
+- The mapper does not use the flow result.  It only needed the 80x60 grey slot, which nothing but
+  `flow.start()` enabled.  GeomTask now holds its own reference (EXP-s284), so mapping runs with flow off:
+  133 pairs processed in `geomnoflow`.
+- The mapper is now the largest consumer and runs 96 % from SDRAM: `land_get_or_create` 27.5 % of its time
+  (a hash lookup per pixel), `sentai_geom_step` 22 %, `solve_cam0_resid` 18 %.
+- det_infer: Relayout is still 37 % of the task (4.2 % CPU).
+- A real GeomTask profile needs a flight (pose above 2.6 m); not done.

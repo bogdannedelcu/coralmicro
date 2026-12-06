@@ -1,6 +1,6 @@
 """EXP-s282: program-counter sampling profile of the running firmware (board on USB REPL, on the ground).
 Needs the diagnostic build with the GPT1 output-compare-3 sampler (pc_sampler.patch): 32768 samples, 487 us apart.
-Usage: pc_profile.py <label> [vga|sxga|geom]     -> <label>.json (raw samples) and a text report on stdout."""
+Usage: pc_profile.py <label> [vga|sxga|geom|full|fullnoflow]   (full = detection + flow + GeomTask)     -> <label>.json (raw samples) and a text report on stdout."""
 import sys, time, glob, json, subprocess, bisect, collections
 sys.path.insert(0, "/home/bogdan/.gemini/antigravity-cli/brain/0604e200-2e09-466f-ab1a-3658f4af778c/scratch")
 import sentai_repl as SR
@@ -79,6 +79,10 @@ INIT = ["from sen_link import MODEL_YUV", "sentai.pipeline.stop() if sentai.pipe
     "sentai.tpu.load_slot(0, MODEL_YUV) if not sentai.tpu.slot_ready(0) else None",
     "sentai.pipeline.start(0.30); sentai.flow.enable(); sentai.flow.use_prep_slot(1); sentai.flow.slot_div(1); sentai.flow.start(0)",
     "sentai.rtos.sleep_ms(3000); print('PIPE_OK', sentai.pipeline.stats())"]
+if mode in ("fullnoflow", "geomnoflow"):   # detection + GeomTask, flow never started
+    INIT[5] = "sentai.pipeline.start(0.30)"
+if mode in ("full", "fullnoflow"):
+    INIT.append("sentai.geom.stop(); sentai.geom.clear(); print('GEOM_START', sentai.geom.start(3)); sentai.rtos.sleep_ms(1500)")
 if mode == "sxga":
     INIT = ["sentai.pipeline.stop() if sentai.pipeline.running() else None",
         "sentai.camera.yuv_mode(1); print('HW', sentai.camera.set_hw(1280, 960))",
@@ -102,14 +106,18 @@ try:
           % (GPT1 + 0x18, GPT1 + 0x24, GPT1 + 0x0C, GPT1 + 0x0C), wait=2.0)
     for l in INIT:
         for t in r.run(l, wait=30.0).splitlines():
-            if t[:4] in ("HW 0", "INIT", "LOAD", "STAR", "PIPE"): print("#", t[:90], file=sys.stderr)
-    if mode == "geom":
+            if t[:4] in ("HW 0", "INIT", "LOAD", "STAR", "PIPE", "GEOM"): print("#", t[:90], file=sys.stderr)
+    if mode in ("geom", "geomnoflow"):
         r.run("sentai.geom.stop(); sentai.geom.clear()", wait=3.0); r.run(GEOM_LOOP, wait=3.0)
+        if mode == "geomnoflow":   # GeomTask idle: it only holds the grey-image slot; the mapper is stepped from the REPL
+            print("#", r.run("print('GEOM_IDLE', sentai.geom.start(3), sentai.geom.set_mode(0, 3))", wait=4.0).strip().splitlines()[-2][:60], file=sys.stderr)
         r.run("sentai.sys.poke32(%d, 0); _g()" % g["g_pcs_count"], wait=20.0)
     else:
         r.run("sentai.sys.poke32(%d, 0)" % g["g_pcs_count"], wait=2.0); time.sleep(17.0)
     cnt = val("sentai.sys.peek32(%d)" % g["g_pcs_count"])
     stats = val("sentai.pipeline.stats()")
+    if mode in ("full", "fullnoflow", "geom", "geomnoflow"):
+        print("# geom", val("(sentai.geom.status(), sentai.geom.stats())"), file=sys.stderr); r.run("sentai.geom.stop()", wait=3.0)
     print("# samples", cnt, "pipeline", stats, file=sys.stderr)
     r.run("sentai.pipeline.stop()", wait=5.0)
     def dump(base):

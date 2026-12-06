@@ -8,6 +8,7 @@
 
 #include "sentai_geom.h"
 #include "sentai_link.h"
+#include "sentai_prep.h"
 
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
 #include "third_party/freertos_kernel/include/task.h"
@@ -203,6 +204,12 @@ void run_helix_solve_bg(void) {
 void geom_task_fn(void* /*param*/) {
     s_task_active = true;
     printf("[geom] GeomTask started\r\n");
+    // EXP-s284: the mapper reads the per-camera 80x60 grey images that
+    // PrepTask produces for the FLOW_GRAY slot.  That slot was enabled only
+    // by flow.start(), so mapping silently depended on the flow task (35 %
+    // CPU) although it uses none of its results.  The task now holds its own
+    // reference for as long as it runs.
+    const int slot_ref = sentai_prep_slot_enable(SENTAI_PREP_SLOT_FLOW_GRAY_80x60);
 
     while (s_running) {
         int mode = s_mode;
@@ -250,6 +257,7 @@ void geom_task_fn(void* /*param*/) {
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 
+    if (slot_ref > 0) (void)sentai_prep_slot_disable(SENTAI_PREP_SLOT_FLOW_GRAY_80x60);
     printf("[geom] GeomTask stopped\r\n");
     s_task_active = false;
     if (s_geom_exit_sem) xSemaphoreGive(s_geom_exit_sem);

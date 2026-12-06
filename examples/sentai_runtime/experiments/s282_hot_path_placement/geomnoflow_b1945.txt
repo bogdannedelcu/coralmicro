@@ -1,0 +1,135 @@
+== geomnoflow_b1945 (geomnoflow): 32768 samples, 16.0 s ==
+
+IDLE                  41.9 % of time | ITCM 100%  in-handler 0%
+     56.6 %  ITCM   prvGetExpectedIdleTime
+     41.4 %  ITCM   prvIdleTask
+      1.7 %  ITCM   vPortSuppressTicksAndSleep
+
+mp_repl               39.3 % of time | SDRAM 96%  ITCM 3%  in-handler 1%
+     27.5 %  SDRAM  (anonymous namespace)::land_get_or_create(short, short)
+     22.2 %  SDRAM  sentai_geom_step
+     17.7 %  SDRAM  (anonymous namespace)::solve_cam0_resid((anonymous namespace)::ResKf const&, signed 
+      6.9 %  SDRAM  (anonymous namespace)::highpass_80x60(unsigned char const*, signed char*)
+      6.9 %  SDRAM  (anonymous namespace)::res_accumulate(int, (anonymous namespace)::ResKf const&, floa
+      4.8 %  SDRAM  (anonymous namespace)::cam1_proj_rigid(float, float, float, float, float, float, flo
+      4.4 %  SDRAM  (anonymous namespace)::cam1_ground(float, float, float, float*, float*)
+      2.8 %  ITCM   memcpy
+               <-   70 % called from sentai_prep_copy_cam_gray
+               <-   30 % called from sentai_geom_step
+      2.0 %  SDRAM  (anonymous namespace)::solve_cam0_step(signed char const*, signed char const*, float
+      1.9 %  SDRAM  (anonymous namespace)::bilin_80x60(signed char const*, float, float)
+      1.1 %  SDRAM  (anonymous namespace)::floor_div_int(float, float)
+
+det_infer             11.4 % of time | ITCM 92%  SDRAM 6%  in-handler 1%  OCRAM 1%
+     36.7 %  ITCM   memcpy
+               <-  100 % called from coralmicro::OutputLayer::Relayout(unsigned char*) const
+     26.0 %  ITCM   sentai_tpu_detect
+      6.5 %  ITCM   DCACHE_CleanByRange
+               <-  100 % called from USB_HostSend
+      4.1 %  ITCM   coralmicro::OutputLayer::Relayout(unsigned char*) const
+      3.5 %  ITCM   vPortExitCritical
+               <-   29 % called from xQueueSemaphoreTake
+               <-   23 % called from coralmicro::(anonymous namespace)::TpuUrbRecordDone(coralmicro::(anony
+               <-   23 % called from xQueueGenericSend
+      2.8 %  SDRAM  expf
+               <-  100 % called from sentai_tpu_detect
+      2.5 %  ITCM   flatbuffers::Vector<long>::Get(unsigned long) const
+      1.5 %  ITCM   flatbuffers::Vector<long> const* flatbuffers::Table::GetPointer<flatbuffers::Vector<
+      1.5 %  SDRAM  coralmicro::EdgeTpuExecutable::Invoke(coralmicro::TpuDriver const&, TfLiteContext*, 
+      1.3 %  ITCM   coralmicro::OutputLayer::GetBufferIndex(coralmicro::OutputLayer::YBufferIndex const&
+      1.3 %  handlr system handler, SHCSR 0x400
+      1.2 %  ITCM   flatbuffers::Table::GetOptionalFieldOffset(unsigned short) const
+
+det_prep               3.1 % of time | ITCM 95%  SDRAM 3%  in-handler 1%
+     40.4 %  ITCM   (anonymous namespace)::publish_aux_slots_from_raw(unsigned char*, int)
+     19.5 %  ITCM   DCACHE_CleanInvalidateByRange
+               <-   96 % called from sentai_pxp_xyuv_to_yuv420
+     17.3 %  ITCM   DCACHE_InvalidateByRange
+               <-  100 % called from sentai_pxp_xyuv_to_yuv420
+     10.7 %  ITCM   memcpy
+               <-  100 % called from (anonymous namespace)::publish_aux_slots_from_raw(unsigned char*, int)
+      1.9 %  ITCM   vPortExitCritical
+               <-   37 % called from xQueueGenericSend
+               <-   26 % called from xTaskResumeAll
+               <-   26 % called from xQueueSemaphoreTake
+               <-   11 % called from xQueueGenericReset
+      1.5 %  handlr system handler, SHCSR 0x400
+
+m7_console_task_       1.5 % of time | ITCM 86%  in-handler 14%
+     45.0 %  ITCM   vPortExitCritical
+               <-   47 % called from xQueueGenericSend
+               <-   43 % called from xQueueSemaphoreTake
+     14.0 %  handlr system handler, SHCSR 0x400
+      8.4 %  ITCM   xQueueSemaphoreTake
+      6.5 %  ITCM   SerialManager_Read
+      4.4 %  ITCM   xQueueGenericSend
+      3.6 %  ITCM   DbgConsole_ReadCharacter
+      3.1 %  ITCM   coralmicro::ConsoleM7::M7ConsoleTaskRxFn(void*)
+      2.7 %  ITCM   xTaskGetSchedulerState
+      2.5 %  ITCM   vPortEnterCritical
+      1.9 %  ITCM   xQueueGiveFromISR
+      1.0 %  ITCM   coralmicro::MutexLock::MutexLock(QueueDefinition*)
+      1.0 %  ITCM   SerialManager_ReadNonBlocking
+      1.0 %  ITCM   DbgConsole_Getchar
+      1.0 %  ITCM   vListInsert
+
+link_rx                1.1 % of time | ITCM 53%  SDRAM 28%  in-handler 18%
+     28.7 %  ITCM   vPortExitCritical
+               <-   41 % called from xQueueSemaphoreTake
+               <-   19 % called from xTaskCheckForTimeOut
+               <-   18 % called from xQueueGenericSend
+               <-   12 % called from xTaskResumeAll
+     18.5 %  handlr system handler, SHCSR 0x400
+     15.2 %  SDRAM  link_rx_task(void*)
+     12.4 %  ITCM   xQueueSemaphoreTake
+      3.0 %  SDRAM  mavlink_update_checksum
+      3.0 %  ITCM   coralmicro::ConsoleM7::UartRead(unsigned char*, int, int)
+      3.0 %  ITCM   vListInsert
+      1.9 %  SDRAM  coralmicro::ConsoleM7::GetSingleton()
+      1.7 %  ITCM   vPortEnterCritical
+      1.7 %  SDRAM  ___ZN10coralmicro9ConsoleM78UartReadEPhii_veneer
+      1.4 %  ITCM   prvAddCurrentTaskToDelayedList
+      1.1 %  SDRAM  sentai_health_success
+      1.1 %  ITCM   xTaskGetSchedulerState
+      1.1 %  SDRAM  crc_accumulate
+
+UsbHostTask            0.8 % of time | ITCM 74%  OCRAM 15%  in-handler 10%
+     35.0 %  ITCM   vPortExitCritical
+               <-   43 % called from xQueueSemaphoreTake
+               <-   39 % called from xQueueGenericSend
+               <-   18 % called from xTaskResumeAll
+     10.2 %  handlr system handler, SHCSR 0x400
+      8.3 %  OCRAM  USB_HostEhciTaskFunction
+      7.5 %  ITCM   xEventGroupWaitBits
+      5.5 %  ITCM   xQueueTakeMutexRecursive
+      3.9 %  ITCM   xQueueSemaphoreTake
+      3.9 %  ITCM   USB_HostEdgeTpuPipeCallback
+      2.8 %  OCRAM  USB_HostEhciQtdListRelease
+      2.8 %  OCRAM  USB_HostEhciTransactionDone
+      2.8 %  ITCM   xQueueGenericSend
+      2.4 %  ITCM   OSA_MutexLock
+      2.0 %  ITCM   xQueueGiveMutexRecursive
+      2.0 %  ITCM   coralmicro::TimerMicros()
+      1.6 %  ITCM   xTaskGetSchedulerState
+
+link_tx                0.4 % of time | SDRAM 76%  ITCM 22%  in-handler 2%
+
+Tmr Svc                0.4 % of time | ITCM 71%  in-handler 29%
+
+camera_task            0.1 % of time | ITCM 43%  SDRAM 39%  in-handler 18%
+
+ 216                  0.1 % of time | SDRAM 67%  in-handler 22%  ITCM 11%
+
+nav                    0.0 % of time | SDRAM 53%  ITCM 33%  in-handler 13%
+
+geom                   0.0 % of time | in-handler 40%  ITCM 30%  SDRAM 30%
+
+health_led             0.0 % of time | ITCM 88%  SDRAM 12%
+
+tcpip_thread           0.0 % of time | ITCM 50%  SDRAM 50%
+
+hw_wdog                0.0 % of time | ITCM 100%
+
+usb_device_task        0.0 % of time | ITCM 100%
+
+ALL TASKS EXCEPT IDLE, by code region: SDRAM 67.8%  ITCM 30.1%  in-handler 1.8%  OCRAM 0.3%
