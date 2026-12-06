@@ -233,7 +233,64 @@ int TensorDataTypeSize(platforms::darwinn::DataType data_type) {
 }
 }  // namespace
 
+// EXP-s283: optional fast memory for the raw TPU output buffers.  The
+// application may define this to return a 32-byte aligned region that the
+// USB host controller can DMA into (sentai_runtime: 60 KB of OCRAM).  With
+// the buffers on the SDRAM heap, Relayout of 36 KB cost 9 % CPU (EXP-s282).
+// The weak default returns nullptr, so other applications keep the heap.
+extern "C" __attribute__((weak)) uint8_t* coralmicro_tpu_output_pool(
+    uint32_t* size_out) {
+  if (size_out != nullptr) *size_out = 0u;
+  return nullptr;
+}
+
 namespace coralmicro {
+
+namespace {
+// Bump allocator over the pool; space is reclaimed when the last pooled
+// OutputLayer is destroyed.  Not thread-safe: executables are created and
+// destroyed by model load / unload, which the caller serialises.
+uint32_t g_out_pool_used = 0;
+uint32_t g_out_pool_live = 0;
+
+uint8_t* OutPoolAlloc(uint32_t bytes) {
+  uint32_t pool_size = 0;
+  uint8_t* const pool = coralmicro_tpu_output_pool(&pool_size);
+  const uint32_t need = (bytes + 31u) & ~31u;
+  if ((pool == nullptr) || (need == 0u) || (need > pool_size) ||
+      (g_out_pool_used > pool_size - need)) {
+    return nullptr;
+  }
+  uint8_t* const p = pool + g_out_pool_used;
+  g_out_pool_used += need;
+  g_out_pool_live += 1u;
+  return p;
+}
+
+void OutPoolRelease() {
+  if (g_out_pool_live > 0u) {
+    g_out_pool_live -= 1u;
+    if (g_out_pool_live == 0u) g_out_pool_used = 0u;
+  }
+}
+}  // namespace
+
+OutputLayer::OutputLayer(const platforms::darwinn::Layer* layer)
+    : output_layer_(layer),
+      active_tile_x_sizes_(std::make_unique<int[]>(layer->x_dim())) {
+  const uint32_t bytes =
+      layer->size_bytes() * layer->execution_count_per_inference();
+  output_buffer_ = OutPoolAlloc(bytes);
+  from_pool_ = (output_buffer_ != nullptr);
+  if (!from_pool_) {
+    heap_buffer_ = std::make_unique<uint8_t[]>(bytes);
+    output_buffer_ = heap_buffer_.get();
+  }
+}
+
+OutputLayer::~OutputLayer() {
+  if (from_pool_) OutPoolRelease();
+}
 
 EdgeTpuExecutable::EdgeTpuExecutable(const platforms::darwinn::Executable* exe)
     : executable_(exe) {
@@ -747,7 +804,7 @@ bool OutputLayer::SignedDataType(platforms::darwinn::DataType type) {
 }
 
 void OutputLayer::Relayout(uint8_t* dest) const {
-  uint8_t* src = output_buffer_.get();
+  uint8_t* src = output_buffer_;
   const auto data_type_size = DataTypeSize();
   const int z_bytes = z_dim() * data_type_size;
 

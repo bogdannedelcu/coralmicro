@@ -1181,6 +1181,16 @@ namespace coralmicro {
 // to MicroInterpreter.  2 MB matches the updated kTensorArenaSize
 // in the slow bridge and gives ~1.8× headroom for this model.
 // Arena stays in SDRAM; OCRAM relocation is a separate follow-up.
+// EXP-s283: raw TPU output buffers in OCRAM (libs/tpu/edgetpu_executable.cc
+// takes them from here; the first model loaded gets them, later slots fall
+// back to the heap).  OCRAM has 78 KB free next to .tpu_input.
+static uint8_t s_tpu_output_pool[60 * 1024]
+    __attribute__((aligned(32), section(".ocram_bss")));
+extern "C" uint8_t* coralmicro_tpu_output_pool(uint32_t* size_out) {
+  if (size_out != nullptr) *size_out = sizeof(s_tpu_output_pool);
+  return s_tpu_output_pool;
+}
+
 uint8_t tensor_arena[2 * 1024 * 1024]
     __attribute__((aligned(32)))
     __attribute__((section(".sdram_noinit,\"aw\",%nobits @")));   // EXP-s279: not zeroed at boot (TFLM initialises what it allocates)

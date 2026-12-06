@@ -29,14 +29,14 @@ namespace coralmicro {
 
 class OutputLayer {
  public:
-  explicit OutputLayer(const platforms::darwinn::Layer* layer)
-      : output_layer_(layer),
-        output_buffer_(std::make_unique<uint8_t[]>(
-            layer->size_bytes() * layer->execution_count_per_inference())),
-        active_tile_x_sizes_(std::make_unique<int[]>(x_dim())) {}
+  // EXP-s283: the raw output buffer comes from the application's fast pool
+  // (coralmicro_tpu_output_pool, edgetpu_executable.cc) when it fits, else
+  // from the heap as before.
+  explicit OutputLayer(const platforms::darwinn::Layer* layer);
+  ~OutputLayer();
   OutputLayer(const OutputLayer&) = delete;
   OutputLayer& operator=(const OutputLayer&) = delete;
-  uint8_t* output_buffer() { return output_buffer_.get(); }
+  uint8_t* output_buffer() { return output_buffer_; }
   // sentai diag: the size of the heap buffer actually allocated (must be >=
   // the output bulk-IN DMA size or GetOutputs overflows it).
   uint32_t alloc_size() const {
@@ -85,7 +85,9 @@ class OutputLayer {
   int z_dim() const { return output_layer_->z_dim(); }
 
   const platforms::darwinn::Layer* output_layer_;
-  std::unique_ptr<uint8_t[]> output_buffer_;
+  uint8_t* output_buffer_ = nullptr;             // pool or heap_buffer_.get()
+  std::unique_ptr<uint8_t[]> heap_buffer_;       // owns the buffer when the pool did not fit
+  bool from_pool_ = false;
   std::unique_ptr<int[]> active_tile_x_sizes_;
 };
 
