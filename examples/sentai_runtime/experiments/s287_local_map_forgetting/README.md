@@ -60,3 +60,28 @@ Literature check (agent report, sources not re-read by me): modulo window as in 
 costmap; frustum-accelerated decay in STVL (Macenski 2020), 5-15 s for local maps; clamped log-odds
 (OctoMap) as the usual hysteresis; Dynablox requires observed neighbours for "free".  None covers free-space
 evidence from monocular motion residual.  Note: A2 forbids overflying uninvolved persons.
+
+## 4. Is the chosen landing point really free?  (`eval_pad.py`, primary metric: false-safe)
+
+Objective set by the user on 2026-12-06: safe landing from geometry only, no TPU; people count as any other
+object above ground.  Per truth snapshot, the point the firmware would pick at that moment (max_r 6 m) is
+checked against the truth cells within 0.75 m.  21 snapshots in three flights; pads are requested at
+arbitrary moments of the flight, not after a dedicated scan; crowded plaza (a blind choice is unsafe in
+56-84 % of the cases).
+
+| picker | safe | UNSAFE | unknown | declined |
+|---|---|---|---|---|
+| `pick_pad` (old score) | 6 | 13 | 2 | - |
+| `pick_pad_safe`, any clearance | 14 | 4 | 0 | 3 |
+| `pick_pad_safe`, verified clearance >= 0.75 m | 14 | 3 | 0 | 4 |
+| `pick_pad_safe`, verified clearance >= 1.25 m | 10 | 1 | 0 | 10 |
+
+`sentai_geom_pick_pad_safe` follows the published criterion (Johnson 2005, Forster 2015, Schoppmann 2021):
+free = verified flat and observed within 10 s; unknown, stale and obstacle cells are all unsafe; the site is
+the free cell farthest from any unsafe cell.  Host only: no MicroPython binding yet, not flown.
+
+Literature (second agent report, sources not re-read by me): all geometry-only pipelines use (1) unknown =
+unsafe with hazard dilation and a distance transform, (2) key-frame pairs gated on baseline / height of
+about 0.2-0.3, (3) a signed parallax search instead of an intensity difference.  Forster 2015 runs a 94x60
+depth map at 1 Hz with a 100x100 robot-centric height map.  Nothing was found on an MCU, with a 45 deg
+camera, or evaluated on poles / people.  Next: (2), then a host prototype of (3).

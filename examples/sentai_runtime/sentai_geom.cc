@@ -2482,6 +2482,54 @@ void sentai_geom_pick_pad(float cx, float cy, float max_r,
     if (zsurf_out) *zsurf_out = best_zs;
 }
 
+// EXP-s287: conservative landing-site choice as in the published pipelines (Johnson 2005, Forster 2015,
+// Schoppmann 2021): only a cell that is verified flat AND recently observed is free; unknown, stale and
+// obstacle cells are all unsafe.  The site is the free cell within max_r whose distance to the nearest
+// unsafe cell is largest (ties: closest to the requested centre).  Returns 1 and the verified clearance
+// (metres, to the edge of the nearest unsafe cell, capped at kPadBoxCells / 2) or 0 when no free cell exists.
+#ifndef SENTAI_PAD_STALE_S
+#define SENTAI_PAD_STALE_S kLandStaleS
+#endif
+int sentai_geom_pick_pad_safe(float cx, float cy, float max_r,
+                              float* px_out, float* py_out, float* clr_out, float* zsurf_out) {
+    constexpr int kPadBoxCells = 8;                 // clearance is searched up to 4 m
+    constexpr int kPadMaxHalf = 24;                 // candidates within 12 m of the centre at most
+    auto is_free = [](const LandCell* c) -> bool {
+        return c && is_land_flat(*c) && static_cast<uint16_t>(s_now_s - c->seen_s) <= SENTAI_PAD_STALE_S;
+    };
+    int half = static_cast<int>(max_r * 2.0f) + 1;
+    if (half > kPadMaxHalf) half = kPadMaxHalf;
+    const int cn = floor_div_int(cx, 0.5f), ce = floor_div_int(cy, 0.5f);
+    float best_clr = -1.0f, best_r = 0.0f, bx = cx, by = cy, bzs = s_z_surf;
+    for (int gn = cn - half; gn <= cn + half; ++gn) {
+        for (int ge = ce - half; ge <= ce + half; ++ge) {
+            const LandCell* c = land_find(static_cast<int16_t>(gn), static_cast<int16_t>(ge));
+            if (!is_free(c)) continue;
+            const float px = (gn + 0.5f) * 0.5f, py = (ge + 0.5f) * 0.5f;
+            const float r = sentai_sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
+            if (r > max_r) continue;
+            int best_d2 = (kPadBoxCells + 1) * (kPadBoxCells + 1);
+            for (int dn = -kPadBoxCells; dn <= kPadBoxCells; ++dn) {
+                for (int de = -kPadBoxCells; de <= kPadBoxCells; ++de) {
+                    const int d2 = dn * dn + de * de;
+                    if (d2 >= best_d2) continue;
+                    if (!is_free(land_find(static_cast<int16_t>(gn + dn), static_cast<int16_t>(ge + de)))) best_d2 = d2;
+                }
+            }
+            float clr = sentai_sqrtf(static_cast<float>(best_d2)) * 0.5f - 0.25f;
+            if (clr < 0.0f) clr = 0.0f;
+            if (clr > best_clr + 0.01f || (clr > best_clr - 0.01f && r < best_r)) {
+                best_clr = clr; best_r = r; bx = px; by = py; bzs = c->zsurf_dm * 0.1f;
+            }
+        }
+    }
+    if (px_out) *px_out = bx;
+    if (py_out) *py_out = by;
+    if (clr_out) *clr_out = (best_clr < 0.0f) ? 0.0f : best_clr;
+    if (zsurf_out) *zsurf_out = bzs;
+    return (best_clr >= 0.0f) ? 1 : 0;
+}
+
 // JPL 8-sector (45 deg) Verified Landing Zone Coverage Audit:
 // A sector is verified ONLY if >= 6 cells (0.5m) inside r <= max_r have been actually observed (flat or obs).
 int sentai_geom_land_cov(float cx, float cy, float max_r,

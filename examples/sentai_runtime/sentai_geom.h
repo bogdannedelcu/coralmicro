@@ -78,6 +78,8 @@ uint32_t sentai_geom_pairs_total(void);
 uint32_t sentai_geom_resid_pairs(int cam_id);
 // EXP-s287: seconds since cell (gn, ge) was last observed; -1 = no such cell in the window.
 int  sentai_geom_land_age_s(int16_t gn, int16_t ge);
+// EXP-s287: conservative site choice (unknown / stale / obstacle = unsafe); 1 = site found, clr = verified clearance.
+int  sentai_geom_pick_pad_safe(float cx, float cy, float max_r, float* px_out, float* py_out, float* clr_out, float* zsurf_out);
 int  sentai_geom_dbg_land_next(int* cursor, int16_t* gn, int16_t* ge, uint16_t* res_n, uint16_t* res_mean_q4,
                                uint16_t* obs_votes, uint16_t* flat_votes);
 

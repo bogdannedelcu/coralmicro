@@ -45,6 +45,11 @@ int main(int argc, char** argv) {
             float px = 0, py = 0, clr = 0, zs2 = 0, hd = 0, hz0 = 0, hz1 = 0;
             sentai_geom_pick_pad(pose[1], pose[2], 6.0f, nullptr, 0, &px, &py, &clr, &zs2);
             const int hz = sentai_geom_fwd_hazard(pose[1], pose[2], pose[0], pose[3], 8.0f, 1.0f, &hd, &hz0, &hz1);
+#ifdef REPLAY_PAD_SAFE
+            { float sx = 0, sy = 0, sc = 0, sz = 0;
+              const int ok = sentai_geom_pick_pad_safe(pose[1], pose[2], 6.0f, &sx, &sy, &sc, &sz);
+              printf("PAD2 %d %.2f %.2f %.2f\n", ok, sx - jump, sy, sc); }
+#endif
             printf("PAD %.2f %.2f %.2f | HAZ %d %.2f\n", px - jump, py, (clr > 10.0f) ? 99.0f : clr, hz, hz ? hd : 0.0f);
         }
         int cur = 0;
