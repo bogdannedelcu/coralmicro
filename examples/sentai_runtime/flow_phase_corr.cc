@@ -75,8 +75,27 @@ static float s_window[N2]                __attribute__((section(".sdram_bss")));
 // Storage: FLOW_N_PIPES × (32KB prev_fft + 32KB cross_spec_avg) = 192KB
 // total for 3 pipes.  Lives in SDRAM (sdram_bss section).
 #define FLOW_N_PIPES 6
-static float s_prev_fft[FLOW_N_PIPES][2 * N2]
+// EXP-s283: the spectra live in a pool of FLOW_N_PIPES + 1 buffers and
+// "prev <- curr" is a pointer swap (it was a 32 KB memcpy per frame).
+// s_curr_fft is fully rewritten at the start of every compute, so the
+// buffer it receives from the swap needs no clearing.  Single writer:
+// the publisher task (calls are serialised on the caller side).
+static float s_fft_pool[FLOW_N_PIPES + 1][2 * N2]
     __attribute__((section(".sdram_bss")));
+static float* s_prev_fft[FLOW_N_PIPES] = {
+    s_fft_pool[0], s_fft_pool[1], s_fft_pool[2],
+    s_fft_pool[3], s_fft_pool[4], s_fft_pool[5]};
+static float* s_curr_fft = s_fft_pool[FLOW_N_PIPES];
+static_assert(FLOW_N_PIPES == 6, "update the s_prev_fft initialiser");
+// Set by _compute_against_anchor: compute_at must leave prev untouched.
+static bool s_keep_prev = false;
+
+static void prev_takes_curr(int pipe_id) {
+    if (s_keep_prev) return;
+    float* const old_prev = s_prev_fft[pipe_id];
+    s_prev_fft[pipe_id] = s_curr_fft;
+    s_curr_fft = old_prev;
+}
 static int   s_have_prev_per[FLOW_N_PIPES] = {0};
 static float s_cross_spec_avg_per[FLOW_N_PIPES][2 * N2]
     __attribute__((section(".sdram_bss")));
@@ -92,7 +111,6 @@ static int   s_have_cross_avg_per[FLOW_N_PIPES] = {0};
 // Conclusion: neither bus is free on the M7 (OCRAM owned by TPU input, SEMC by
 // camera/PXP); flow's FFT must move to the M4 (its own TCM) for a real fix.
 // Kept in SDRAM here; concurrent stability relies on slot_div throttle.
-static float s_curr_fft[2 * N2]          __attribute__((section(".sdram_bss")));
 static float s_cross[2 * N2]             __attribute__((section(".sdram_bss")));
 static float s_cross_spec[2 * N2]        __attribute__((section(".sdram_bss")));
 // Pre-computed twiddle factors for Guizar-Sicairos.  We sample the
@@ -457,7 +475,7 @@ extern "C" void sentai_flow_phase_corr_compute_at(int pipe_id,
 
     if (!s_have_prev_per[pipe_id]) {
         bc_log(0x32, 0);
-        memcpy(s_prev_fft[pipe_id], s_curr_fft, sizeof(s_prev_fft[pipe_id]));
+        prev_takes_curr(pipe_id);
         s_have_prev_per[pipe_id] = 1;
         bc_log(0x33, 0);
         return;
@@ -499,7 +517,7 @@ extern "C" void sentai_flow_phase_corr_compute_at(int pipe_id,
         // Degraded mode: skip IFFT, return zeros (caller treats as
         // "no motion this frame").  Cache curr FFT so next frame can
         // try again.  Bounded recovery, no infinite retry.
-        memcpy(s_prev_fft[pipe_id], s_curr_fft, sizeof(s_prev_fft[pipe_id]));
+        prev_takes_curr(pipe_id);
         return;
     }
 
@@ -520,7 +538,11 @@ extern "C" void sentai_flow_phase_corr_compute_at(int pipe_id,
     // Coherent averaging works when motion is constant over the window
     // (e.g., radar pulses on fixed target, astronomy stacking).  Doesn't
     // apply here.  Code path kept for adaptive-α experimentation later.
-    const float ALPHA = 1.00f;
+    // EXP-s283: with ALPHA == 1 the block below is a pass-through that cost
+    // an 8192-element blend and two 32 KB copies per frame; it is compiled
+    // out unless ALPHA is lowered.
+    constexpr float ALPHA = 1.00f;
+    if (ALPHA < 1.0f) {
     if (!s_have_cross_avg_per[pipe_id]) {
         memcpy(s_cross_spec_avg_per[pipe_id], s_cross_spec,
                sizeof(s_cross_spec_avg_per[pipe_id]));
@@ -534,6 +556,7 @@ extern "C" void sentai_flow_phase_corr_compute_at(int pipe_id,
     }
     memcpy(s_cross, s_cross_spec_avg_per[pipe_id], sizeof(s_cross));
     memcpy(s_cross_spec, s_cross_spec_avg_per[pipe_id], sizeof(s_cross_spec));
+    }
 
     // Step 4: inverse 2D FFT -> real correlation surface.
     bc_log(0x50, 0);
@@ -609,8 +632,8 @@ extern "C" void sentai_flow_phase_corr_compute_at(int pipe_id,
     *conf_out = (uint8_t)c;
     bc_log(0x70, ((uint32_t)(uint16_t)dy_q << 16) | (uint32_t)(uint16_t)dx_q);
 
-    // Step 5: cache curr FFT as prev for next frame.
-    memcpy(s_prev_fft[pipe_id], s_curr_fft, sizeof(s_prev_fft[pipe_id]));
+    // Step 5: curr FFT becomes prev for the next frame.
+    prev_takes_curr(pipe_id);
     bc_log(0x71, 0);
 }
 
@@ -663,7 +686,8 @@ extern "C" void sentai_flow_phase_corr_set_anchor(int pipe_id,
         }
     }
     fft2d(s_curr_fft, /*inverse=*/0);
-    memcpy(s_prev_fft[pipe_id], s_curr_fft, sizeof(s_prev_fft[pipe_id]));
+    s_keep_prev = false;
+    prev_takes_curr(pipe_id);
     s_have_prev_per[pipe_id] = 1;
 }
 
@@ -675,9 +699,8 @@ extern "C" void sentai_flow_phase_corr_compute_against_anchor(int pipe_id,
                                                                 int* dx_q1000_out,
                                                                 int* dy_q1000_out,
                                                                 uint8_t* conf_out) {
-    // Save prev_fft[pipe_id], call compute_at, restore prev_fft[pipe_id].
-    // Simpler than refactoring compute_at to skip the update conditionally.
-    static float s_save[2 * N2];
+    // EXP-s283: compute_at skips its prev update while s_keep_prev is set
+    // (it was a 32 KB save and a 32 KB restore around the call).
     if (pipe_id < 0) pipe_id = 0;
     if (pipe_id >= FLOW_N_PIPES) pipe_id = FLOW_N_PIPES - 1;
     if (!s_have_prev_per[pipe_id]) {
@@ -686,10 +709,10 @@ extern "C" void sentai_flow_phase_corr_compute_against_anchor(int pipe_id,
         *conf_out = 0;
         return;
     }
-    memcpy(s_save, s_prev_fft[pipe_id], sizeof(s_save));
+    s_keep_prev = true;
     sentai_flow_phase_corr_compute_at(pipe_id, gray80x60,
                                        dx_q1000_out, dy_q1000_out, conf_out);
-    memcpy(s_prev_fft[pipe_id], s_save, sizeof(s_prev_fft[pipe_id]));
+    s_keep_prev = false;
 }
 
 // Reset cached state.  Call at flow.start() to drop stale prev FFT.
