@@ -296,3 +296,15 @@ elsewhere) / 0.793 (all points together).  The cells that only the forward camer
   PX4 roll minus simulator roll = -2.56 / -2.52 / -2.39 deg on s2 / s3 / c1, pitch +0.39 / +0.52 / -0.33,
   also on the ground. The images are de-rotated with this biased attitude: this is the "camera mount tilt"
   the second agent recovered from tracks (roll0 +2.15..+3.0 deg) and that lifted AUC 0.868 -> 0.927 on s2.
+
+### 10.8 Hybrid with attitude-bias correction, reproduced, blind on s3 (2026-12-06), `verify_scores.log`
+
+Second agent's `agent2/m8_hybrid_onecmd.py` (sparse plane + parallax fused with dense DIS flow, both on the
+RANSAC ground homography), run and scored here. Correction = two constant angles found from c1 tracks
+(`agent2/cam0_tilt_c1.json`, pitch +0.80 deg, roll +2.15 deg; cause: section 10.7) and baseline taken from
+the image instead of PX4.
+
+| flight | without | with | reference residual map |
+|---|---|---|---|
+| s2 | 0.877 | 0.918 (found 83 %, 0.0 % away-false at 0.8 m) | 0.883 |
+| s3, never tuned on | 0.801 | 0.912 (found 79 %, 0.0 % away-false at 0.8 m) | 0.850 |
