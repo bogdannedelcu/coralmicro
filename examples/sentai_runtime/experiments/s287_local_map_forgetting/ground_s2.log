@@ -1,0 +1,6 @@
+s2 cam 0: 17753 tracks (median 60 frames), 24740 ground fits (inlier share median 72 %), 15326 points, kept 12042; fit residual median 0.025 m; longest baseline median 1.72 m
+heights: 5th -0.42, 25th -0.11, 50th 0.01, 75th 0.17, 95th 1.10 m
+s2 cam 1: 9869 tracks (median 113 frames), 34861 ground fits (inlier share median 56 %), 5306 points, kept 3965; fit residual median 0.063 m; longest baseline median 1.97 m
+heights: 5th -0.70, 25th -0.24, 50th 0.05, 75th 0.46, 95th 1.13 m
+grid_s2_ground0            cells  587 (20 %) | AUC 0.847 | found at 20/10/5 % false: 78/67/51 % | >= 0.4 m: found 67 %, false 10.5 % (away from obstacles  2.3 %) | >= 0.8 m: found 44 %, false  4.0 % (away from obstacles  0.0 %) | height error -0.55 m
+grid_s2_ground1            cells  509 (17 %) | AUC 0.622 | found at 20/10/5 % false: 40/25/13 % | >= 0.4 m: found 66 %, false 43.1 % (away from obstacles 28.7 %) | >= 0.8 m: found 30 %, false 13.2 % (away from obstacles  6.4 %) | height error -0.73 m

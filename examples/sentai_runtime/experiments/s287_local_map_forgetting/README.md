@@ -219,3 +219,24 @@ frames from PX4.  Heights come out about 0.5 m low on found obstacles (cause ope
 AUC 0.729, found 58 %, false away from obstacles 2.8 %; the residual map was not scored on s1.
 Settings tried on s2: cell quantile 0.70 / 1.0 and track step 3 give no gain over the default (0.85, 6).
 Method B (depth filter) not written yet.
+
+### 10.2 Forward (45 deg) camera on the same flight (host, 2026-12-06), `fwd_residual_s2.log`, `ground_s2.log`
+
+Idea tested (operator): every place is seen first by the forward camera, then by the nadir camera, so two
+very different viewing angles are available for free.
+
+| Test | Script | Result on s2 |
+|---|---|---|
+| forward frame spread on the ground vs nadir mosaic, per-cell residual | `fwd_ground.py`, `fwd_residual.py` | AUC 0.63 |
+| forward camera alone, spread of a ground cell's look over all views | `fwd_spread.py` | AUC 0.60 (60 % of the truth covered) |
+| plane + parallax in ground coordinates, nadir camera | `CAM=0 m_c3_ground.py` | AUC 0.847, found 67 %, false away from obstacles 2.3 % (same as C2) |
+| the same code on the forward camera | `CAM=1 m_c3_ground.py` | AUC 0.622, found 66 %, false away from obstacles 28.7 % |
+
+Reading: (1) in a crowd the smear of each person on the ground plane (0.7 to 4 m long at 22 to 68 deg from
+the vertical) covers most cells, so plain ground-plane comparison cannot tell free cells from occupied ones;
+(2) the firmware model of the forward camera is only roughly right: two forward frames 20 frames apart,
+both spread on the ground, still disagree by 26 % of the baseline at the best of a coarse scale / tilt
+sweep (tilt 45 deg, scale 1.0), and roll / pitch of the drone are not applied.  The forward camera has
+never been calibrated on the rig at FOV 115.  Not concluded: whether the forward camera helps once its
+model is fitted.  Next: fit the forward camera model from the data (ground tracks, both cameras), then
+repeat row 4.

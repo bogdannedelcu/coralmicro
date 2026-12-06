@@ -13,3 +13,4 @@ truth_points_*.npz
 grid_*.npz
 parallax_*.npz
 tracks_*.npz
+ground[01]_*.npz

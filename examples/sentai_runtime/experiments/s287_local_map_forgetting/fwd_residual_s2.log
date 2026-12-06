@@ -1,0 +1,9 @@
+grid_s2_fwdresidual_q25    cells  581 (20 %) | AUC 0.634 | found at 20/10/5 % false: 19/11/ 6 %
+grid_s2_fwdresidual_q50    cells  581 (20 %) | AUC 0.630 | found at 20/10/5 % false: 21/ 9/ 4 %
+grid_s2_fwdresidual_mean   cells  581 (20 %) | AUC 0.632 | found at 20/10/5 % false: 27/12/ 6 %
+grid_s2_residual           cells  560 (19 %) | AUC 0.883 | found at 20/10/5 % false: 82/70/54 %
+grid_s2_fwdresidual_spread cells 1754 (60 %) | AUC 0.598 | found at 20/10/5 % false: 29/11/ 6 %
+grid_s2_fwdresidual_energy cells 1754 (60 %) | AUC 0.504 | found at 20/10/5 % false: 15/ 2/ 1 %
+grid_s2_fwdresidual_absmean cells 1754 (60 %) | AUC 0.428 | found at 20/10/5 % false: 12/ 3/ 0 %
+grid_s2_fwdresidual_spread_near cells  788 (27 %) | AUC 0.563 | found at 20/10/5 % false: 24/12/ 6 %
+grid_s2_fwdresidual_absmean_near cells  788 (27 %) | AUC 0.437 | found at 20/10/5 % false: 17/10/ 4 %
