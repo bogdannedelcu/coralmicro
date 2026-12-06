@@ -182,3 +182,24 @@ Flight h2 (`capture_hi.py h2 5.0`): 794 frames per camera, 18 snapshots, PX4 tel
 console at 9.3 Hz (`dense_h2_px4telem.jsonl`, 4762 rows).  Frames are streamed over USB (one per 0.6 s per
 camera) and the pose is read when the frame is requested, not when it was taken; recording on the SD card
 with a per-frame tick and pose is the planned replacement.
+
+## 10. Plan: three published 3D methods on the recorded data, host first (2026-12-06)
+
+Papers read in full: Forster et al., ICRA 2015 (REMODE depth filters into a robot-centric elevation map);
+Schoppmann et al., IROS 2021 and Domnik et al., WACV 2021 (JPL: keyframe pair, pose refinement,
+rectification, standard block-matching stereo, Kalman fusion into a multi-resolution elevation map).
+
+| | A. Pair stereo (Domnik / Schoppmann) | B. Depth filter (Forster / REMODE) | C. Track and triangulate (FAST + Lucas-Kanade, as in TinyVIO's front end) |
+|---|---|---|---|
+| Idea | two frames with a chosen baseline, aligned, block matching along the baseline | one filter per image block, updated by every new frame along the epipolar line | corners followed frame to frame, height from the whole track with the known poses |
+| Published cost | about 1 Hz on a Snapdragon 820 | 150 ms per update for 94x60 filters on a 1.7 GHz phone core, 6-10 frames per depth map | FAST + LK front end inside 86 ms per frame on the RT1170 (TinyVIO) |
+| Density | dense | dense at block resolution (94x60, our 80x60) | sparse (tens to hundreds of points) |
+| Repeating pavement | ambiguous for long baselines | the search interval shrinks as the filter converges | no ambiguity: small steps between consecutive frames |
+| Known requirement | vertical epipolar error below 0.25 px (Domnik) | enough frames with parallax; outlier model | corners on the obstacle |
+
+Common harness: data `sd_s2` (and `sd_c1`, `sd_s1` as checks), poses 0.25 s before the frame, centre of
+the image only, output a height grid (`grid_<tag>_<method>.npz`), scored by `score_grid.py` against the
+aligned truth: obstacle cells found and free cells flagged at 0.4 m and 0.8 m, height error, coverage.
+Reference rows: today's plane sweep (found 36 %, false 3.0 % at 0.4 m) and the residual map.
+Order: A (OpenCV has the matcher), then C, then B. A method goes to the board only if it clearly beats
+the residual map at a cost the M7 can carry; the cost is estimated from operation counts before porting.
