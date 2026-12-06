@@ -1,0 +1,9 @@
+11:02:38 cycle 1: up_ms 17408 | t+6 True (282, 278, 34.9) | end=1
+11:03:03 cycle 2: up_ms 8766 | t+6 True (324, 320, 38.0) | end=1
+11:03:27 cycle 3: up_ms 9051 | t+6 True (194, 190, 26.7) | end=1
+11:03:53 cycle 4: up_ms 8693 | t+6 True (319, 315, 37.6) | end=1
+11:04:18 cycle 5: up_ms 8702 | t+6 True (316, 312, 37.3) | end=1
+11:04:44 cycle 6: up_ms 8486 | t+6 True (309, 305, 37.1) | end=1
+11:05:09 cycle 7: up_ms 9699 | t+6 True (225, 221, 29.8) | end=1
+11:05:34 cycle 8: up_ms 8658 | t+6 True (316, 312, 37.3) | end=1
+DONE

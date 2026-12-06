@@ -338,9 +338,18 @@ std::optional<float> EdgeTpuManager::GetTemperature() {
 
 void EdgeTpuManager::DumpTpuErrorCsrs() {
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
-  MutexLock lock(mutex_);
-#endif
+  // EXP-s286: bounded wait.  This is a REPL diagnostic; with the detection
+  // pipeline running the unbounded MutexLock never got the mutex and the
+  // REPL task hung for good (board alive, console dead, no watchdog).
+  if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(200)) != pdTRUE) {
+    printf("[tpu] csr_errors: TPU busy (pipeline running?), CSRs not read\r\n");
+    return;
+  }
   tpu_driver_.DumpErrorCsrs();
+  (void)xSemaphoreGive(mutex_);
+#else
+  tpu_driver_.DumpErrorCsrs();
+#endif
 }
 
 // C bridge for the MicroPython sentai.tpu.csr_errors() diagnostic.

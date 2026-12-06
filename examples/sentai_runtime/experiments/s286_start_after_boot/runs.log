@@ -1,0 +1,8 @@
+flash22 D|up_ms 13719 ver SentAI v1.1 build 1947 (2026-12-06 10:42:21) board 58eb
+flash22 D|pre running False tpu_ready False slot0 False slots 3
+flash22 D|cam_init 0 ratio (0, 0)
+flash22 D|load 0 slot0 True tpu_ready True
+flash22 D|start 0 flow 0 1 1 0
+flash22 D|t+3 True (151, 147, 36.4) {'grab_fail_total': 0, 'grab_fail_streak': 0, 'running': True, 'frames': 153}
+flash22 D|t+6 True (315, 311, 37.6) {'pxp_ms_sum': 3416, 'us_quant': 305162, 'us_grab': 689086, 'frames': 317, 'us_pxp': 3321436, 'us_sem': 4049903, 'cam_grab_ms_sum': 703, 'quant_ms_sum': 0, 'us_total': 8917178, 'us_frames': 317, 'total_ms_sum': 8356, 'sem_wait_ms_sum': 3551}
+flash22 D|infer {'post_async': 0, 'us_nms': 620033, 'post_fallback': 0, 'cycle_ms_sum': 8033, 'recover_ok': 0, 'us_frames': 317, 'recover_fail': 0, 'us_pre': 2815, 'last_rc': 25, 'infer_wait_ms_sum': 349, 'us_post': 82, 'ok': 317, 'us_wait': 355535, 'us_throttle': 0, 'post_done': 0, 'first_fail_idx': 4294967295, 'first_fail_ms': 0, 'nms
