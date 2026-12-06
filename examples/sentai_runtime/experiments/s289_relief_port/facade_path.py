@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ALT = 11.0                                            # 3.6 m above the two 7.4 m posts near the pad
 MIN_SIDE, MIN_OVER, MIN_TALL = 1.5, 2.5, 7.0          # m: anything within MIN_SIDE must be MIN_OVER below the path; cells >= 9 m stay MIN_TALL away
 HOME_ALT = 10.0                                       # m, height of the hop back to the pad
+POSTS = ((-2.75, 1.25), (7.25, -2.25))                # the two 7.4 m posts near the pad (north, east)
 YAW_BIAS = math.radians(7.6)                          # PX4 yaw reads this much more than the simulator: the path is checked both ways
 
 def _turtle():
@@ -36,19 +37,22 @@ def _build(x0, y0, yaw0, lap, ne, down, start, back):
     # (the post 2.4 m from the pad leaves no room for a descent spiral there)
     return t.P
 
-def clearance(P, pivot=(0.0, 0.0), rot=0.0, skip=2):
+def clearance(P, pivot=(0.0, 0.0), rot=0.0, skip=2, min_over=MIN_OVER, min_side=MIN_SIDE, thin=()):
     """(worst margin of the rules above in m, text).  Positive = clear."""
     T = np.load(os.path.join(HERE, "truth_plaza.npz")); h = np.nan_to_num(T["h"], nan=99.0); n0, e0, c = float(T["n0"]), float(T["e0"]), float(T["cell"])
+    hl = h.copy()                                         # below 5 m a post is thin (post_side_view.py: 0.5 m wide up to 5.5 m, head 1.5 m wide above)
+    for pn, pe in thin:
+        ci, cj = int((pn - n0) / c), int((pe - e0) / c); top = hl[ci, cj]; hl[ci - 2:ci + 3, cj - 2:cj + 3] = np.minimum(hl[ci - 2:ci + 3, cj - 2:cj + 3], 2.0); hl[ci, cj] = top
     ti, tj = np.where(h >= 9.0); tn, te = n0 + (ti + 0.5) * c, e0 + (tj + 0.5) * c
-    k = int(math.ceil(MIN_SIDE / c)); worst = 99.0; txt = ""; cr, sr = math.cos(rot), math.sin(rot)
+    k = int(math.ceil(min_side / c)); worst = 99.0; txt = ""; cr, sr = math.cos(rot), math.sin(rot)
     for x, y, alt, hd, snap, name in P[skip:]:
         dx, dy = x - pivot[0], y - pivot[1]; x, y = pivot[0] + cr * dx - sr * dy, pivot[1] + sr * dx + cr * dy
         i, j = int((x - n0) / c), int((y - e0) / c)
         if i - k < 0 or j - k < 0 or i + k >= h.shape[0] or j + k >= h.shape[1]: return -99.0, "%s leaves the scanned area" % name
-        over = alt - MIN_OVER - float(h[i - k:i + k + 1, j - k:j + k + 1].max())
+        over = alt - min_over - float((hl if alt <= 5.0 else h)[i - k:i + k + 1, j - k:j + k + 1].max())
         tall = float(np.hypot(tn - x, te - y).min()) - MIN_TALL
         m = min(over, tall)
-        if m < worst: worst = m; txt = "%s at (%.1f, %.1f) alt %.1f: %.1f m over what stands within %.1f m, tall structure %.1f m away" % (name, x, y, alt, over + MIN_OVER, MIN_SIDE, tall + MIN_TALL)
+        if m < worst: worst = m; txt = "%s at (%.1f, %.1f) alt %.1f: %.1f m over what stands within %.1f m, tall structure %.1f m away" % (name, x, y, alt, over + min_over, min_side, tall + MIN_TALL)
     return worst, txt
 
 def facade_points(x0, y0, yaw0, show=print):

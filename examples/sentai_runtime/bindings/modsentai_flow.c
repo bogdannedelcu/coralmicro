@@ -256,6 +256,8 @@ extern int sentai_relief_task_stop(void) __attribute__((weak));
 extern void sentai_relief_task_stats(uint32_t* out20) __attribute__((weak));
 extern int sentai_relief_task_origin_cm(int axis) __attribute__((weak));
 extern void sentai_relief_task_stats_fwd(uint32_t* out10) __attribute__((weak));
+extern int sentai_relief_task_info(int what) __attribute__((weak));
+extern int sentai_relief_cell_safe(int gi, int gj) __attribute__((weak));
 extern int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) __attribute__((weak));
 static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
     // EXP-s287 debug capture: gray_snap(cam, 1, 2) prints the 320x240 snapshot as "H|cam|seq|320|240" plus
@@ -323,7 +325,13 @@ static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
             float h_m = 0.0f;
             // cell 16384 / 16385: world north / east of the grid corner, in cm (the task snaps it to the cell size)
             if ((cam_id == 16384 || cam_id == 16385) && sentai_relief_task_origin_cm) return mp_obj_new_int(sentai_relief_task_origin_cm(cam_id - 16384));
-            if (cam_id < 0 || sentai_relief_cell(cam_id / 128, cam_id % 128, 90, 2, &h_m) != 1) return mp_const_none;
+            // cell 16390 + k: read-out k of sentai_relief_task_info (0 heading correction, 1 heading error left,
+            // both in 0.01 deg; 2 / 3 / 4 landing pad north cm / east cm / side cm, computed at 2)
+            if (cam_id >= 16390 && cam_id <= 16394 && sentai_relief_task_info) return mp_obj_new_int(sentai_relief_task_info(cam_id - 16390));
+            // cell + 65536 * pct: another percentile (pct 1..100); pct 101: 1 when the cell is safe for landing
+            const int pct = (cam_id >> 16) & 0xFF, cell = cam_id & 0xFFFF;
+            if (pct == 101 && sentai_relief_cell_safe) return mp_obj_new_int(cell < 16384 ? sentai_relief_cell_safe(cell / 128, cell % 128) : 0);
+            if (cam_id < 0 || cell >= 16384 || sentai_relief_cell(cell / 128, cell % 128, (pct >= 1 && pct <= 100) ? pct : 90, 2, &h_m) != 1) return mp_const_none;
             return mp_obj_new_int((int)(h_m * 100.0f + (h_m >= 0.0f ? 0.5f : -0.5f)));
         }
         sentai_prep_gray_hi_enable(1);

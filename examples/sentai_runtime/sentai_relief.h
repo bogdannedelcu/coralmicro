@@ -57,6 +57,9 @@ typedef struct {
     uint32_t last_corners;             // corners of the last keyframe
     uint32_t last_nb;                  // neighbours used by the last keyframe
     uint32_t us_corners, us_warp, us_track, us_plane;   // stage times of the last keyframe (needs set_clock)
+    float yaw_err_sum;                 // sum over used pairs of the angle between the pose baseline and the image baseline (rad)
+    uint32_t yaw_err_n;
+    float yaw_off;                     // heading correction in use (rad), self-estimated from yaw_err
 } sentai_relief_stats_t;
 
 // Bytes the arena must have.
@@ -78,8 +81,19 @@ int sentai_relief_push(const uint8_t* img160, const sentai_relief_pose_t* pose);
 // at least min_count points, 0 when it has not, negative on a bad argument.
 int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m);
 
+// Landing use of the map.  A cell is safe when its 90th percentile is below 0.3 m and none of its 4 neighbours
+// is flagged at 0.5 m.  Returns 1 / 0.
+int sentai_relief_cell_safe(int gi, int gj);
+// Centre (world north / east, m) of the largest square of safe cells, the nearest to (ref_n, ref_e) among
+// equals.  Returns the side of the square in cells (0 = none), negative on a bad argument.  One caller at a time.
+int sentai_relief_pick_pad(float ref_n, float ref_e, float* pad_n, float* pad_e);
+
 // Raw histogram, SENTAI_RELIEF_GRID * SENTAI_RELIEF_GRID * SENTAI_RELIEF_BINS bytes (north, east, bin).
 const uint8_t* sentai_relief_hist(void);
+
+// Dense ground-consistency evidence of a cell: mean photometric residual after the ground homography (grey
+// levels above the tolerance) and the number of pixels that looked at the cell.
+int sentai_relief_residual(int gi, int gj, float* mean, int* n);
 
 int sentai_relief_get_stats(sentai_relief_stats_t* out);
 
@@ -116,6 +130,9 @@ int sentai_relief_pop_dirty_chunk(uint32_t now_ms, uint32_t min_gap_ms, int* chu
 int sentai_relief_add_camera(void* arena, size_t bytes);
 // Choose the camera (0 or 1) that set_camera / set_max_yaw_change / push / get_stats refer to.
 int sentai_relief_select(int cam);
+// Start value of the heading correction added to the pose yaw of the selected camera (rad, default 0); the
+// solver then keeps estimating it from the image.
+int sentai_relief_set_yaw_offset(float rad);
 // Frame pairs whose yaw differs by more than this are not used (0 = no limit).  Needed for the forward view,
 // where the ground far from the camera swings sideways in a turn.
 int sentai_relief_set_max_yaw_change(float rad);

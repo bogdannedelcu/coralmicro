@@ -1,0 +1,30 @@
+  grid2_r4_cam0_h8_q85       cells  631 (26 %) | AUC 0.855 | 77/69/54 % | >= 0.4 m: found 75 %, false 13.9 % (away from obstacles  3.7 %) | >= 0.8 m: 
+  grid2_r4_both_h8_residual  cells  885 (37 %) | AUC 0.615 | found at 20/10/5 % false: 32/21/12 %
+  grid2_r4_both_h8_q85       cells  831 (35 %) | AUC 0.886 | 81/73/63 % | >= 0.4 m: found 78 %, false 12.0 % (away from obstacles  3.8 %) | >= 0.8 m: 
+grid2_r4_both_h8_q85.npz: 831 cells, 223 obstacle | AUC 0.886 | AUC without free cells touching an obstacle 0.928
+  landing squares 1.0 m: truly free  379, map calls free  224:  193 right (51 % of the truly free), 31 with an obstacle inside (13.8 % of the calls)
+  grid2_r7_cam0_h8_q85       cells  686 (27 %) | AUC 0.830 | 74/69/49 % | >= 0.4 m: found 74 %, false 16.8 % (away from obstacles  6.0 %) | >= 0.8 m: 
+  grid2_r7_both_h8_residual  cells  881 (34 %) | AUC 0.562 | found at 20/10/5 % false: 29/12/10 %
+  grid2_r7_both_h8_q85       cells  915 (36 %) | AUC 0.849 | 73/65/54 % | >= 0.4 m: found 73 %, false 15.6 % (away from obstacles  4.9 %) | >= 0.8 m: 
+grid2_r7_both_h8_q85.npz: 915 cells, 227 obstacle | AUC 0.849 | AUC without free cells touching an obstacle 0.906
+  landing squares 1.0 m: truly free  436, map calls free  263:  216 right (50 % of the truly free), 47 with an obstacle inside (17.9 % of the calls)
+  grid2_s4_cam0_h8_q85       cells  661 (29 %) | AUC 0.872 | 84/68/53 % | >= 0.4 m: found 78 %, false 13.1 % (away from obstacles  4.6 %) | >= 0.8 m: 
+  grid2_s4_both_h8_residual  cells  899 (40 %) | AUC 0.620 | found at 20/10/5 % false: 26/10/ 2 %
+  grid2_s4_both_h8_q85       cells  818 (36 %) | AUC 0.864 | 78/68/52 % | >= 0.4 m: found 73 %, false 11.6 % (away from obstacles  4.1 %) | >= 0.8 m: 
+grid2_s4_both_h8_q85.npz: 818 cells, 216 obstacle | AUC 0.864 | AUC without free cells touching an obstacle 0.896
+  landing squares 1.0 m: truly free  380, map calls free  259:  212 right (56 % of the truly free), 47 with an obstacle inside (18.1 % of the calls)
+  grid2_f1_cam0_h8_q85       cells 1096 (16 %) | AUC 0.752 | 59/31/14 % | >= 0.4 m: found 70 %, false 29.7 % (away from obstacles 18.4 %) | >= 0.8 m: 
+  grid2_f1_both_h8_residual  cells 2262 (34 %) | AUC 0.564 | found at 20/10/5 % false: 20/ 7/ 2 %
+  grid2_f1_both_h8_q85       cells 1618 (24 %) | AUC 0.757 | 59/32/18 % | >= 0.4 m: found 71 %, false 26.9 % (away from obstacles 16.5 %) | >= 0.8 m: 
+grid2_f1_both_h8_q85.npz: 1618 cells, 347 obstacle | AUC 0.757 | AUC without free cells touching an obstacle 0.820
+  landing squares 1.0 m: truly free  911, map calls free  270:  223 right (24 % of the truly free), 47 with an obstacle inside (17.4 % of the calls)
+  grid2_s2_cam0_h8_q85       cells  490 (17 %) | AUC 0.887 | 78/78/59 % | >= 0.4 m: found 72 %, false  7.4 % (away from obstacles  2.5 %) | >= 0.8 m: 
+  grid2_s2_both_h8_residual  cells  732 (25 %) | AUC 0.533 | found at 20/10/5 % false: 20/15/ 7 %
+  grid2_s2_both_h8_q85       cells  627 (21 %) | AUC 0.880 | 79/71/57 % | >= 0.4 m: found 71 %, false  8.8 % (away from obstacles  2.6 %) | >= 0.8 m: 
+grid2_s2_both_h8_q85.npz: 627 cells, 175 obstacle | AUC 0.880 | AUC without free cells touching an obstacle 0.908
+  landing squares 1.0 m: truly free  277, map calls free  217:  183 right (66 % of the truly free), 34 with an obstacle inside (15.7 % of the calls)
+  grid2_s3_cam0_h8_q85       cells  528 (18 %) | AUC 0.886 | 81/81/69 % | >= 0.4 m: found 73 %, false  6.4 % (away from obstacles  2.3 %) | >= 0.8 m: 
+  grid2_s3_both_h8_residual  cells  754 (26 %) | AUC 0.466 | found at 20/10/5 % false: 18/ 8/ 5 %
+  grid2_s3_both_h8_q85       cells  676 (23 %) | AUC 0.910 | 91/76/59 % | >= 0.4 m: found 76 %, false  7.7 % (away from obstacles  1.9 %) | >= 0.8 m: 
+grid2_s3_both_h8_q85.npz: 676 cells, 158 obstacle | AUC 0.910 | AUC without free cells touching an obstacle 0.937
+  landing squares 1.0 m: truly free  357, map calls free  290:  263 right (74 % of the truly free), 27 with an obstacle inside (9.3 % of the calls)

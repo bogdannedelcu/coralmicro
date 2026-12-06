@@ -4,6 +4,7 @@
 // then n records: uint8 cam, 6 float32 pose (n, e, alt, roll, pitch, yaw), image (cam 0: 160x120 already
 // averaged; cam 1: 320x240 raw).  Output: the height histogram.  Build:
 //   g++ -O2 -Wall -Wextra -Werror -std=c++17 -o relief_host2 relief_host2.cc ../../sentai_relief.cc
+#include <string>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -53,12 +54,30 @@ int main(int argc, char** argv) {
         if (sentai_relief_select(cam) != SENTAI_RELIEF_OK || sentai_relief_get_stats(&st) != SENTAI_RELIEF_OK) return 1;
         printf("cam %d: frames %u keyframes %u | pairs %u used of %u (lk %u, plane %u, scale %u) | points %u | %.2f ms per keyframe\n", cam, st.frames,
                st.keyframes, st.pairs_used, st.pairs_tried, st.pairs_lk_fail, st.pairs_h_fail, st.pairs_scale_fail, st.points, n_key[cam] ? t_sum[cam] / n_key[cam] : 0.0);
+        printf("cam %d: heading error seen in the image %.2f deg over %u pairs, correction at the end %.2f deg\n", cam, st.yaw_err_n ? 57.29578 * st.yaw_err_sum / st.yaw_err_n : 0.0, st.yaw_err_n, 57.29578 * st.yaw_off);
     }
     printf("forward view resampling %.2f ms per frame | errors %d\n", n_rect ? t_rect / n_rect : 0.0, errors);
+    {
+        float pn = 0.0f, pe = 0.0f; int safe = 0;
+        const int side = sentai_relief_pick_pad(hd[0] + 32.0f, hd[1] + 32.0f, &pn, &pe);   // reference: the grid centre
+        for (int i = 0; i < SENTAI_RELIEF_GRID; ++i) for (int j = 0; j < SENTAI_RELIEF_GRID; ++j) safe += sentai_relief_cell_safe(i, j);
+        printf("landing pad: side %.1f m at north %.2f east %.2f | safe cells %d\n", side * 0.5, pn, pe, safe);
+    }
     FILE* o = fopen(argv[2], "wb");
     if (o == nullptr) { perror("open output"); return 1; }
     const size_t nb = (size_t)SENTAI_RELIEF_GRID * SENTAI_RELIEF_GRID * SENTAI_RELIEF_BINS;
     const bool ok = fwrite(sentai_relief_hist(), 1, nb, o) == nb;
     fclose(o);
+    // dense ground-consistency evidence: per cell float mean, float count -> <out>.res
+    std::string rp = std::string(argv[2]) + ".res";
+    FILE* q = fopen(rp.c_str(), "wb");
+    if (q == nullptr) { perror("open residual output"); return 1; }
+    for (int i = 0; i < SENTAI_RELIEF_GRID; ++i)
+        for (int j = 0; j < SENTAI_RELIEF_GRID; ++j) {
+            float v[2] = {0.0f, 0.0f}; int n = 0;
+            (void)sentai_relief_residual(i, j, &v[0], &n); v[1] = (float)n;
+            if (fwrite(v, 4, 2, q) != 2) { fclose(q); return 1; }
+        }
+    fclose(q);
     return ok ? 0 : 1;
 }

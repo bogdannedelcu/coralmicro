@@ -6,3 +6,6 @@ cam1_var/exe_*
 cam1_var/v_*.cc
 *.png.tmp
 relief_host2
+*.res
+relief_host2_h4
+cam1_var/h4_yaw0only

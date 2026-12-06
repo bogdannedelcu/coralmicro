@@ -84,6 +84,7 @@ volatile uint32_t s_pushed1 = 0, s_drops1 = 0, s_no_pose1 = 0, s_solves1 = 0, s_
 pose_rec_t s_hist[kPoseHist];
 uint32_t s_hist_n = 0;                             // poses written (PrepTask only)
 uint32_t s_frame_no = 0, s_div = 3;
+float s_yaw0 = -0.126f;                            // start value of the heading correction (rad)
 
 volatile uint32_t s_pushed = 0, s_drops = 0, s_no_pose = 0, s_errors = 0;
 volatile uint32_t s_solves = 0, s_solve_us_sum = 0, s_solve_us_max = 0, s_solve_us_last = 0, s_queue_max = 0;
@@ -237,6 +238,12 @@ int sentai_relief_task_start(int div_arg) {
     auto snap = [](float v) { return floorf(v / SENTAI_RELIEF_CELL_M) * SENTAI_RELIEF_CELL_M; };
     s_n0 = snap(have ? p.x : 0.0f) - half; s_e0 = snap(have ? p.y : 0.0f) - half;
     if (sentai_relief_init(s_arena, sentai_relief_arena_bytes(), s_n0, s_e0) != SENTAI_RELIEF_OK) return -5;
+    // Nadir camera: optical-centre offset (320x240 px) estimated from flights r4 / s4 / f1 with the PX4 level
+    // offsets at zero (AgentNeon; host check on r4, r7: +0.01 AUC).  Changes when SENS_BOARD_*_OFF change.
+    if (sentai_relief_set_camera(0.5607f, 0.4205f, 8.37f, -1.54f) != SENTAI_RELIEF_OK) return -5;
+    // Heading correction: the solver estimates it from the image; it starts from the last value it reached
+    // (first start after boot: -7.2 deg, measured on four flights of this rig).
+    if (sentai_relief_set_yaw_offset(s_yaw0) != SENTAI_RELIEF_OK) return -5;
     sentai_relief_set_clock(clock_us);
     if (div1 > 0) {
         float ku = 0.0f, kv = 0.0f, uo = 0.0f;
@@ -264,10 +271,42 @@ int sentai_relief_task_start(int div_arg) {
 // World north (axis 0) or east (axis 1) of the grid corner, in cm.
 int sentai_relief_task_origin_cm(int axis) { return static_cast<int>(lrintf((axis == 0 ? s_n0 : s_e0) * 100.0f)); }
 
+// Debug read-outs (what = 0: heading correction of the nadir camera in 0.01 deg; 1: mean heading error still
+// seen in 0.01 deg; 2 / 3 / 4: landing pad north cm / east cm / side cm, pad computed at what = 2 with the
+// current PX4 position as reference).  The pad call walks the whole map (tens of ms): from the REPL, not from a
+// control loop.
+__attribute__((section(".sdram_text"), noinline)) int sentai_relief_task_info(int what) {
+    static float pad_n = 0.0f, pad_e = 0.0f;
+    static int pad_side = 0;
+    sentai_relief_stats_t st;
+    memset(&st, 0, sizeof(st));
+    if (what == 0 || what == 1) {
+        if (sentai_relief_get_stats(&st) != SENTAI_RELIEF_OK) return 0;
+        if (what == 0) return static_cast<int>(lrintf(st.yaw_off * 5729.578f));
+        return st.yaw_err_n > 0u ? static_cast<int>(lrintf(st.yaw_err_sum / static_cast<float>(st.yaw_err_n) * 5729.578f)) : 0;
+    }
+    if (what == 2) {
+        sentai_link_pose_t p;
+        memset(&p, 0, sizeof(p));
+        const bool have = sentai_link_get_pose(&p) == 1 && p.have_lpos;
+        pad_side = sentai_relief_pick_pad(have ? p.x : 0.0f, have ? p.y : 0.0f, &pad_n, &pad_e);
+        if (pad_side < 0) pad_side = 0;
+        return static_cast<int>(lrintf(pad_n * 100.0f));
+    }
+    if (what == 3) return static_cast<int>(lrintf(pad_e * 100.0f));
+    if (what == 4) return static_cast<int>(lrintf(static_cast<float>(pad_side) * SENTAI_RELIEF_CELL_M * 100.0f));
+    return 0;
+}
+
 int sentai_relief_task_stop(void) {
     __atomic_store_n(&s_active, 0u, __ATOMIC_RELEASE);
     for (uint32_t waited = 0; waited < 3000u; waited += 20u) {
-        if (__atomic_load_n(&s_solving, __ATOMIC_ACQUIRE) == 0u) return 0;
+        if (__atomic_load_n(&s_solving, __ATOMIC_ACQUIRE) == 0u) {
+            sentai_relief_stats_t st;                  // solver idle: the nadir context is the selected one
+            memset(&st, 0, sizeof(st));
+            if (sentai_relief_get_stats(&st) == SENTAI_RELIEF_OK && st.keyframes > 40u) s_yaw0 = st.yaw_off;   // keep what this flight learned
+            return 0;
+        }
         vTaskDelay(pdMS_TO_TICKS(20));
     }
     return -3;
