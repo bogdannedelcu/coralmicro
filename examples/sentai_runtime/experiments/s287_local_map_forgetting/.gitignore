@@ -14,3 +14,10 @@ grid_*.npz
 parallax_*.npz
 tracks_*.npz
 ground[01]_*.npz
+neon/*.npz
+neon/__pycache__/
+verify_*.npz
+rig_mira/*.jpg
+rig_mira/*.png
+rig_mira/pyserial_only
+agent2/

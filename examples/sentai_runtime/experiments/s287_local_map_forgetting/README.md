@@ -308,3 +308,11 @@ the image instead of PX4.
 |---|---|---|---|
 | s2 | 0.877 | 0.918 (found 83 %, 0.0 % away-false at 0.8 m) | 0.883 |
 | s3, never tuned on | 0.801 | 0.912 (found 79 %, 0.0 % away-false at 0.8 m) | 0.850 |
+
+### 10.9 Second agent's code taken over (`neon/`), M7-oriented variant reproduced (2026-12-06)
+
+`neon/` = copies of AgentNeon's `m8_hybrid_onecmd.py`, `homog_cache.py`, `m15_m7_directH_dis80.py`,
+`m4_cam1_fullcalib.py`, `cam0_tilt_c1.json`, `cam1_fullmodel_s2.json`, `NOTES.md` (author: AgentNeon, Gemini;
+working copies stay in `agent2/`, not committed).  `m15`: no 320x240 buffer, ground homography fitted
+directly between keyframe and neighbour at 160x120 after de-rotation with the PX4 attitude, dense DIS flow +
+depth filter at 80x60.  My run: `neon/m15_verify.log`.

@@ -1,0 +1,4 @@
+[m15 Direct-H@160 + DIS@80 | s2 | alt 3.08..14.09m | 360 refs, 2809 pairs | 30.0s]
+  grid_s2_m15_directH160_dis80_tiltc1 cells  473 (16 %) | AUC 0.887 | found at 20/10/5 % false: 77/51/51 % | >= 0.4 m: found 77 %, false 15.4 % (away from obstacles  6.4 %) | >= 0.8 m: found 30 %, false  1.7 % (away from obstacles  0.0 %) | height error -0.89 m
+[m15 Direct-H@160 + DIS@80 | s3 | alt 3.02..14.09m | 393 refs, 3121 pairs | 26.9s]
+  grid_s3_m15_directH160_dis80_tiltc1 cells  513 (18 %) | AUC 0.835 | found at 20/10/5 % false: 67/53/43 % | >= 0.4 m: found 75 %, false 22.8 % (away from obstacles 13.4 %) | >= 0.8 m: found 31 %, false  1.7 % (away from obstacles  0.0 %) | height error -0.83 m
