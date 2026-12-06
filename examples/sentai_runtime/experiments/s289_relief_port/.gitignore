@@ -1,3 +1,4 @@
 relief_host
 *.bin
 *.npz
+neon_opt/exe_*
