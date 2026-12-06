@@ -141,3 +141,19 @@ Caveats: the board's `agl` field (pose[12]) read ~75 m at 7.5 m (the simulated d
 while the level loaded; PX4 was not restarted) -- use rel_alt (pose[10]).  Take-off went to 15 m before
 coming down to 7.5 m.  PX4 telemetry was not logged separately on the host in this flight.
 Data (`hi_h1.npz` 90 MB, `dense_h1_gt_*.npz` 135 MB) is kept locally, not in git.
+
+## 8. Resolution test on flight h1 (`proto_res_sweep.py h1`)
+
+Same 250 cam0 pairs (legs A and circle B, fixed yaw, 7.5 m), frames reduced from 320x240 by area averaging;
+truth = union of 18 snapshots (35 % of the scored cells occupied: people move during 489 s).  AUC:
+
+| resolution | residual 0-2 m | sweep 0-2 m | both 0-2 m | residual 2-4 m | sweep 2-4 m | both 2-4 m | height error (median) |
+|---|---|---|---|---|---|---|---|
+| 80x60 | 0.823 | 0.751 | 0.930 | 0.813 | 0.571 | 0.714 | 1.00 m (26 cells) |
+| 160x120 | 0.827 | 0.773 | 0.928 | 0.761 | 0.674 | 0.805 | 0.76 m (18 cells) |
+| 320x240 | 0.781 | 0.791 | 0.894 | 0.803 | 0.744 | 0.886 | 0.52 m (35 cells) |
+
+The parallax sweep improves with every doubling (2-4 m: 0.57 -> 0.67 -> 0.74; height error 1.0 -> 0.5 m);
+the intensity residual does not.  The combined score gains at 2-4 m (0.71 -> 0.89) and loses a little near
+the path.  One flight, no tuning per resolution (same 5x5 px matching window and 7 height hypotheses at all
+three), union truth with moving people.
