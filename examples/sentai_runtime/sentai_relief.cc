@@ -13,7 +13,8 @@ namespace {
 constexpr int W = SENTAI_RELIEF_W, H = SENTAI_RELIEF_H, NPIX = W * H;
 constexpr int RING = SENTAI_RELIEF_RING, MAXC = SENTAI_RELIEF_MAX_CORNERS, MAXNB = SENTAI_RELIEF_MAX_NB;
 constexpr int GRID = SENTAI_RELIEF_GRID, BINS = SENTAI_RELIEF_BINS;
-constexpr int LEVELS = 3;                  // pyramid: 160x120, 80x60, 40x30
+constexpr int MAX_LEVELS = 3;              // pyramid storage: 160x120, 80x60, 40x30
+constexpr int LEVELS = 2;                  // levels used by the tracker (EXP-s289: the 40x30 level hurts)
 constexpr int LK_HALF = 5;                 // 11 x 11 window
 constexpr int LK_N = 2 * LK_HALF + 1;
 constexpr int LK_MAX_ITER = 20;
@@ -32,8 +33,8 @@ constexpr float INLIER_MIN = 0.42f;
 constexpr float SCALE_MIN = 0.72f, SCALE_MAX = 1.25f;
 
 struct Pyr {
-    const uint8_t* lv[LEVELS];
-    int w[LEVELS], h[LEVELS];
+    const uint8_t* lv[MAX_LEVELS];
+    int w[MAX_LEVELS], h[MAX_LEVELS];
 };
 
 struct Ctx {
@@ -131,7 +132,7 @@ void pyr_down(const uint8_t* src, int w, int h, uint8_t* dst, uint8_t* tmp) {
 
 void build_pyr(const uint8_t* l0, uint8_t* l1, uint8_t* l2, uint8_t* tmp, Pyr* p) {
     pyr_down(l0, W, H, l1, tmp);
-    pyr_down(l1, W / 2, H / 2, l2, tmp);
+    if (LEVELS > 2) pyr_down(l1, W / 2, H / 2, l2, tmp);
     p->lv[0] = l0; p->w[0] = W;     p->h[0] = H;
     p->lv[1] = l1; p->w[1] = W / 2; p->h[1] = H / 2;
     p->lv[2] = l2; p->w[2] = W / 4; p->h[2] = H / 4;

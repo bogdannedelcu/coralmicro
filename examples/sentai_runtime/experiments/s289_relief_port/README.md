@@ -23,9 +23,9 @@ MicroPython binding, nothing on the board.**
 
 | Flight | camera constants | Python reference `m17` (ring 30) | C++ module |
 |---|---|---|---|
-| s4 (blind for the method) | nominal | 0.876 | 0.868 (found 82 % / away-false 2.7 % at 0.4 m; 70 % / 0.0 % at 0.8 m) |
-| s3 | pixel offsets (4.00, -10.69) from `neon/cam0_tilt_c1.json` | 0.863 | 0.869 |
-| s2 | same | 0.890 | 0.854 |
+| s4 (blind for the method) | nominal | 0.876 | 0.868 with 3 pyramid levels; **0.877 with 2** (found 84 % / away-false 2.5 % at 0.4 m; 68 % / 0.6 % at 0.8 m) |
+| s3 | pixel offsets (4.00, -10.69) from `neon/cam0_tilt_c1.json` | 0.863 | 0.869; **0.865 with 2** |
+| s2 | same | 0.890 (0.875 with a ring of 31, AgentNeon's run) | 0.854; **0.877 with 2** |
 
 Host cost (x86, `-O2`, one core): 12 to 19 ms per solved keyframe, maximum 33 ms. The M7 cost is not known;
 it must be measured on the board.
@@ -42,7 +42,9 @@ it must be measured on the board.
    frame tick; MicroPython binding only start / stop / stats / cell query; error codes appended to
    `error_codes.csv`; SIM stub. Needs the operator's agreement before flashing.
 2. Measure milliseconds per keyframe on the M7; then choose corners / neighbours / keyframe step.
-3. s2 is 0.036 below the reference: find which stage differs (tracking or homography).
+3. Done: the s2 gap was the third pyramid level (40x30), found by AgentNeon (`agent2/cpp_audit/`) and
+   reproduced here; the tracker now uses 2 levels. His other measured cuts, not rerun by me: 160 corners costs
+   almost nothing, 8 neighbours costs about 0.02 on s3.
 
 ## Files
 
