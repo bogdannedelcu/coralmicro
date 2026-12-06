@@ -1,0 +1,9 @@
+s1: 16982 tracks, 17337 homographies (inlier share median 47 %), 8691 points, kept 7538; parallax fit residual median 0.50 px; baseline 20 px median
+heights: 5th -0.41, 25th -0.09, 50th 0.01, 75th 0.18, 95th 1.13 m
+ValueError: zero-size array to reduction operation minimum which has no identity
+    return umr_minimum(a, axis, None, out, keepdims, initial, where)
+ValueError: zero-size array to reduction operation minimum which has no identity
+s2: 17753 tracks, 52193 homographies (inlier share median 47 %), 13342 points, kept 11906; parallax fit residual median 0.48 px; baseline 19 px median
+grid_s2_parallax_q70       cells  579 (20 %) | AUC 0.837 | found at 20/10/5 % false: 74/67/54 % | >= 0.4 m: found 55 %, false  5.2 % (away from obstacles  1.4 %) | >= 0.8 m: found 28 %, false  1.6 % (away from obstacles  0.0 %) | height error -0.74 m
+grid_s2_parallax_max       cells  579 (20 %) | AUC 0.846 | found at 20/10/5 % false: 81/58/33 % | >= 0.4 m: found 91 %, false 38.7 % (away from obstacles 23.8 %) | >= 0.8 m: found 74 %, false 15.5 % (away from obstacles  1.9 %) | height error -0.22 m
+grid_s2_parallax_step3     cells  584 (20 %) | AUC 0.866 | found at 20/10/5 % false: 81/73/55 % | >= 0.4 m: found 73 %, false 11.1 % (away from obstacles  3.3 %) | >= 0.8 m: found 53 %, false  3.8 % (away from obstacles  0.0 %) | height error -0.52 m

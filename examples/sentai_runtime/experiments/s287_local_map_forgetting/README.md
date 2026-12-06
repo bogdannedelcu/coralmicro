@@ -203,3 +203,19 @@ aligned truth: obstacle cells found and free cells flagged at 0.4 m and 0.8 m, h
 Reference rows: today's plane sweep (found 36 %, false 3.0 % at 0.4 m) and the residual map.
 Order: A (OpenCV has the matcher), then C, then B. A method goes to the board only if it clearly beats
 the residual map at a cost the M7 can carry; the cost is estimated from operation counts before porting.
+
+### 10.1 First results on s2 (host, 2026-12-06), `scores_s2.log`, `parallax_checks.log`
+
+| Method | AUC | found at 0.4 m | false | false away from obstacles |
+|---|---|---|---|---|
+| residual map (reference, no heights) | 0.883 | - | - | - |
+| plane sweep (section 9) | 0.682 | 36 % | 3.0 % | 4.7 % |
+| A pair stereo, SGBM (`m_a_stereo.py`) | 0.785 | 67 % | 17.1 % | 19.8 % |
+| C tracks + triangulation with PX4 poses (`m_c_tracks.py`) | 0.767 | 71 % | 24.9 % | 14.7 % |
+| C2 tracks + plane and parallax (`m_c2_parallax.py`) | 0.868 | 73 % | 10.5 % | 3.7 % |
+
+C2 fits the ground homography to the tracks themselves (RANSAC) and takes only the translation between
+frames from PX4.  Heights come out about 0.5 m low on found obstacles (cause open).  On s1 (3 Hz poses):
+AUC 0.729, found 58 %, false away from obstacles 2.8 %; the residual map was not scored on s1.
+Settings tried on s2: cell quantile 0.70 / 1.0 and track step 3 give no gain over the default (0.85, 6).
+Method B (depth filter) not written yet.

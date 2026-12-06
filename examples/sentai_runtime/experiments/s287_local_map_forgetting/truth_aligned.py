@@ -28,6 +28,7 @@ def _points(tag):
 def _shift(a, b):
     """Shift (dn, de) to add to b's obstacle points so that they land on a's, and the match quality."""
     _, an, ae, ah = a; _, bn, be, bh = b
+    if len(an) == 0 or len(bn) == 0: return None           # a snapshot with no depth points (drone on the ground)
     lo_n, hi_n = max(an.min(), bn.min()), min(an.max(), bn.max()); lo_e, hi_e = max(ae.min(), be.min()), min(ae.max(), be.max())
     if hi_n - lo_n < 4 or hi_e - lo_e < 4: return None
     def ras(n, e, h):

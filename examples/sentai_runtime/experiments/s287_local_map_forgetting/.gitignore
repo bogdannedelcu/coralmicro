@@ -11,3 +11,5 @@ mvs_*.npz
 mvs_*_3d.png
 truth_points_*.npz
 grid_*.npz
+parallax_*.npz
+tracks_*.npz

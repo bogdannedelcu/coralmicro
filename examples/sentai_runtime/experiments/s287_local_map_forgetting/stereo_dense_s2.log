@@ -1,0 +1,7 @@
+s2: 1509 stereo pairs; baseline 24 px median; ground disparity median +0.00 px (should be 0); pixels with a disparity 98 %
+s2: 559 stereo pairs; baseline 28 px median; ground disparity median +0.00 px (should be 0); pixels with a disparity 98 %
+grid_s2_stereo               cells  587 (20 % of truth) | AUC 0.785 | >= 0.4 m: found 67 %, false 17.1 % | >= 0.8 m: found 43 %, false 10.7 % | height error on found obstacles: median -0.42 m
+grid_s2_stereo_dense         cells  624 (21 % of truth) | AUC 0.724 | >= 0.4 m: found 71 %, false 28.5 % | >= 0.8 m: found 47 %, false 19.6 % | height error on found obstacles: median -0.45 m
+grid_s2_stereo_med_dense     cells  624 (21 % of truth) | AUC 0.708 | >= 0.4 m: found 22 %, false  5.8 % | >= 0.8 m: found  8 %, false  2.5 % | height error on found obstacles: median -0.92 m
+grid_s2_stereo_b11           cells  589 (20 % of truth) | AUC 0.766 | >= 0.4 m: found 63 %, false 17.3 % | >= 0.8 m: found 42 %, false 10.6 % | height error on found obstacles: median -0.41 m
+grid_s2_stereo_med_b11       cells  589 (20 % of truth) | AUC 0.721 | >= 0.4 m: found 20 %, false  3.5 % | >= 0.8 m: found  9 %, false  1.8 % | height error on found obstacles: median -0.88 m

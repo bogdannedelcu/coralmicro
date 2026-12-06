@@ -1,0 +1,5 @@
+grid_s2_residual           cells  560 (19 %) | AUC 0.883 | found at 20/10/5 % false: 82/70/54 %
+grid_s2_planesweep         cells  523 (18 %) | AUC 0.682 | found at 20/10/5 % false: 49/37/36 % | >= 0.4 m: found 36 %, false  3.0 % (away from obstacles  4.7 %) | >= 0.8 m: found 29 %, false  1.0 % (away from obstacles  1.0 %) | height error -0.36 m
+grid_s2_stereo             cells  587 (20 %) | AUC 0.785 | found at 20/10/5 % false: 67/38/10 % | >= 0.4 m: found 67 %, false 17.1 % (away from obstacles 19.8 %) | >= 0.8 m: found 43 %, false 10.7 % (away from obstacles 14.3 %) | height error -0.42 m
+grid_s2_tracks             cells  646 (22 %) | AUC 0.767 | found at 20/10/5 % false: 62/38/ 7 % | >= 0.4 m: found 71 %, false 24.9 % (away from obstacles 14.7 %) | >= 0.8 m: found 56 %, false 16.0 % (away from obstacles  9.6 %) | height error -0.36 m
+grid_s2_parallax           cells  579 (20 %) | AUC 0.868 | found at 20/10/5 % false: 81/71/56 % | >= 0.4 m: found 73 %, false 10.5 % (away from obstacles  3.7 %) | >= 0.8 m: found 52 %, false  4.3 % (away from obstacles  0.0 %) | height error -0.56 m
