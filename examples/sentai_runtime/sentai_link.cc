@@ -97,6 +97,41 @@ static volatile uint32_t g_link_rx_dropped = 0;  // queue full drops
 static sentai_link_pose_t s_px4_pose = {};
 static volatile int s_rx_filter_telem = 0;
 
+// ---- EXP-s288: pose stream rate (requested from PX4, measured here, required before arming) ----
+// Index: 0 = ATTITUDE, 1 = LOCAL_POSITION_NED, 2 = GLOBAL_POSITION_INT.
+static constexpr uint32_t kRateMsgId[3]   = {MAVLINK_MSG_ID_ATTITUDE, MAVLINK_MSG_ID_LOCAL_POSITION_NED,
+                                             MAVLINK_MSG_ID_GLOBAL_POSITION_INT};
+static constexpr uint32_t kRateWantHz[3]  = {50u, 50u, 10u};   // asked from PX4 (MAV_CMD_SET_MESSAGE_INTERVAL)
+static constexpr uint32_t kRateMinHz[3]   = {20u, 20u, 1u};    // below this: no arming, no take-off
+// Newest message older than this: stream lost.  GLOBAL_POSITION_INT arrives irregularly on the HIL rig
+// (2-7 Hz, gaps up to 1 s, cause not found yet, see experiments/s288), so it only has to be alive.
+static constexpr uint32_t kRateMaxAgeMs[3] = {300u, 300u, 3000u};
+static constexpr uint32_t kRateWindowMs   = 1000u;
+static constexpr uint32_t kRateRequestMs  = 2000u;             // at most one request round per 2 s
+static volatile uint32_t s_rate_cnt[3]     = {0, 0, 0};
+static volatile uint32_t s_rate_hz_x10[3]  = {0, 0, 0};
+static volatile uint32_t s_rate_last_ms[3] = {0, 0, 0};
+static volatile uint32_t s_rate_requests   = 0;
+static uint32_t s_rate_win_ms = 0, s_rate_req_ms = 0;
+// Loss on the wire from PX4 (sysid 1, compid 1): every frame carries a running sequence number, so a jump
+// is the number of frames PX4 sent and this board did not decode.
+static volatile uint32_t s_px4_frames = 0, s_px4_lost = 0, s_rx_bytes = 0;
+static uint8_t s_px4_seq = 0;
+static bool s_px4_seq_valid = false;
+
+static void link_rate_note(int idx, uint32_t now_ms) {
+    s_rate_cnt[idx] = s_rate_cnt[idx] + 1u;
+    s_rate_last_ms[idx] = now_ms;
+}
+
+static bool link_rates_ok(uint32_t now_ms) {
+    for (int i = 0; i < 3; ++i) {
+        if (s_rate_hz_x10[i] < kRateMinHz[i] * 10u) return false;
+        if ((now_ms - s_rate_last_ms[i]) > kRateMaxAgeMs[i]) return false;
+    }
+    return true;
+}
+
 static bool str_contains_ci(const char* hay, const char* needle) {
     if (!hay || !needle || !*needle) return false;
     for (const char* p = hay; *p; ++p) {
@@ -196,6 +231,34 @@ static int link_send_msg(mavlink_message_t* msg) {
 }
 
 // ===================== RX task =====================
+// Once per window: publish the measured rates; while a stream is below the wanted rate, ask PX4 again
+// (rate limited, so a silent autopilot costs three short frames every 2 s and nothing else).
+static void link_rate_tick(uint32_t now_ms) {
+    const uint32_t el = now_ms - s_rate_win_ms;
+    if (el < kRateWindowMs) return;
+    bool low = false;
+    for (int i = 0; i < 3; ++i) {
+        const uint32_t hz10 = (s_rate_cnt[i] * 10000u) / el;
+        s_rate_cnt[i] = 0;
+        s_rate_hz_x10[i] = hz10;
+        if (i < 2 && hz10 < (kRateWantHz[i] * 8u)) low = true; // attitude or position below 80 % of the wanted rate
+        if (i == 2 && hz10 < (kRateMinHz[i] * 10u)) low = true;
+    }
+    s_rate_win_ms = now_ms;
+    if (!low || (now_ms - s_rate_req_ms) < kRateRequestMs) return;
+    s_rate_req_ms = now_ms;
+    s_rate_requests = s_rate_requests + 1u;
+    for (int i = 0; i < 3; ++i) {
+        if (!link_tx_lock()) return;
+        mavlink_msg_command_long_pack(g_link_sysid, g_link_compid, &s_tx_msg, 1, 1,
+                                      MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+                                      static_cast<float>(kRateMsgId[i]),
+                                      1000000.0f / static_cast<float>(kRateWantHz[i]),
+                                      0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        (void)link_send_locked(&s_tx_msg);                     // failure is counted in g_link_tx_fail
+    }
+}
+
 static void link_rx_task(void* param) {
     (void)param;
     // Single RX task: keep large MAVLink structs in static BSS (saves ~650 B stack!)
@@ -206,8 +269,13 @@ static void link_rx_task(void* param) {
 
     printf("[link] RX task started\r\n");
 
+    s_rate_win_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    s_rate_req_ms = s_rate_win_ms - kRateRequestMs;
+    for (int i = 0; i < 3; ++i) { s_rate_cnt[i] = 0; s_rate_hz_x10[i] = 0; }
+
     while (g_link_running) {
-        uint8_t buf[64];
+        uint8_t buf[256];
+        link_rate_tick((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS));
         int n = sentai_uart_serial_read(buf, sizeof(buf), 50);
         if (n < 0) {
             // Avoid 100% CPU busy-spin if UART was closed or switched (COM-C1).
@@ -215,6 +283,7 @@ static void link_rx_task(void* param) {
             continue;
         }
         if (n == 0) continue;
+        s_rx_bytes = s_rx_bytes + (uint32_t)n;
 
         for (int i = 0; i < n; i++) {
             if (mavlink_parse_char(MAVLINK_COMM_0, buf[i], &rx_msg, &rx_status)) {
@@ -233,6 +302,12 @@ static void link_rx_task(void* param) {
                 }
                 // Update native C++ PX4 pose & event cache directly in RX task (zero MicroPython overhead)
                 bool drop_for_py = false;
+                if (rx_msg.sysid == 1 && rx_msg.compid == 1) {
+                    if (s_px4_seq_valid) s_px4_lost = s_px4_lost + (uint8_t)(rx_msg.seq - s_px4_seq - 1u);
+                    s_px4_seq = rx_msg.seq;
+                    s_px4_seq_valid = true;
+                    s_px4_frames = s_px4_frames + 1u;
+                }
                 if (rx_msg.compid == 1) {
                     if (rx_msg.msgid == MAVLINK_MSG_ID_ATTITUDE) {
                         mavlink_attitude_t att;
@@ -243,6 +318,7 @@ static void link_rx_task(void* param) {
                         s_px4_pose.yaw = att.yaw;
                         s_px4_pose.have_att = 1;
                         taskEXIT_CRITICAL();
+                        link_rate_note(0, now_ms);
                         if (s_rx_filter_telem) drop_for_py = true;
                     } else if (rx_msg.msgid == MAVLINK_MSG_ID_LOCAL_POSITION_NED) {
                         mavlink_local_position_ned_t lp;
@@ -260,6 +336,7 @@ static void link_rx_task(void* param) {
                             s_px4_pose.home_set = 1;
                         }
                         taskEXIT_CRITICAL();
+                        link_rate_note(1, now_ms);
                         if (s_rx_filter_telem) drop_for_py = true;
                     } else if (rx_msg.msgid == MAVLINK_MSG_ID_GLOBAL_POSITION_INT) {
                         mavlink_global_position_int_t gp;
@@ -269,6 +346,7 @@ static void link_rx_task(void* param) {
                         s_px4_pose.rel_alt = gp.relative_alt / 1000.0f;
                         s_px4_pose.have_gpos = 1;
                         taskEXIT_CRITICAL();
+                        link_rate_note(2, now_ms);
                         if (s_rx_filter_telem) drop_for_py = true;
                     } else if (rx_msg.msgid == MAVLINK_MSG_ID_STATUSTEXT) {
                         mavlink_statustext_t st;
@@ -619,6 +697,17 @@ extern "C" int sentai_link_send_command_long(
     float param5, float param6, float param7)
 {
     if (!g_link_running) return -1;
+
+    // EXP-s288: no arming and no take-off on a slow or stale pose stream (disarm is always allowed).
+    const bool starts_flight = (command == MAV_CMD_COMPONENT_ARM_DISARM && param1 > 0.5f) ||
+                               command == MAV_CMD_NAV_TAKEOFF;
+    if (starts_flight && !link_rates_ok((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS))) {
+        printf("[link] REFUSED cmd %u: pose stream att %lu.%lu lpos %lu.%lu gpos %lu.%lu Hz\r\n", command,
+               (unsigned long)(s_rate_hz_x10[0] / 10u), (unsigned long)(s_rate_hz_x10[0] % 10u),
+               (unsigned long)(s_rate_hz_x10[1] / 10u), (unsigned long)(s_rate_hz_x10[1] % 10u),
+               (unsigned long)(s_rate_hz_x10[2] / 10u), (unsigned long)(s_rate_hz_x10[2] % 10u));
+        return -6;
+    }
 
     if (!link_tx_lock()) return -3;
     mavlink_msg_command_long_pack(
@@ -976,6 +1065,26 @@ extern "C" int sentai_link_get_pose(sentai_link_pose_t* out) {
     *out = s_px4_pose;
     taskEXIT_CRITICAL();
     return (out->have_lpos && out->have_att) ? 1 : 0;
+}
+
+// out[0..2] = rate x10 (ATTITUDE, LOCAL_POSITION_NED, GLOBAL_POSITION_INT), out[3..5] = age of the newest
+// message in ms, out[6] = request rounds sent to PX4.  Returns 1 when arming is allowed.
+extern "C" int sentai_link_get_rates(uint32_t* out7) {
+    const uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    if (out7) {
+        for (int i = 0; i < 3; ++i) {
+            out7[i] = s_rate_hz_x10[i];
+            out7[3 + i] = now_ms - s_rate_last_ms[i];
+        }
+        out7[6] = s_rate_requests;
+    }
+    return (g_link_running && link_rates_ok(now_ms)) ? 1 : 0;
+}
+
+// out[0] = PX4 frames decoded, out[1] = PX4 frames lost (sequence gaps), out[2] = bytes read from the UART.
+extern "C" void sentai_link_get_wire(uint32_t* out3) {
+    if (!out3) return;
+    out3[0] = s_px4_frames; out3[1] = s_px4_lost; out3[2] = s_rx_bytes;
 }
 
 extern "C" void sentai_link_anchor_home(void) {

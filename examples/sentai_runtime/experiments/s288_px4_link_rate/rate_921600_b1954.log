@@ -1,0 +1,11 @@
+build: SentAI v1.1 build 1954 (2026-12-06 13:45:20) board 58eb
+  arming allowed 1 | attitude 44.0 Hz, local position 44.0 Hz, global position 5.0 Hz | newest message age 21 / 10 / 100 ms | requests 136
+  arming allowed 0 | attitude 43.8 Hz, local position 43.8 Hz, global position 4.9 Hz | newest message age 1 / 12 / 304 ms | requests 137
+  arming allowed 0 | attitude 43.9 Hz, local position 43.9 Hz, global position 3.9 Hz | newest message age 14 / 1 / 415 ms | requests 137
+  arming allowed 0 | attitude 42.9 Hz, local position 42.9 Hz, global position 1.9 Hz | newest message age 9 / 3 / 137 ms | requests 138
+  arming allowed 1 | attitude 43.0 Hz, local position 43.0 Hz, global position 5.0 Hz | newest message age 1 / 12 / 12 ms | requests 138
+  arming allowed 1 | attitude 43.9 Hz, local position 42.9 Hz, global position 5.9 Hz | newest message age 2 / 14 / 100 ms | requests 139
+  arming allowed 1 | attitude 43.8 Hz, local position 43.8 Hz, global position 6.9 Hz | newest message age 15 / 2 / 95 ms | requests 139
+  arming allowed 1 | attitude 42.9 Hz, local position 43.9 Hz, global position 6.9 Hz | newest message age 19 / 4 / 76 ms | requests 140
+wire: 439 PX4 frames/s decoded, 32/s lost (6.8 %), 29100 B/s
+arm command now returns: 0 (disarm, always allowed)

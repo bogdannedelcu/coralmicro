@@ -558,6 +558,8 @@ typedef struct {
 } mp_sentai_link_pose_t;
 
 extern int  sentai_link_get_pose(mp_sentai_link_pose_t* out);
+extern int  sentai_link_get_rates(uint32_t* out7) __attribute__((weak));
+extern void sentai_link_get_wire(uint32_t* out3) __attribute__((weak));
 extern void sentai_link_anchor_home(void);
 extern void sentai_link_set_rx_filter(int enable);
 extern int  sentai_link_tx_start(int auto_hb_type);
@@ -569,7 +571,27 @@ extern void sentai_link_set_obs_stream(int mode, uint16_t cm, int dur_s);
 
 // sentai.link.pose() -> (valid, x, y, z, vx, vy, vz, roll, pitch, yaw, rel_alt, amsl, agl,
 //                        hx, hy, hz, home_set, disarmed_ms, landed_ms, gcs_rx_ms)
-static mp_obj_t mod_sentai_link_pose(void) {
+// sentai.link.pose(1) -> (arming_allowed, att_hz, lpos_hz, gpos_hz, att_age_ms, lpos_age_ms, gpos_age_ms, requests)
+static mp_obj_t mod_sentai_link_pose(size_t n_args, const mp_obj_t *args) {
+    if (n_args > 0 && mp_obj_get_int(args[0]) == 1) {
+        uint32_t r[7] = {0, 0, 0, 0, 0, 0, 0};
+        const int ok = sentai_link_get_rates ? sentai_link_get_rates(r) : 0;
+        mp_obj_t rt[8] = {
+            mp_obj_new_int(ok),
+            mp_obj_new_float((float)r[0] / 10.0f), mp_obj_new_float((float)r[1] / 10.0f),
+            mp_obj_new_float((float)r[2] / 10.0f),
+            mp_obj_new_int_from_uint(r[3]), mp_obj_new_int_from_uint(r[4]), mp_obj_new_int_from_uint(r[5]),
+            mp_obj_new_int_from_uint(r[6]),
+        };
+        return mp_obj_new_tuple(8, rt);
+    }
+    // sentai.link.pose(2) -> (px4_frames_decoded, px4_frames_lost, uart_bytes)
+    if (n_args > 0 && mp_obj_get_int(args[0]) == 2) {
+        uint32_t w[3] = {0, 0, 0};
+        if (sentai_link_get_wire) sentai_link_get_wire(w);
+        mp_obj_t wt[3] = { mp_obj_new_int_from_uint(w[0]), mp_obj_new_int_from_uint(w[1]), mp_obj_new_int_from_uint(w[2]) };
+        return mp_obj_new_tuple(3, wt);
+    }
     mp_sentai_link_pose_t p;
     memset(&p, 0, sizeof(p));
     int ok = sentai_link_get_pose(&p);
@@ -588,7 +610,7 @@ static mp_obj_t mod_sentai_link_pose(void) {
     };
     return mp_obj_new_tuple(20, tup);
 }
-static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_link_pose_obj, mod_sentai_link_pose);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_link_pose_obj, 0, 1, mod_sentai_link_pose);
 
 static mp_obj_t mod_sentai_link_anchor_home(void) {
     sentai_link_anchor_home();

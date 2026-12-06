@@ -200,6 +200,14 @@ typedef struct {
     uint8_t home_set;
 } sentai_link_pose_t;
 
+// EXP-s288 pose stream rates.  out7: rate x10 of ATTITUDE, LOCAL_POSITION_NED, GLOBAL_POSITION_INT, then the
+// age (ms) of the newest message of each, then the number of request rounds sent to PX4.
+// Returns 1 when the streams are fast and fresh enough for arming (see kRateMinHz in sentai_link.cc).
+// sentai_link_send_command_long() returns -6 for ARM / TAKEOFF while this is 0.
+int sentai_link_get_rates(uint32_t* out7);
+// out3: PX4 frames decoded, PX4 frames lost on the wire (sequence gaps), bytes read from the UART.
+void sentai_link_get_wire(uint32_t* out3);
+
 // Thread-safe snapshot of latest PX4 pose (returns 1 if have_lpos && have_att, else 0).
 int sentai_link_get_pose(sentai_link_pose_t* out);
 
