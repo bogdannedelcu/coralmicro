@@ -22,7 +22,8 @@ MAXC = int(os.environ.get("MAXC", "300")); MINB = float(os.environ.get("MINB", "
 KU, KV, PXR = 0.5607, 0.4205, 71.34 * 4; W, H = 320, 240; MINOBS = 6
 CAM = int(os.environ.get("CAM", "0")); RIM = float(os.environ.get("RIM", "0.85")); MAXLEN = int(os.environ.get("MAXLEN", "60"))
 P, IMG, TH, INFO = sd_load.load(TAG, LAG, CAM); n = len(P); ALT = P[:, 10]
-lk = dict(winSize=(15, 15), maxLevel=2, criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 20, 0.03))
+WIN = int(os.environ.get("WIN", "15"))     # Lucas-Kanade window, px
+lk = dict(winSize=(WIN, WIN), maxLevel=2, criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 20, 0.03))
 yy, xx = np.mgrid[0:H, 0:W]; RIMMASK = ((((xx - (W - 1) / 2) / (W / 2)) ** 2 + ((yy - (H - 1) / 2) / (H / 2)) ** 2) < RIM ** 2).astype(np.uint8) * 255
 
 def ab(k, u, v, corr):

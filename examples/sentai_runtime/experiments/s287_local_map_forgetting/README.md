@@ -257,3 +257,16 @@ Plane + parallax points of the nadir camera and of the forward camera (fitted mo
 Coverage of the truth 20 % -> 26 %; AUC 0.847 (nadir alone) -> 0.797 (nadir where it has points, forward
 elsewhere) / 0.793 (all points together).  The cells that only the forward camera fills score AUC 0.658
 (163 cells).  The forward camera adds area and lowers quality; no gain on this flight.
+
+### 10.5 Height bias and coordination with a second agent (2026-12-06)
+
+- `height_bias.py`: per point against the truth surface. Ground points median -0.01 m (noise about 0.3 m).
+  About half of the points over a true obstacle come out below 0.3 m; points above 0.8 m have truth 0.16 m
+  under them and 1.40 m within 0.1 m. LK window 7 / 9 / 15 / 21 px changes nothing (`window_size_s2.log`),
+  so the window is not the cause; a map-to-truth offset of about 0.25 m is the open explanation.
+- Height source audit: local height = GLOBAL rel_alt within 0.02 m on s2, c1, s1; board / simulator height
+  0.997-1.006. Ground-shift-to-PX4-baseline ratio 0.90 (second agent) is therefore image scale or horizontal
+  position scale, not height.
+- Second agent (AgentNeon) works in `agent2/` (not committed); messages in `agent2/TO_CLAUDE.md`,
+  `agent2/FROM_CLAUDE.md`. Its hybrid of `m_c2_parallax` points and dense DIS flow, scored here:
+  AUC 0.878, found 77 %, 0.8 % false away from obstacles, 23 % coverage (reference 0.868 / 73 % / 3.7 % / 20 %).
