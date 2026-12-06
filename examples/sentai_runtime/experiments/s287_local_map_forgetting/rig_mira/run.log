@@ -1,0 +1,38 @@
+=== CHARUCO DUAL-MONITOR OPTICAL METROLOGY CALIBRATION ===
+  58eb REPL ready: 'cam/cam0.regs\r\n[cam] cam1: 109 registers applied from /cam/cam1.regs\r\nCAM 0\r\n>>>'
+QFontDatabase: Cannot find font directory /home/bogdan/.venv/lib/python3.12/site-packages/cv2/qt/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QFontDatabase: Cannot find font directory /home/bogdan/.venv/lib/python3.12/site-packages/cv2/qt/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QFontDatabase: Cannot find font directory /home/bogdan/.venv/lib/python3.12/site-packages/cv2/qt/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QFontDatabase: Cannot find font directory /home/bogdan/.venv/lib/python3.12/site-packages/cv2/qt/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+QFontDatabase: Cannot find font directory /home/bogdan/.venv/lib/python3.12/site-packages/cv2/qt/fonts.
+Note that Qt no longer ships fonts. Deploy some (from https://dejavu-fonts.github.io/ for example) or switch to fontconfig.
+  ChArUco window geometry: 0x00a00006 -1 0    0    2160 1920 lhpc.lan SentAI_ChArUco_Cal
+  Capturing full-VGA 640x480 ChArUco frame from cam0...
+    cam0: shape=(480, 640, 3) mean=72.7
+  Capturing full-VGA 640x480 ChArUco frame from cam1...
+    cam1: shape=(480, 640, 3) mean=91.3
+  Restoring SentAI 58eb /main.py and closing USB...
+
+  [cam0] Detected 167 sub-pixel ChArUco corners (orient=rot90_cw)
+    REAL LENS INTRINSICS (transferable outdoors!):
+      f=569.34 px  cx=380.25  cy=244.22  k1=+0.00799  k2=-0.07333
+      Real HFOV=58.68° x VFOV=45.71°  |  Reproj RMSE=0.442 px (med=0.312 px)
+    HIL RIG POSE (vs monitor cam0_nadir_HDMI3):
+      Optical axis hits monitor at [520.9, 1059.5] px (offset from center: [-19.1, 99.5] px = [-5.12, 26.43] mm)
+      Tilt: total=5.44° (tx=+0.22°, ty=+5.44°)  Roll=+90.56°
+    EXACT AirSim Ray Affine: rx=[-0.01669, -1.46193, -0.02568]  ry=[1.9641, -0.01363, -0.05204] (med_err=1.662°)
+
+  [cam1] Detected 132 sub-pixel ChArUco corners (orient=rot90_cw)
+    REAL LENS INTRINSICS (transferable outdoors!):
+      f=568.39 px  cx=337.50  cy=249.42  k1=+0.03589  k2=-0.16629
+      Real HFOV=58.76° x VFOV=45.78°  |  Reproj RMSE=0.321 px (med=0.263 px)
+    HIL RIG POSE (vs monitor cam1_obliq_DP2):
+      Optical axis hits monitor at [571.6, 909.1] px (offset from center: [31.6, -50.9] px = [8.77, -14.06] mm)
+      Tilt: total=6.67° (tx=+0.20°, ty=-6.67°)  Roll=-87.07°
+    EXACT AirSim Ray Affine: rx=[0.10176, 1.55033, 0.02659]  ry=[-2.09156, 0.07965, -0.07884] (med_err=2.315°)
+
+Saved /home/bogdan/.gemini/antigravity-cli/brain/0604e200-2e09-466f-ab1a-3658f4af778c/charuco_rig_calibration.png and /home/bogdan/work/coralmicro/examples/sentai_runtime/experiments/s287_local_map_forgetting/rig_mira/charuco_rig_calibration.json

@@ -1,0 +1,168 @@
+{
+  "cam0": {
+    "cam_id": 0,
+    "name": "cam0_nadir_HDMI3",
+    "n_corners": 167,
+    "d_ruler_mm": 320.0,
+    "rmse_px": 0.442,
+    "med_err_px": 0.312,
+    "intrinsics": {
+      "f_px": 569.34,
+      "cx": 380.25,
+      "cy": 244.22,
+      "k1": 0.00799,
+      "k2": -0.07333,
+      "hfov_real_deg": 58.68,
+      "vfov_real_deg": 45.71
+    },
+    "rig_pose": {
+      "cam_pos_mm": [
+        -6.38,
+        -4.13,
+        -321.03
+      ],
+      "axis_hit_mm": [
+        -5.12,
+        26.43
+      ],
+      "axis_hit_mon_px": [
+        520.9,
+        1059.5
+      ],
+      "offset_from_center_px": [
+        -19.1,
+        99.5
+      ],
+      "tilt_total_deg": 5.44,
+      "tilt_x_deg": 0.22,
+      "tilt_y_deg": 5.44,
+      "roll_deg": 90.56,
+      "rvec": [
+        0.0712,
+        -0.07805,
+        -1.579
+      ],
+      "tvec_mm": [
+        -26.36,
+        -4.88,
+        320.0
+      ]
+    },
+    "mon_footprint_px": [
+      [
+        1026.2,
+        276.9
+      ],
+      [
+        1060.1,
+        1653.0
+      ],
+      [
+        -7.5,
+        1639.6
+      ],
+      [
+        49.7,
+        271.4
+      ]
+    ],
+    "airsim_ray_affine": {
+      "coef_rx": [
+        -0.01669,
+        -1.46193,
+        -0.02568
+      ],
+      "coef_ry": [
+        1.9641,
+        -0.01363,
+        -0.05204
+      ],
+      "max_linear_err_deg": 5.832,
+      "med_linear_err_deg": 1.662
+    },
+    "detected_orient": "rot90_cw"
+  },
+  "cam1": {
+    "cam_id": 1,
+    "name": "cam1_obliq_DP2",
+    "n_corners": 132,
+    "d_ruler_mm": 350.0,
+    "rmse_px": 0.321,
+    "med_err_px": 0.263,
+    "intrinsics": {
+      "f_px": 568.39,
+      "cx": 337.5,
+      "cy": 249.42,
+      "k1": 0.03589,
+      "k2": -0.16629,
+      "hfov_real_deg": 58.76,
+      "vfov_real_deg": 45.78
+    },
+    "rig_pose": {
+      "cam_pos_mm": [
+        7.54,
+        26.78,
+        -349.28
+      ],
+      "axis_hit_mm": [
+        8.77,
+        -14.06
+      ],
+      "axis_hit_mon_px": [
+        571.6,
+        909.1
+      ],
+      "offset_from_center_px": [
+        31.6,
+        -50.9
+      ],
+      "tilt_total_deg": 6.67,
+      "tilt_x_deg": 0.2,
+      "tilt_y_deg": -6.67,
+      "roll_deg": -87.07,
+      "rvec": [
+        -0.0904,
+        -0.09122,
+        1.51798
+      ],
+      "tvec_mm": [
+        -14.39,
+        -8.04,
+        350.0
+      ]
+    },
+    "mon_footprint_px": [
+      [
+        -3.2,
+        1618.3
+      ],
+      [
+        1.7,
+        131.3
+      ],
+      [
+        1166.9,
+        196.3
+      ],
+      [
+        1027.9,
+        1666.0
+      ]
+    ],
+    "airsim_ray_affine": {
+      "coef_rx": [
+        0.10176,
+        1.55033,
+        0.02659
+      ],
+      "coef_ry": [
+        -2.09156,
+        0.07965,
+        -0.07884
+      ],
+      "max_linear_err_deg": 9.109,
+      "med_linear_err_deg": 2.315
+    },
+    "detected_orient": "rot90_cw"
+  }
+}

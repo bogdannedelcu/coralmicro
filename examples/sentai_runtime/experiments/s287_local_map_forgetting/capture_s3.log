@@ -1,0 +1,80 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1957 (2026-12-06 14:52:09) board 58eb
+  [58eb pose stream] ['RATES (1, 50.0, 50.0, 10.0, 12, 18, 88, 155320322) (829255, 615, 32599097)']
+  [58eb pose] (1, 0.5882795, -5.911762, -3.467718, -0.003815747, 0.0007740352, -0.0004840802, -0.04405376, 0.008018893, -0.04817225, -0.001, 94.1, 0.01441884)
+  ['REC_START 0']
+  [PX4] Arming & taking off to 10.0m...
+  [PX4] Moving to (-2.0, -5.0, alt=10.0m, yaw=0 deg)...
+  t= 15 s ['REC_STATS (1, 198, 6, 15, 0, 441, 1064)'] | x=0.5 y=-5.9 alt=14.1 yaw=359 AUTO.TAKEOFF
+  [SETTLED] pos=(-1.72,-5.28) alt=10.23m yaw=359.9deg R=-2.4 P=2.7
+  [PX4] Moving to (-3.0, -6.0, alt=8.0m, yaw=0 deg)...
+  [SETTLED] pos=(-2.89,-6.11) alt=8.16m yaw=358.3deg R=-4.1 P=2.2
+  [path] OFFBOARD engaged
+  t= 30 s ['REC_STATS (1, 417, 14, 33, 0, 455, 1207)'] | x=-2.9 y=-6.1 alt=8.0 yaw=360 OFFBOARD
+  t= 45 s ['REC_STATS (1, 641, 16, 53, 0, 453, 1207)'] | x=-7.4 y=-6.0 alt=8.0 yaw=0 OFFBOARD
+  [snap 0 ] GT [-8.03, -6.01, -7.98]
+  t= 60 s ['REC_STATS (1, 867, 16, 71, 0, 447, 1207)'] | x=-8.5 y=-6.0 alt=8.0 yaw=0 OFFBOARD
+  t= 75 s ['REC_STATS (1, 1082, 28, 89, 0, 452, 1308)'] | x=-13.0 y=-6.0 alt=8.0 yaw=360 OFFBOARD
+  [snap 1 ] GT [-13.02, -6.01, -7.99]
+  t= 90 s ['REC_STATS (1, 1302, 34, 107, 0, 453, 1308)'] | x=-13.0 y=-3.5 alt=8.0 yaw=360 OFFBOARD
+  [snap 2 ] GT [-12.98, -3.46, -7.99]
+  t=105 s ['REC_STATS (1, 1522, 39, 125, 0, 452, 1308)'] | x=-9.9 y=-3.5 alt=8.0 yaw=360 OFFBOARD
+  [snap 3 ] GT [-7.96, -3.53, -7.98]
+  t=120 s ['REC_STATS (1, 1737, 50, 143, 0, 455, 1308)'] | x=-7.8 y=-3.5 alt=8.0 yaw=360 OFFBOARD
+  t=135 s ['REC_STATS (1, 1958, 54, 163, 0, 453, 1308)'] | x=-3.1 y=-3.5 alt=8.0 yaw=360 OFFBOARD
+  [snap 4 ] GT [-2.96, -3.53, -8.0]
+  t=151 s ['REC_STATS (1, 2176, 62, 181, 0, 454, 1308)'] | x=-2.0 y=-5.0 alt=8.0 yaw=0 OFFBOARD
+  [snap 5 ] GT [-1.98, -5.04, -7.95]
+  t=166 s ['REC_STATS (1, 2397, 67, 199, 0, 454, 1308)'] | x=-4.5 y=-4.7 alt=8.0 yaw=360 OFFBOARD
+  [snap 6 ] GT [-7.04, -4.5, -7.99]
+  t=181 s ['REC_STATS (1, 2613, 77, 217, 0, 455, 1452)'] | x=-7.0 y=-4.6 alt=8.0 yaw=360 OFFBOARD
+  t=196 s ['REC_STATS (1, 2834, 82, 235, 0, 455, 1452)'] | x=-10.2 y=-7.5 alt=7.6 yaw=0 OFFBOARD
+  t=211 s ['REC_STATS (1, 3053, 90, 253, 0, 457, 1452)'] | x=-12.9 y=-4.7 alt=7.2 yaw=0 OFFBOARD
+  [snap 7 ] GT [-13.0, -4.47, -7.16]
+  t=226 s ['REC_STATS (1, 3273, 96, 271, 0, 457, 1452)'] | x=-12.2 y=-2.6 alt=7.0 yaw=360 OFFBOARD
+  t=241 s ['REC_STATS (1, 3486, 110, 289, 0, 459, 1452)'] | x=-8.1 y=-2.3 alt=6.7 yaw=0 OFFBOARD
+  t=256 s ['REC_STATS (1, 3706, 116, 307, 0, 460, 1452)'] | x=-7.0 y=-4.5 alt=6.5 yaw=0 OFFBOARD
+  [snap 8 ] GT [-6.99, -4.57, -6.44]
+  t=271 s ['REC_STATS (1, 3926, 122, 327, 0, 459, 1452)'] | x=-9.2 y=-7.3 alt=6.2 yaw=0 OFFBOARD
+  t=286 s ['REC_STATS (1, 4142, 132, 345, 0, 460, 1452)'] | x=-12.7 y=-5.7 alt=5.8 yaw=360 OFFBOARD
+  [snap 9 ] GT [-13.0, -4.46, -5.66]
+  t=301 s ['REC_STATS (1, 4358, 142, 363, 0, 461, 1452)'] | x=-12.8 y=-3.5 alt=5.6 yaw=0 OFFBOARD
+  t=316 s ['REC_STATS (1, 4580, 146, 381, 0, 460, 1452)'] | x=-9.1 y=-1.7 alt=5.3 yaw=360 OFFBOARD
+  t=331 s ['REC_STATS (1, 4799, 153, 399, 0, 461, 1452)'] | x=-7.0 y=-4.4 alt=5.0 yaw=0 OFFBOARD
+  [snap 10 ] GT [-6.99, -4.57, -4.92]
+  t=346 s ['REC_STATS (1, 5019, 159, 417, 0, 461, 1452)'] | x=-7.0 y=-4.5 alt=7.4 yaw=360 OFFBOARD
+  t=361 s ['REC_STATS (1, 5232, 172, 435, 0, 462, 1627)'] | x=-7.0 y=-4.7 alt=8.0 yaw=251 OFFBOARD
+  t=377 s ['REC_STATS (1, 5453, 177, 453, 0, 462, 1627)'] | x=-7.0 y=-4.5 alt=8.0 yaw=180 OFFBOARD
+  [snap 11 ] GT [-7.14, -4.54, -7.98]
+  t=392 s ['REC_STATS (1, 5672, 184, 471, 0, 462, 1627)'] | x=-8.9 y=-7.1 alt=7.7 yaw=101 OFFBOARD
+  t=407 s ['REC_STATS (1, 5892, 190, 491, 0, 462, 1627)'] | x=-12.6 y=-5.5 alt=7.3 yaw=13 OFFBOARD
+  [snap 12 ] GT [-12.86, -4.46, -7.19]
+  t=422 s ['REC_STATS (1, 6105, 204, 507, 0, 463, 1627)'] | x=-12.5 y=-3.0 alt=7.1 yaw=322 OFFBOARD
+  t=437 s ['REC_STATS (1, 6325, 211, 526, 0, 463, 1627)'] | x=-8.4 y=-2.1 alt=6.7 yaw=234 OFFBOARD
+  t=452 s ['REC_STATS (1, 6543, 218, 545, 0, 463, 1627)'] | x=-7.1 y=-4.4 alt=6.5 yaw=180 OFFBOARD
+  [snap 13 ] GT [-7.09, -4.61, -6.43]
+  t=467 s ['REC_STATS (1, 6761, 227, 562, 0, 463, 1627)'] | x=-9.1 y=-7.1 alt=6.2 yaw=102 OFFBOARD
+  t=482 s ['REC_STATS (1, 6981, 232, 581, 0, 463, 1627)'] | x=-12.7 y=-5.3 alt=5.8 yaw=14 OFFBOARD
+  [snap 14 ] GT [-12.9, -4.44, -5.68]
+  t=497 s ['REC_STATS (1, 7203, 236, 599, 0, 464, 1627)'] | x=-12.7 y=-3.5 alt=5.6 yaw=331 OFFBOARD
+  t=512 s ['REC_STATS (1, 7425, 240, 617, 0, 463, 1627)'] | x=-9.0 y=-1.8 alt=5.2 yaw=244 OFFBOARD
+  t=527 s ['REC_STATS (1, 7642, 248, 636, 0, 464, 1627)'] | x=-7.1 y=-4.4 alt=5.0 yaw=180 OFFBOARD
+  [snap 15 ] GT [-7.09, -4.61, -4.94]
+  t=542 s ['REC_STATS (1, 7861, 256, 655, 0, 464, 1627)'] | x=-7.1 y=-4.4 alt=6.3 yaw=93 OFFBOARD
+  [PX4] Moving to (0.0, -6.0, alt=8.0m, yaw=0 deg)...
+  t=557 s ['REC_STATS (1, 8083, 260, 673, 0, 463, 1627)'] | x=-6.8 y=-4.4 alt=7.8 yaw=3 AUTO.LOITER
+  t=572 s ['REC_STATS (1, 8304, 266, 691, 0, 463, 1627)'] | x=-6.9 y=-4.5 alt=7.9 yaw=3 AUTO.LOITER
+  [SETTLED] pos=(-6.86,-4.47) alt=7.85m yaw=3.1deg R=-2.4 P=0.5
+  [PX4] Landing cleanly...
+  t=587 s ['REC_STATS (1, 8524, 272, 709, 0, 463, 1627)'] | x=-6.8 y=-4.6 alt=-0.5 yaw=4 AUTO.LAND
+  t=603 s ['REC_STATS (1, 8735, 287, 727, 0, 464, 1627)'] | x=-6.8 y=-4.5 alt=-15.6 yaw=4 AUTO.LAND
+  t=618 s ['REC_STATS (1, 8954, 294, 745, 0, 464, 1627)'] | x=-6.8 y=-4.5 alt=-31.0 yaw=3 AUTO.LAND
+  t=633 s ['REC_STATS (1, 9178, 296, 763, 0, 463, 1627)'] | x=-6.8 y=-4.2 alt=-45.5 yaw=3 AUTO.LAND
+  [LANDED] alt=-51.95m armed=True
+  t=640 s ['REC_STATS (1, 9288, 300, 773, 0, 463, 1627)'] | x=-6.8 y=-4.2 alt=-52.5 yaw=3 AUTO.LAND
+  ['REC_STOP 0 (0, 9288, 300, 774, 0, 464, 1627)']
+  downloaded 774 of 774 files, 714.2 MB in 108.5 s
+  cam 0: 4644 records in 638.8 s = 7.27 per s | interval median 133 ms, max 931 ms | missing (dropped) records 150 | pose age median 10 ms, max 30 ms | pose valid 100 %
+  cam 1: 4644 records in 638.7 s = 7.27 per s | interval median 133 ms, max 933 ms | missing (dropped) records 150 | pose age median 10 ms, max 28 ms | pose valid 100 %
+DONE sd_s3

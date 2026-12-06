@@ -11,6 +11,7 @@ Output: sd_<tag>/*.bin (raw records), sd_<tag>_index.npz (headers), dense_<tag>_
 dense_<tag>_gtpoll.jsonl, dense_<tag>_px4telem.jsonl
 Mode "cal" (EXP-s288): hover at alt, then abrupt set-point steps (+-1.5 m north, +-1.5 m east, +-40 deg
 yaw, 4 s each, 4 times) for the image-to-pose delay calibration (sync_lag.py).
+Env: CEN="n,e" helix centre, DIR=-1 reverse turning sense.
 Usage: capture_sd.py <tag> [alt_m=8.0] [div=3] [path|cal]     (rig up, pre-flight checks of thesis/AGENTS.md passed)"""
 import glob, json, math, os, subprocess, sys, threading, time
 import numpy as np
@@ -23,6 +24,8 @@ import capture_hi as CH                       # noqa: E402  (fly_path, telem_log
 import hirec as HR                            # noqa: E402
 CD = CH.CD
 CEN, RAD, DROP, TURNS, NPT = (-5.0, -5.0), 3.0, 3.0, 2, 16
+if os.environ.get("CEN"): CEN = tuple(float(v) for v in os.environ["CEN"].split(","))      # helix centre (local N, E)
+DIR = -1.0 if os.environ.get("DIR", "1").startswith("-") else 1.0                                  # -1: helix turns the other way
 
 
 def path_points():
@@ -32,7 +35,7 @@ def path_points():
     for phase in ("H1", "H2"):
         n = TURNS * NPT
         for i in range(n + 1):
-            a = 2 * math.pi * i / NPT
+            a = DIR * 2 * math.pi * i / NPT
             x, y = CEN[0] + RAD * math.cos(a), CEN[1] + RAD * math.sin(a)
             yaw = 0.0 if phase == "H1" else math.atan2(CEN[1] - y, CEN[0] - x)
             P.append((x, y, ALT - DROP * i / n, yaw, i % 8 == 0, "%s_%d" % (phase, i)))

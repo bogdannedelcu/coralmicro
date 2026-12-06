@@ -278,3 +278,21 @@ elsewhere) / 0.793 (all points together).  The cells that only the forward camer
 - `img_height.py` (parked by the operator until the 3D model is right): height from the nadir image by
   sideways motion = 1.08-1.10 x true height at 4-9 m on s2; no frames below 4 m in the recordings; the
   scale-change variant had no usable climb / descent stretch.
+
+### 10.7 Second capture s3, rig test pattern, PX4 attitude bias (2026-12-06)
+
+- Capture `s3` (`capture_sd.py` with `CEN="-10.0,-4.5" DIR=-1`): 4644 frames per camera, pose age 10 ms.
+  Frozen settings: plane + parallax AUC 0.794 (s2: 0.868), residual map 0.850 (0.883) (`holdout_s3.log`).
+  Landing failed: the return leg was not executed, the drone came down on an obstacle (1.9 m above the
+  pavement in the simulator) while PX4 reported a descent to -178 m. Rig state must be read from the
+  simulator, not from PX4. Script fix pending (reach check, abort on negative height).
+- PX4 local z origin is offset by a constant per rig session (-3.47 m today, -27.8 m in the morning); all
+  host code uses differences, the firmware uses `home_z`.
+- Test pattern with Unreal stopped (`rig_mira/`, copy of the Dec 5 ChArUco script, same result): the monitor
+  centre lands at (+6.9, -2.0) px (cam0) and (-2.7, -1.6) px (cam1) from the image centre at 320x240; image
+  rotation 0.5 / 2.9 deg; 100 monitor px = 47.8 / 45.1 image px at 640. Implied nadir scale about
+  KU 0.62, KV 0.46 (+10 % on the firmware constants; enlargement factor known to 3 %).
+- **PX4 `SENS_BOARD_X_OFF = +2.556 deg`, `SENS_BOARD_Y_OFF = -0.478 deg`** (read over USB, not changed).
+  PX4 roll minus simulator roll = -2.56 / -2.52 / -2.39 deg on s2 / s3 / c1, pitch +0.39 / +0.52 / -0.33,
+  also on the ground. The images are de-rotated with this biased attitude: this is the "camera mount tilt"
+  the second agent recovered from tracks (roll0 +2.15..+3.0 deg) and that lifted AUC 0.868 -> 0.927 on s2.

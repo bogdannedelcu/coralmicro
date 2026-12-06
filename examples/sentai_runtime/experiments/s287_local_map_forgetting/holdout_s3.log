@@ -1,0 +1,5 @@
+s3: 18667 tracks, 26327 homographies (inlier share median 44 %), 12330 points, kept 10323; parallax fit residual median 0.53 px; baseline 19 px median
+heights: 5th -0.48, 25th -0.12, 50th 0.01, 75th 0.16, 95th 0.90 m
+s3: residual map, 1974 pairs, 573 cells
+grid_s3_parallax           cells  546 (19 %) | AUC 0.794 | found at 20/10/5 % false: 72/65/45 % | >= 0.4 m: found 65 %, false 10.2 % (away from obstacles  3.2 %) | >= 0.8 m: found 40 %, false  4.2 % (away from obstacles  0.0 %) | height error -0.52 m
+grid_s3_residual           cells  571 (20 %) | AUC 0.850 | found at 20/10/5 % false: 77/62/50 %
