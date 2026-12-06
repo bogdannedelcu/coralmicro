@@ -12,7 +12,8 @@ dense_<tag>_gtpoll.jsonl, dense_<tag>_px4telem.jsonl
 Mode "cal" (EXP-s288): hover at alt, then abrupt set-point steps (+-1.5 m north, +-1.5 m east, +-40 deg
 yaw, 4 s each, 4 times) for the image-to-pose delay calibration (sync_lag.py).
 Env: CEN="n,e" helix centre, DIR=-1 reverse turning sense.
-Usage: capture_sd.py <tag> [alt_m=8.0] [div=3] [path|cal]     (rig up, pre-flight checks of thesis/AGENTS.md passed)"""
+Mode "shark" (s4): climbing spiral, straight altitude ramp, figure-eight, descending spiral; nose on the path.
+Usage: capture_sd.py <tag> [alt_m=8.0] [div=3] [path|cal|shark]     (rig up, pre-flight checks of thesis/AGENTS.md passed)"""
 import glob, json, math, os, subprocess, sys, threading, time
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +42,76 @@ def path_points():
             P.append((x, y, ALT - DROP * i / n, yaw, i % 8 == 0, "%s_%d" % (phase, i)))
         P.append((CEN[0] + RAD, CEN[1], ALT, 0.0, False, phase + "_up"))
     return P
+
+
+class _Turtle:
+    """Path made of straight legs and circle arcs joined end to end, nose always on the path (EXP-s287 "shark" rule)."""
+    def __init__(self, x, y, heading, alt):
+        self.x, self.y, self.h, self.alt = x, y, heading, alt; self.P = [(x, y, alt, heading, False, "start")]
+
+    def fwd(self, d, alt1, name, snap=False, step=1.0):
+        n = max(1, int(round(d / step))); a0 = self.alt
+        for i in range(1, n + 1):
+            self.x += d / n * math.cos(self.h); self.y += d / n * math.sin(self.h); self.alt = a0 + (alt1 - a0) * i / n
+            self.P.append((self.x, self.y, self.alt, self.h, snap and i == n, "%s_%d" % (name, i)))
+
+    def turn(self, r, deg, alt1, name, snaps=(), step_deg=10.0):
+        """deg > 0: to the right (towards east when heading north)."""
+        sg = 1.0 if deg > 0 else -1.0; n = int(round(abs(deg) / step_deg)); a0 = self.alt
+        cx, cy = self.x - sg * r * math.sin(self.h), self.y + sg * r * math.cos(self.h)
+        for i in range(1, n + 1):
+            self.h += sg * math.radians(step_deg)
+            self.x, self.y = cx + sg * r * math.sin(self.h), cy - sg * r * math.cos(self.h); self.alt = a0 + (alt1 - a0) * i / n
+            self.P.append((self.x, self.y, self.alt, self.h, i in snaps, "%s_%d" % (name, i)))
+
+
+def shark_points(x0, y0, yaw0):
+    """Capture s4: climbing spiral, straight altitude ramp, figure-eight (one circle each sense), descending spiral."""
+    t = _Turtle(x0, y0, yaw0, 5.0)
+    t.turn(2.0, -540.0, 6.0, "climb")                     # one and a half turns to the left, 5 -> 6 m, ends heading back
+    t.fwd(2.0, 6.0, "flat6")                              # level stretch at 6 m (second agent's request)
+    t.fwd(4.0, 9.0, "ramp")                               # 6 -> 9 m while cruising straight
+    t.fwd(2.0, 9.0, "flat9", snap=True)                   # level stretch at 9 m
+    t.turn(1.5, 180.0, 7.5, "uturn")
+    t.fwd(2.0, 7.5, "to_eight", snap=True)
+    t.turn(2.5, 720.0, 7.5, "A", snaps=(18, 36, 54))      # two laps to the right
+    t.turn(2.5, -720.0, 7.5, "B", snaps=(18, 36, 54))     # two laps to the left
+    t.fwd(0.5, 7.5, "leave")
+    t.turn(4.0, 90.0, 7.5, "home_turn", snaps=(9,))
+    t.fwd(3.0, 7.5, "home_leg")
+    t.turn(1.5, -720.0, 4.0, "descent")                   # two laps down to 4 m around the take-off point
+    return t.P
+
+
+def goto_checked(px4, x, y, alt, yaw, show, tries=4):
+    """Set-point stream to a point with OFFBOARD re-requested until PX4 really is in it; True when reached."""
+    RS = CD.RS
+    for k in range(tries):
+        st = RS.get_state()["telem"]; z = st["z"] + st["alt_rel"] - alt
+        for _ in range(12): px4.sp_ned(st["x"], st["y"], st["z"], yaw); time.sleep(0.05)
+        px4.cmd_long(176, 1, 6, 0); t0 = time.time()
+        while time.time() - t0 < 25.0:
+            st = RS.get_state()["telem"]; d = math.hypot(x - st["x"], y - st["y"]); f = min(1.0, 0.4 / max(d, 1e-3))
+            px4.sp_ned(st["x"] + (x - st["x"]) * f, st["y"] + (y - st["y"]) * f, z, yaw); time.sleep(0.08)
+            if st.get("mode") != "OFFBOARD" and time.time() - t0 > 2.0: break
+            if d < 0.5 and abs(st["alt_rel"] - alt) < 0.6: show("  [goto] reached (%.2f, %.2f) alt %.2f" % (st["x"], st["y"], st["alt_rel"])); return True
+        show("  [goto] try %d: at (%.2f, %.2f), mode %s" % (k + 1, st["x"], st["y"], st.get("mode")))
+    return False
+
+
+def land_checked(px4, show):
+    """Land; PX4's height is not trusted (EXP-s287 s3): if it goes below -1 m the drone is resting on something
+    and PX4 is dead-reckoning, so disarm."""
+    RS = CD.RS; px4.cmd_long(21); t0 = time.time(); st = RS.get_state()["telem"]
+    while time.time() - t0 < 60.0:
+        st = RS.get_state()["telem"]
+        if not st["armed"]: break
+        if st["alt_rel"] < -1.0:
+            show("  [land] PX4 height %.1f m below ground level: forced disarm" % st["alt_rel"])
+            for _ in range(3): px4.cmd_long(400, 0, 21196); time.sleep(0.4)
+            break
+        time.sleep(0.3)
+    st = RS.get_state()["telem"]; show("  [land] armed=%s PX4 height %.2f m at (%.2f, %.2f)" % (st["armed"], st["alt_rel"], st["x"], st["y"]))
 
 
 def cal_steps(px4, stop_evt, log):
@@ -85,6 +156,16 @@ def main():
         show("  [58eb pose] " + r.run("print(sentai.link.pose()[:13])", wait=2.0).strip().splitlines()[-2][:150])
 
         def flight():
+            if MODE == "shark":
+                st = CD.RS.get_state()["telem"]; x0, y0 = st["x"], st["y"]
+                px4.fly_to(x0, y0, 5.0, yaw_deg=st["yaw_deg"], hold_s=0.4)                  # automatic vertical take-off only
+                log.append((time.time(), "takeoff_done"))
+                pts = shark_points(x0, y0, 0.0)                                # fly_path starts with yaw 0 (north); the drone stands facing north
+                CH.fly_path(px4, pts, stop_evt, log)
+                ok = goto_checked(px4, x0, y0, 4.0, pts[-1][3], show)                    # land where the drone stood before take-off
+                log.append((time.time(), "pre_land", ok))
+                if not ok: show("  [land] landing point NOT reached; landing refused there, see position above")
+                land_checked(px4, show); landed.set(); return
             px4.fly_to(-2.0, -5.0, 10.0, yaw_deg=0.0, hold_s=0.4)
             log.append((time.time(), "takeoff_done"))
             px4.fly_to(-3.0, -6.0, ALT, yaw_deg=0.0, hold_s=0.8)

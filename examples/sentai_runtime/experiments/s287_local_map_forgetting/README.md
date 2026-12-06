@@ -339,3 +339,28 @@ so with identical lenses the monitors are at 324 mm (cam0, nadir) and 355 mm (ca
 assignment (nadir 32 cm, forward 35 cm; fitted f 569 / 568 px, HFOV 58.7 deg) agrees with the datasheet to
 1 %.  The sensors are mounted portrait, long side along the long side of the portrait monitors: measured
 deviation from that alignment 0.5 deg (cam0) and 2.9 deg (cam1).
+
+### 10.12 Capture s4 ("shark" profile, PX4 level offsets zero) and blind scores (2026-12-06)
+
+- `capture_sd.py s4 5.0 3 shark`: climbing spiral, level 6 m, ramp, level 9 m, U-turn, figure-eight (two laps
+  each sense, radius 2.5 m, 7.5 m), descending spiral around the take-off point. No yaw in place (largest yaw
+  step 10 deg with at least 0.26 m of travel). 2976 frames per camera in 597 s (4.98 per s: lower than the
+  7.3 of s2/s3, cause not checked), no dropped records, pose age 10 ms, 9 truth snapshots.
+- Landing: the checked return reached the take-off point (0.4 m off) and the drone touched down (simulator
+  height 0.01 m), but PX4 did not disarm and its height drifted up to 0.8 m; forced disarm sent by hand.
+  `land_checked()` only covers the "below -1 m" case; the land detector problem is open.
+- PX4 attitude on the ground after zeroing the offsets: roll 0.3 deg, pitch -0.1 deg (simulator 0 / 0).
+- Blind scores, nominal camera model, no correction (`holdout_s4.log`, `neon/m16_verify_s4.log`):
+
+| Method | cells | AUC | found / false (away) at 0.4 m | at 0.8 m |
+|---|---|---|---|---|
+| residual map, no heights | 29 % | 0.861 | - | - |
+| my plane + parallax (`m_c2_parallax.py`) | 7 % | 0.716 | 57 % / 17.6 % (8.7 %) | 39 % / 5.6 % (4.3 %) |
+| AgentNeon `m16` sparse only, 160x120 (frozen before the flight, checksum verified) | 29 % | 0.877 | 71 % / 12.4 % (0.7 %) | 58 % / 6.2 % (0.0 %) |
+| same, 90th percentile per cell | 29 % | 0.874 | 77 % / 16.5 % (0.7 %) | 63 % / 9.1 % (0.0 %) |
+| `m16` dense flow only, 80x60 | 31 % | 0.802 | 62 % / 15.8 % (8.4 %) | 32 % / 1.4 % (0.0 %) |
+
+  My own method lost most of its coverage at the lower frame rate; `m16` did not. AgentNeon's figures for
+  `m16` with the in-flight self-calibration (0.893 to 0.897) and his calibration values (cam0 +1.68 / -0.31
+  deg, scale +8.3 %; cam1 roll 2.92 deg) are his claims, not rerun by me. The 320x240 hybrid (`m8`) was not
+  scored on s4 (my run failed on an output path).

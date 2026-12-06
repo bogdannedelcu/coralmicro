@@ -1,0 +1,10 @@
+  File "/usr/lib/python3.9/zipfile.py", line 1266, in __init__
+    self.fp = io.open(file, filemode)
+FileNotFoundError: [Errno 2] No such file or directory: '/home/bogdan/work/coralmicro/examples/sentai_runtime/experiments/s287_local_map_forgetting/neon/agent2/verify_s4_hybrid_nomodel.npz'
+s4: 17088 tracks, 18966 homographies (inlier share median 26 %), 734 points, kept 614; parallax fit residual median 0.63 px; baseline 22 px median
+heights: 5th -0.45, 25th -0.11, 50th 0.01, 75th 0.20, 95th 1.16 m
+s4: residual map, 1835 pairs, 646 cells
+grid_s4_parallax.npz
+grid_s4_residual.npz
+grid_s4_parallax           cells  162 ( 7 %) | AUC 0.716 | found at 20/10/5 % false: 57/44/39 % | >= 0.4 m: found 57 %, false 17.6 % (away from obstacles  8.7 %) | >= 0.8 m: found 39 %, false  5.6 % (away from obstacles  4.3 %) | height error -0.73 m
+grid_s4_residual           cells  643 (29 %) | AUC 0.861 | found at 20/10/5 % false: 77/58/39 %

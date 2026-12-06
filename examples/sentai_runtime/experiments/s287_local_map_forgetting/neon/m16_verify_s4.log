@@ -1,0 +1,16 @@
+[m16 M7-E2E Direct-H@160 + FreeSparse + DIS@80 | s4 | alt 3.01..14.46m | 572 refs, 4659 pairs, 32969 free-sparse pts | 46.4s]
+  grid_s4_m16_freesparse     cells  659 (29 %) | AUC 0.877 | found at 20/10/5 % false: 80/68/53 % | >= 0.4 m: found 71 %, false 12.4 % (away from obstacles  0.7 %) | >= 0.8 m: found 58 %, false  6.2 % (away from obstacles  0.0 %) | height error -0.43 m
+  grid_s4_m16_freesparse_q90 cells  659 (29 %) | AUC 0.874 | found at 20/10/5 % false: 82/66/48 % | >= 0.4 m: found 77 %, false 16.5 % (away from obstacles  0.7 %) | >= 0.8 m: found 63 %, false  9.1 % (away from obstacles  0.0 %) | height error -0.40 m
+  grid_s4_m16_dis80_q85      cells  696 (31 %) | AUC 0.802 | found at 20/10/5 % false: 62/55/45 % | >= 0.4 m: found 62 %, false 15.8 % (away from obstacles  8.4 %) | >= 0.8 m: found 32 %, false  1.4 % (away from obstacles  0.0 %) | height error -0.87 m
+  grid_s4_m16_hyb_clean85    cells  720 (32 %) | AUC 0.848 | found at 20/10/5 % false: 74/65/52 % | >= 0.4 m: found 72 %, false 18.6 % (away from obstacles  8.1 %) | >= 0.8 m: found 54 %, false  5.5 % (away from obstacles  0.0 %) | height error -0.45 m
+  grid_s4_m16_hyb_clean90    cells  720 (32 %) | AUC 0.847 | found at 20/10/5 % false: 72/62/49 % | >= 0.4 m: found 72 %, false 20.0 % (away from obstacles  8.1 %) | >= 0.8 m: found 57 %, false  7.3 % (away from obstacles  0.0 %) | height error -0.41 m
+  grid_s4_m16_hyb_50_50_q85  cells  720 (32 %) | AUC 0.854 | found at 20/10/5 % false: 75/63/50 % | >= 0.4 m: found 71 %, false 15.6 % (away from obstacles  4.7 %) | >= 0.8 m: found 46 %, false  4.5 % (away from obstacles  0.0 %) | height error -0.64 m
+neon/grid_s4_m16_dis80_q85.npz
+neon/grid_s4_m16_freesparse.npz
+neon/grid_s4_m16_freesparse_q90.npz
+neon/grid_s4_m16_hyb_50_50_q85.npz
+neon/grid_s4_m16_hyb_clean85.npz
+neon/grid_s4_m16_hyb_clean90.npz
+grid_s4_m16_freesparse     cells  659 (29 %) | AUC 0.877 | found at 20/10/5 % false: 80/68/53 % | >= 0.4 m: found 71 %, false 12.4 % (away from obstacles  0.7 %) | >= 0.8 m: found 58 %, false  6.2 % (away from obstacles  0.0 %) | height error -0.43 m
+grid_s4_m16_freesparse_q90 cells  659 (29 %) | AUC 0.874 | found at 20/10/5 % false: 82/66/48 % | >= 0.4 m: found 77 %, false 16.5 % (away from obstacles  0.7 %) | >= 0.8 m: found 63 %, false  9.1 % (away from obstacles  0.0 %) | height error -0.40 m
+grid_s4_m16_dis80_q85      cells  696 (31 %) | AUC 0.802 | found at 20/10/5 % false: 62/55/45 % | >= 0.4 m: found 62 %, false 15.8 % (away from obstacles  8.4 %) | >= 0.8 m: found 32 %, false  1.4 % (away from obstacles  0.0 %) | height error -0.87 m
