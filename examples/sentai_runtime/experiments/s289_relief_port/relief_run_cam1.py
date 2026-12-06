@@ -43,6 +43,7 @@ if os.environ.get("SHOW") == "1":
     cv2.imwrite(os.path.join(HERE, "cam1_rect_%s.png" % tag), np.hstack([cv2.resize(IMG[k], (160, 120)), o])); print("valid share %.0f %%" % (100 * ok.mean())); sys.exit(0)
 air = P[:, 10] > 2.0
 n0 = math.floor(P[air, 1].min() / CELL) * CELL - 16.0; e0 = math.floor(P[air, 2].min() / CELL) * CELL - 16.0
+if "ORIGIN" in os.environ: n0, e0 = [float(v) for v in os.environ["ORIGIN"].split(",")]
 binf = os.path.join(HERE, "in_%s_%s.bin" % (tag, SUF)); outf = os.path.join(HERE, "hist_%s_%s.bin" % (tag, SUF))
 with open(binf, "wb") as f:
     f.write(struct.pack("<iff", len(P), n0, e0))

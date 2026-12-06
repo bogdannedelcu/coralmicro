@@ -1,0 +1,7 @@
+== s2
+grid_s2_fuse_cam0_q85      cells  508 (17 %) | AUC 0.877 | 78/68/57 % | >= 0.4 m: found 73 %, false 10.6 % (away from obstacles  5.3 %) | >= 0.8 m: found 53 %, false  3.5 % (
+    plaza scan:  509 cells | found 67 % | free flagged 12.1 %
+grid_s2_fuse_cam1_q85      cells  430 (15 %) | AUC 0.799 | 64/47/37 % | >= 0.4 m: found 64 %, false 19.8 % (away from obstacles  6.2 %) | >= 0.8 m: found 41 %, false  6.5 % (
+    plaza scan:  465 cells | found 55 % | free flagged 21.3 %
+grid_s2_fuse_both_q85      cells  631 (22 %) | AUC 0.860 | 81/59/52 % | >= 0.4 m: found 74 %, false 13.8 % (away from obstacles  5.9 %) | >= 0.8 m: found 48 %, false  3.1 % (
+    plaza scan:  666 cells | found 63 % | free flagged 15.4 %

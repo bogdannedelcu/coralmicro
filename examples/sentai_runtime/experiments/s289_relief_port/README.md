@@ -114,3 +114,17 @@ the board yet.
   r4 0.784 without a limit, 0.860 with |yaw change| <= 0.10 rad; long flights with that limit: s2 0.798,
   s3 0.754, s4 0.787 (nadir: 0.886 / 0.877 / 0.868). Looking further ahead (1.5-1.96 heights) is worse.
 - Not done: both cameras in one map.
+
+### Both cameras in one map (host, `fuse_cams.py`, log `fuse_cams.log`)
+
+Histograms of the nadir run and of the cam-1 run (forward 0.2-1.3 heights, |yaw change| <= 0.10 rad,
+corner mask off) added cell by cell; 85th percentile; snapshot truth.
+
+| Flight | nadir: cells, AUC | cam 1: cells, AUC | both: cells, AUC |
+|---|---|---|---|
+| r4 | 623, 0.842 | 375, 0.860 | 814 (+31 %), 0.858 |
+| s2 | 508, 0.877 | 430, 0.799 | 631 (+24 %), 0.860 |
+| s3 | 539, 0.875 | 533, 0.751 | 700 (+30 %), 0.840 |
+| s4 | 688, 0.864 | 286, 0.783 | 796 (+16 %), 0.857 |
+
+More map for a small loss of quality on the long flights; cam 1 is the weaker source there.
