@@ -204,7 +204,14 @@ struct NavColDirty {
 };
 
 // Level 1: 0.5m Micro Landing Grid (gn05, ge05), probabilistic obs vs flat + [z0..z1] + z_surf
-constexpr int kLandCap = 2048;  // power of 2
+// EXP-s287: robot-centric rolling window with direct modulo indexing (Usenko 2017, Nav2 rolling costmap):
+// 128 x 128 cells of 0.5 m = 64 x 64 m, world-aligned.  A slot belongs to cell (gn, ge) only while the
+// stored coordinates match AND the cell is inside the window around the last pose; everything else reads as
+// "unknown", so data never aliases back in when the window moves.
+constexpr int kLandWin = 128;                    // power of 2
+constexpr int kLandCap = kLandWin * kLandWin;
+constexpr int kLandHalf = kLandWin / 2;
+constexpr uint16_t kLandStaleS = 10;             // not observed for longer: "stale" (STVL: 5-15 s for local maps)
 struct LandCell {
     uint8_t used;
     uint8_t haz_sent;
@@ -218,19 +225,35 @@ struct LandCell {
     int16_t z1_dm;     // max obstacle height in decimeters (0.1m)
     int16_t zsurf_dm;  // measured ground/surface elevation in decimeters (can be < 0!)
     uint16_t res_n;    // cam0 residual layer: number of pixel samples accumulated in this cell
+    uint16_t seen_s;   // time of the last observation, seconds (mod 65536)
     uint32_t res_sum;  // cam0 residual layer: sum of normalised residuals (Q4: 16 = median of the pair)
 };
 
 // cam0 residual layer (EXP-s280 sections 7-9): a cell is classified from the mean normalised residual of
 // all pixels that fell into it over many frame pairs.  Thresholds in Q4 (16 = the pair's median residual).
 constexpr uint16_t kResMinN   = 24;    // samples needed before the residual decides the cell
-constexpr uint16_t kResMaxN   = 4000;  // above this both sums are halved (bounded, favours recent pairs)
+#ifndef SENTAI_RES_MAXN
+#define SENTAI_RES_MAXN 4000
+#endif
+constexpr uint16_t kResMaxN   = SENTAI_RES_MAXN;  // above this both sums are halved (bounded, favours recent pairs)
 constexpr uint32_t kResHazQ4  = 30;    // mean >= this -> obstacle
 constexpr uint32_t kResFlatQ4 = 22;    // mean <= this -> verified flat
 
 static NavVoxel s_nav[kNavCap];
 static NavColDirty s_nav_cols[kNavColCap];
 static LandCell s_land[kLandCap];
+static int16_t s_win_gn = 0, s_win_ge = 0;       // window centre = cell of the last pose
+static uint16_t s_now_s = 0;                     // time of the current step, seconds
+
+inline uint32_t land_slot(int16_t gn, int16_t ge) {
+    return ((static_cast<uint32_t>(gn) & (kLandWin - 1)) << 7) | (static_cast<uint32_t>(ge) & (kLandWin - 1));
+}
+inline bool land_in_window(int gn, int ge) {
+    const int dn = gn - s_win_gn, de = ge - s_win_ge;
+    return dn >= -kLandHalf && dn < kLandHalf && de >= -kLandHalf && de < kLandHalf;
+}
+inline bool land_live(const LandCell& c) { return c.used && land_in_window(c.gn, c.ge); }
+inline bool land_stale(const LandCell& c) { return static_cast<uint16_t>(s_now_s - c.seen_s) > kLandStaleS; }
 
 static int32_t s_pair_id = 0;
 static uint32_t s_pairs_c[2] = {0, 0};
@@ -647,37 +670,29 @@ bool nav_fuse_voxel(int16_t gn, int16_t ge, int16_t gz, int32_t pid) {
 }
 
 LandCell* land_get_or_create(int16_t gn, int16_t ge) {
-    uint32_t idx = hash2(gn, ge) & (kLandCap - 1);
-    for (int p = 0; p < 64; ++p) {
-        LandCell& c = s_land[(idx + p) & (kLandCap - 1)];
-        if (!c.used) {
-            c.used = 1;
-            c.haz_sent = 0; c.flt_sent = 0; c.reserved = 0;
-            c.gn = gn; c.ge = ge;
-            c.obs_votes = 0; c.flat_votes = 0;
-            c.z0_dm = 32000; c.z1_dm = -32000; c.zsurf_dm = 0;
-            c.res_n = 0; c.res_sum = 0;
-            return &c;
-        }
-        if (c.gn == gn && c.ge == ge) return &c;
-    }
-    return nullptr;
+    if (!land_in_window(gn, ge)) return nullptr;
+    LandCell& c = s_land[land_slot(gn, ge)];
+    if (c.used && c.gn == gn && c.ge == ge) return &c;
+    c.used = 1;                                   // free slot, or a cell that left the window: start over
+    c.haz_sent = 0; c.flt_sent = 0; c.reserved = 0;
+    c.gn = gn; c.ge = ge;
+    c.obs_votes = 0; c.flat_votes = 0;
+    c.z0_dm = 32000; c.z1_dm = -32000; c.zsurf_dm = 0;
+    c.res_n = 0; c.res_sum = 0; c.seen_s = s_now_s;
+    return &c;
 }
 
 LandCell* land_find(int16_t gn, int16_t ge) {
-    uint32_t idx = hash2(gn, ge) & (kLandCap - 1);
-    for (int p = 0; p < 64; ++p) {
-        LandCell& c = s_land[(idx + p) & (kLandCap - 1)];
-        if (!c.used) return nullptr;
-        if (c.gn == gn && c.ge == ge) return &c;
-    }
-    return nullptr;
+    if (!land_in_window(gn, ge)) return nullptr;
+    LandCell& c = s_land[land_slot(gn, ge)];
+    return (c.used && c.gn == gn && c.ge == ge) ? &c : nullptr;
 }
 
 inline void land_add_obs(int16_t gn, int16_t ge, float h_m, uint16_t weight, float z_surf_m) {
     LandCell* c = land_get_or_create(gn, ge);
     if (!c) return;
     if (c->obs_votes < 60000) c->obs_votes += weight;
+    c->seen_s = s_now_s;
     int16_t z_hi = clamp_i16(static_cast<int>(sentai_roundf(h_m * 10.0f)), -200, 600);
     // Low obstacles from nadir/close-range default base near z_surf unless elevated canopy/overhang
     int16_t z_lo = clamp_i16(static_cast<int>(sentai_roundf((h_m > 3.2f ? (h_m - 1.5f) : z_surf_m) * 10.0f)), -200, 600);
@@ -693,6 +708,7 @@ inline void land_add_flat(int16_t gn, int16_t ge, float z_surf_m) {
     LandCell* c = land_get_or_create(gn, ge);
     if (!c) return;
     if (c->flat_votes < 60000) c->flat_votes++;
+    c->seen_s = s_now_s;
     int16_t zs = clamp_i16(static_cast<int>(sentai_roundf(z_surf_m * 10.0f)), -200, 600);
     if (c->flat_votes == 1) c->zsurf_dm = zs;
     else c->zsurf_dm = static_cast<int16_t>((static_cast<int>(c->zsurf_dm) * 3 + zs) / 4);
@@ -702,7 +718,7 @@ inline void land_add_flat(int16_t gn, int16_t ge, float z_surf_m) {
 // 0 = unknown, 1 = obstacle, 2 = verified flat.  The residual layer decides once it has enough samples,
 // the vote counters (cam1, climb solver) decide otherwise.
 inline int land_class(const LandCell& c) {
-    if (!c.used) return 0;
+    if (!land_live(c)) return 0;
     if (c.res_n >= kResMinN) {
         const uint32_t mean_q4 = c.res_sum / c.res_n;
         if (mean_q4 >= kResHazQ4) return 1;
@@ -1578,6 +1594,7 @@ void land_res_add_cell(LandCell* c, uint32_t q4, float z_surf_m) {
     if (c->res_n >= kResMaxN) { c->res_n = static_cast<uint16_t>(c->res_n / 2); c->res_sum /= 2u; }
     c->res_n++;
     c->res_sum += q4;
+    c->seen_s = s_now_s;
     const int after = land_class(*c);
     if (after == before) return;
     c->zsurf_dm = clamp_i16(static_cast<int>(sentai_roundf(z_surf_m * 10.0f)), -200, 600);
@@ -2001,6 +2018,9 @@ int sentai_geom_step(float alt, float lx, float ly, float yaw, float pitch, floa
     int ran_mask = 0;
     int hc0 = 0, hc1 = 0;
     s_last_step_ms = now_ms;
+    s_now_s = static_cast<uint16_t>(now_ms / 1000u);
+    s_win_gn = static_cast<int16_t>(floor_div_int(lx, 0.5f));
+    s_win_ge = static_cast<int16_t>(floor_div_int(ly, 0.5f));
     if (alt < 2.6f) {
         s_kf[0].valid = s_kf[1].valid = false;
         if (hits_c0_out) *hits_c0_out = 0;
@@ -2267,7 +2287,7 @@ int sentai_geom_dbg_land_next(int* cursor, int16_t* gn, int16_t* ge, uint16_t* r
     if (!cursor || !gn || !ge || !res_n || !res_mean_q4 || !obs_votes || !flat_votes) return -1;
     for (int i = (*cursor < 0) ? 0 : *cursor; i < kLandCap; ++i) {
         const LandCell& c = s_land[i];
-        if (!c.used) continue;
+        if (!land_live(c)) continue;
         *gn = c.gn; *ge = c.ge; *res_n = c.res_n;
         *res_mean_q4 = static_cast<uint16_t>(c.res_n ? (c.res_sum / c.res_n) : 0u);
         *obs_votes = c.obs_votes; *flat_votes = c.flat_votes;
@@ -2370,13 +2390,20 @@ void sentai_geom_pick_pad(float cx, float cy, float max_r,
             float d = sentai_sqrtf(dn * dn + de * de);
             if (d < md) md = d;
         }
-        for (int i = 0; i < kLandCap; ++i) {
-            if (!is_land_haz(s_land[i])) continue;
-            float dn = px - (s_land[i].gn + 0.5f) * 0.5f;
-            float de = py - (s_land[i].ge + 0.5f) * 0.5f;
-            float d = sentai_sqrtf(dn * dn + de * de) - 0.25f;
-            if (d < 0.0f) d = 0.0f;
-            if (d < md) md = d;
+        // EXP-s287: only the cells within kClrBoxCells of the point (the score saturates at 4.5 m); a scan
+        // of the whole window per candidate would be 16384 cells x hundreds of candidates.
+        constexpr int kClrBoxCells = 20;            // 10 m
+        const int pn = floor_div_int(px, 0.5f), pe = floor_div_int(py, 0.5f);
+        for (int gn = pn - kClrBoxCells; gn <= pn + kClrBoxCells; ++gn) {
+            for (int ge = pe - kClrBoxCells; ge <= pe + kClrBoxCells; ++ge) {
+                const LandCell* c = land_find(static_cast<int16_t>(gn), static_cast<int16_t>(ge));
+                if (!c || !is_land_haz(*c)) continue;
+                float dn = px - (c->gn + 0.5f) * 0.5f;
+                float de = py - (c->ge + 0.5f) * 0.5f;
+                float d = sentai_sqrtf(dn * dn + de * de) - 0.25f;
+                if (d < 0.0f) d = 0.0f;
+                if (d < md) md = d;
+            }
         }
         for (int i = 0; i < kNavCap; ++i) {
             const NavVoxel& v = s_nav[i];
@@ -2496,3 +2523,9 @@ int sentai_geom_land_cov(float cx, float cy, float max_r,
 }
 
 }  // extern "C"
+
+// EXP-s287: seconds since cell (gn, ge) was last observed; -1 = no such cell in the window.
+int sentai_geom_land_age_s(int16_t gn, int16_t ge) {
+    const LandCell* c = land_find(gn, ge);
+    return c ? static_cast<int>(static_cast<uint16_t>(s_now_s - c->seen_s)) : -1;
+}

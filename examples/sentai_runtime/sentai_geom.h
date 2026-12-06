@@ -76,6 +76,8 @@ uint32_t sentai_geom_pairs_total(void);
 // cam0 residual layer (0.5 m cells): number of frame pairs fused, and a cursor over all landing cells for
 // offline evaluation (start *cursor = 0; returns the cell class 0 unknown / 1 obstacle / 2 flat, <0 when done).
 uint32_t sentai_geom_resid_pairs(int cam_id);
+// EXP-s287: seconds since cell (gn, ge) was last observed; -1 = no such cell in the window.
+int  sentai_geom_land_age_s(int16_t gn, int16_t ge);
 int  sentai_geom_dbg_land_next(int* cursor, int16_t* gn, int16_t* ge, uint16_t* res_n, uint16_t* res_mean_q4,
                                uint16_t* obs_votes, uint16_t* flat_votes);
 
