@@ -327,7 +327,7 @@ static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
             if ((cam_id == 16384 || cam_id == 16385) && sentai_relief_task_origin_cm) return mp_obj_new_int(sentai_relief_task_origin_cm(cam_id - 16384));
             // cell 16390 + k: read-out k of sentai_relief_task_info (0 heading correction, 1 heading error left,
             // both in 0.01 deg; 2 / 3 / 4 landing pad north cm / east cm / side cm, computed at 2)
-            if (cam_id >= 16390 && cam_id <= 16394 && sentai_relief_task_info) return mp_obj_new_int(sentai_relief_task_info(cam_id - 16390));
+            if (cam_id >= 16390 && cam_id < 16390 + 1000 + 16384 && sentai_relief_task_info) return mp_obj_new_int(sentai_relief_task_info(cam_id - 16390));
             // cell + 65536 * pct: another percentile (pct 1..100); pct 101: 1 when the cell is safe for landing
             const int pct = (cam_id >> 16) & 0xFF, cell = cam_id & 0xFFFF;
             if (pct == 101 && sentai_relief_cell_safe) return mp_obj_new_int(cell < 16384 ? sentai_relief_cell_safe(cell / 128, cell % 128) : 0);

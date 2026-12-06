@@ -12,6 +12,10 @@ tag = sys.argv[1]; p85 = os.path.join(HERE, "grid_%s_board_q85.npz" % tag)
 z = np.load(p85); n0, e0 = float(z["n0"]), float(z["e0"]); safe = z["safe"].astype(bool); pad = z["pad"]; G = safe.shape[0]
 print("board %s: heading correction %.2f deg, error left %.2f deg | %d cells, %d safe" % (tag, z["yaw"][0], z["yaw"][1], int(np.isfinite(z["h"]).sum()), int(safe.sum())))
 print(SG.score(tag, p85)); print(SG.score(tag, os.path.join(HERE, "grid_%s_board_q90.npz" % tag)))
+if "dense" in z and (z["dense"] >= 0).any():        # dense obstacle evidence was on: the map with its veto (cells it flags count as 0.6 m)
+    d = z["dense"]; pf = os.path.join(HERE, "grid_%s_board_fused.npz" % tag)
+    np.savez_compressed(pf, h=np.where(np.isfinite(z["h"]) & (d >= 0.045), np.maximum(z["h"], 0.6), z["h"]), n0=n0, e0=e0, cell=0.5)
+    print("dense evidence: %d cells seen, %d flagged | map with the dense veto:" % (int((d >= 0).sum()), int((d >= 0.045).sum()))); print(SG.score(tag, pf)); p85 = pf
 print(subprocess.run([sys.executable, os.path.join(HERE, "err_breakdown.py"), tag, p85], capture_output=True, text=True).stdout.strip())
 occ, free, top, flip = TA.consolidated(tag, True)
 T = np.full((G, G), -1, np.int8)

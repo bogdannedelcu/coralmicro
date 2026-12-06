@@ -9,3 +9,5 @@ relief_host2
 *.res
 relief_host2_h4
 cam1_var/h4_yaw0only
+dense_check/host_*
+dense_check/relief_host2_ref

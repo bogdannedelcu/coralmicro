@@ -226,7 +226,9 @@ SECTIONS
      . = ALIGN(4);
   } > m_ocram
 
-  /* .relief — EXP-s289 height map solver (sentai_relief.cc) and its task.  The solver is a tight
+  /* .relief — EXP-s289 height map solver (sentai_relief.cc).  Its task (sentai_relief_task.cc: queueing,
+     pose history, read-outs, no pixel loops) is routed to .sdram_text further down, which made room here
+     for the dense obstacle evidence (build 1975: 75 ms per keyframe from SDRAM).  The solver is a tight
      per-pixel loop (corner response, warp, Lucas-Kanade) that runs for hundreds of milliseconds per
      keyframe; ITCM (m_text) is full, so the code goes to OCRAM (on-chip, not behind SEMC) rather than to
      SDRAM where fetches compete with the camera / PXP traffic. */
@@ -236,8 +238,6 @@ SECTIONS
      __relief_start = .;
      *sentai_relief.cc.obj(.text .text*)
      *sentai_relief.cc.obj(.rodata .rodata*)
-     *sentai_relief_task.cc.obj(.text .text*)
-     *sentai_relief_task.cc.obj(.rodata .rodata*)
      __relief_end = .;
      . = ALIGN(4);
   } > m_ocram
@@ -466,6 +466,10 @@ SECTIONS
         persist.  Cold-path; .sdram_text matches the L4/L5/L6 pattern.
         Captures .rodata (default R_B_C constants + JSON format
         strings) to keep ITCM headroom intact per [[itcm-budget]]. */
+     /* EXP-s289: task around the height map solver (frame queue, pose history, REPL read-outs).  No pixel
+        loops: those are in sentai_relief.cc (.relief, OCRAM). */
+     *sentai_relief_task.cc.obj(.text .text*)
+     *sentai_relief_task.cc.obj(.rodata .rodata*)
      *sentai_calib.cc.obj(.text .text*)
      *sentai_calib.cc.obj(.data .data*)
      *sentai_calib.cc.obj(.rodata .rodata*)

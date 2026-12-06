@@ -21,6 +21,8 @@ int main(int argc, char** argv) {
     const float* model = hd + 2; const float f0 = hd[10], f1 = hd[11];
     std::vector<uint64_t> a0((sentai_relief_arena_bytes() + 7) / 8), a1((sentai_relief_arena_bytes() + 7) / 8);
     if (sentai_relief_init(a0.data(), a0.size() * 8, hd[0], hd[1]) != SENTAI_RELIEF_OK) return 1;
+    std::vector<uint64_t> ad((sentai_relief_dense_bytes() + 7) / 8);
+    if (getenv("DENSE") != nullptr && atoi(getenv("DENSE")) != 0 && sentai_relief_set_dense(ad.data(), ad.size() * 8) != SENTAI_RELIEF_OK) return 1;   // DENSE=1: dense obstacle evidence on
     if (sentai_relief_set_camera(hd[12], hd[13], hd[14], hd[15]) != SENTAI_RELIEF_OK) return 1;
     float ku, kv, uo;
     sentai_relief_fwd_view(f0, f1, &ku, &kv, &uo);
@@ -55,6 +57,10 @@ int main(int argc, char** argv) {
         printf("cam %d: frames %u keyframes %u | pairs %u used of %u (lk %u, plane %u, scale %u) | points %u | %.2f ms per keyframe\n", cam, st.frames,
                st.keyframes, st.pairs_used, st.pairs_tried, st.pairs_lk_fail, st.pairs_h_fail, st.pairs_scale_fail, st.points, n_key[cam] ? t_sum[cam] / n_key[cam] : 0.0);
         printf("cam %d: heading error seen in the image %.2f deg over %u pairs, correction at the end %.2f deg\n", cam, st.yaw_err_n ? 57.29578 * st.yaw_err_sum / st.yaw_err_n : 0.0, st.yaw_err_n, 57.29578 * st.yaw_off);
+        {
+            const double n = st.lag_n, den = n * st.lag_skk - (double)st.lag_sk * st.lag_sk;
+            printf("cam %d: along-track offset of the pose %.3f m (slope of heading error on curvature, %u pairs)\n", cam, den > 1e-9 ? (n * st.lag_ske - (double)st.lag_sk * st.lag_se) / den : 0.0, st.lag_n);
+        }
     }
     printf("forward view resampling %.2f ms per frame | errors %d\n", n_rect ? t_rect / n_rect : 0.0, errors);
     {

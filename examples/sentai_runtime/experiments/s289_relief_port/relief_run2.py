@@ -13,7 +13,8 @@ SUF = os.environ.get("SUF", "")
 YAW0 = math.radians(float(os.environ.get("YAW0", "0")))    # added to the yaw of the cam-0 poses (PX4 yaw bias test)
 m = json.load(open(os.path.join(S287, "agent2", "cam1_fullmodel_%s.json" % os.environ.get("MODEL", "s4"))))["p"]
 model = [m[0], m[1], m[2], m[3], m[5], m[6], m[7], m[8]]                      # without the radial term m[4]
-P0, I0, T0, _ = sd_load.load(tag, 0.25, 0); P1, I1, T1, _ = sd_load.load(tag, 0.25, 1)
+LAG = float(os.environ.get("LAG", "0.25"))
+P0, I0, T0, _ = sd_load.load(tag, LAG, 0); P1, I1, T1, _ = sd_load.load(tag, LAG, 1)
 n0 = e0 = -32.0
 order = sorted([(t, 0, k) for k, t in enumerate(T0[:len(P0) - 25])] + [(t, 1, k) for k, t in enumerate(T1[:len(P1) - 25])])
 binf = os.path.join(HERE, "in2_%s.bin" % tag)

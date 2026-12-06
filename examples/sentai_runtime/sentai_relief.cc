@@ -20,9 +20,6 @@
 #include <string.h>
 
 
-#ifndef SENTAI_RELIEF_DENSE
-#define SENTAI_RELIEF_DENSE 0                      // dense ground-consistency check: at chance level so far (EXP-s289), off
-#endif
 
 // Functions that do not run per frame go to SDRAM: the fast on-chip RAM that holds the solver is full.
 #if defined(__arm__)
@@ -52,6 +49,10 @@ constexpr float PXR = 285.36f;
 constexpr float RIM = 0.82f;
 constexpr float ALT_MIN = 3.0f, ALT_MAX = 14.5f, KEY_ALT_MIN = 3.5f, DALT_MAX = 0.35f;
 constexpr float BASE_MIN = 0.04f, BASE_MAX = 0.18f;
+#ifndef SENTAI_RELIEF_STEP_MIN
+#define SENTAI_RELIEF_STEP_MIN 0.005f                // host, both cameras + dense: f1 0.819 -> 0.858, r4 0.921 -> 0.926, s4 0.911 -> 0.917; 0.008 hurts low flights
+#endif
+constexpr float STEP_MIN = SENTAI_RELIEF_STEP_MIN;   // least move between kept frames, as a share of the height (0 = keep all)
 constexpr float FB_MAX = 0.20f;                    // forward-backward tracking error (px); 0.5 let tracks straddling an obstacle edge through (EXP-s289)
 constexpr float RANSAC_PX = 0.7f;
 constexpr float INLIER_MIN = 0.42f;
@@ -93,13 +94,6 @@ struct Ctx {
     float base[MAXC][MAXNB][2];
     uint8_t cnt[MAXC];
     uint8_t hist[GRID][GRID][BINS];
-    // Dense ground-consistency evidence (EXP-s289): per cell, the sum of the photometric residual left after
-    // the ground homography and the number of pixels that looked at the cell.
-#if SENTAI_RELIEF_DENSE
-    float rsum[GRID][GRID];
-    uint16_t rn[GRID][GRID];
-    int16_t dres[(W / 2) * (H / 2)];
-#endif
     volatile uint8_t chunk_dirty[SENTAI_RELIEF_CHUNKS];
     uint32_t chunk_sent_ms[SENTAI_RELIEF_CHUNKS];
     uint32_t chunk_cursor;
@@ -588,11 +582,19 @@ int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, Hom* o
     return n_in;
 }
 
-#if SENTAI_RELIEF_DENSE
-// Largest-baseline pair of the keyframe being solved, kept for the dense check.
-struct DensePair { bool ok; Hom hr; float c, sn, tx, ty; int sk; };
-DensePair g_dense = {false, {{0}}, 1.0f, 0.0f, 0.0f, 0.0f, 0};
-#endif
+// Dense obstacle evidence (EXP-s289, AgentNeon's M4): work area of its own (sentai_relief_set_dense), used for
+// the nadir camera only.  Without it the solver runs as before.
+struct DensePair { Hom hr; float c, sn, tx, ty, zx, zy, bx, by, bn; int sk; };
+constexpr int DHYP = 6, DTAP = 9, DPAIRS = 3;
+struct Dense {
+    uint32_t magic;
+    int np;                                       // pairs of the keyframe being solved (rising baseline)
+    DensePair pair[MAXNB];
+    float rsum[GRID][GRID];                       // per cell: sum of the margins of the pixels that looked at it
+    uint16_t rn[GRID][GRID];                      // and their number
+    uint8_t wk[DPAIRS][NPIX], vk[DPAIRS][NPIX];   // neighbour frames brought onto the keyframe by their ground model
+};
+Dense* gd = nullptr;
 
 inline int ring_slot(uint32_t frame) { return static_cast<int>(frame % RING); }
 
@@ -686,6 +688,16 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     // (PX4 yaw bias plus camera mount yaw), seen by every pair; averaged in the stats.
     const float yerr = atan2f(bpx * biy - bpy * bix, bpx * bix + bpy * biy);
     g->st.yaw_err_sum += yerr; g->st.yaw_err_n++;
+    // Along-track test of the pose time stamp: in a turn, a pose that is d metres ahead of the image along
+    // the path turns the baseline by curvature * d.  Sums for the regression of the heading error on the path
+    // curvature seen by the pair (yaw change per metre of baseline); the slope is d.
+    {
+        const float bm = hypotf(tn, te);
+        if (bm > 0.05f) {
+            const float kap = dyaw / bm;
+            g->st.lag_sk += kap; g->st.lag_skk += kap * kap; g->st.lag_ske += kap * yerr; g->st.lag_se += yerr; g->st.lag_n++;
+        }
+    }
     g->key_yaw_sum += yerr; g->key_yaw_n++;
     const float b160x = 2.0f * scale * bpx, b160y = 2.0f * scale * bpy;
     float rx[MAXC], ry[MAXC], mx[MAXC], my[MAXC];
@@ -706,93 +718,168 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
         g->base[ci][j][0] = b160x; g->base[ci][j][1] = b160y;
         g->cnt[ci] = static_cast<uint8_t>(j + 1);
     }
-#if SENTAI_RELIEF_DENSE
-    g_dense.ok = true; g_dense.hr = hr; g_dense.c = c; g_dense.sn = sn; g_dense.tx = tx; g_dense.ty = ty; g_dense.sk = sk;   // pairs come in rising baseline
-#endif
+    if (gd != nullptr && g == gm && gd->np < MAXNB) {            // pairs come in rising baseline
+        DensePair& dp = gd->pair[gd->np++];
+        dp.hr = hr; dp.c = c; dp.sn = sn; dp.tx = tx; dp.ty = ty; dp.zx = zx; dp.zy = zy;
+        dp.bx = b160x; dp.by = b160y; dp.bn = hypotf(b160x, b160y); dp.sk = sk;
+    }
     return true;
 }
 
-#if SENTAI_RELIEF_DENSE
-// Dense ground-consistency check (plane + parallax residual, Irani & Anandan 1996; the inverse-perspective
-// obstacle test of Mallot 1991 / Bertozzi & Broggi 1998 with the plane taken from the image).  Every second
-// pixel of the keyframe is compared with the neighbour frame at the place the ground homography predicts.
-// Ground agrees; anything standing above it does not.  The difference is forgiven up to RES_NOISE grey levels
-// plus what RES_SLIP px of misregistration can cause at that pixel's gradient, and added to the ground cell
-// under the pixel.  Gives evidence where no corner was tracked (EXP-s289: maps called a place free on two
-// ground corners while a person stood there).
-constexpr float RES_NOISE = 4.0f, RES_SLIP = 0.75f, RES_CLIP = 60.0f;
-void dense_residual(uint32_t s) {
-    const sentai_relief_pose_t& ps = g->pose[ring_slot(s)];
-    const uint8_t* im_s = g->img[ring_slot(s)];
-    const uint8_t* im_k = g->img[g_dense.sk];
-    const double* h = g_dense.hr.h;
-    // inverse homography (keyframe pixel -> prior-warped neighbour pixel)
+// Dense obstacle evidence: plane sweep along the epipolar line (Collins 1996; Gallup et al. 2007), on top of
+// the ground model of the pair (plane + parallax, Irani & Anandan 1996).  Every second pixel of the keyframe
+// is compared (zero-mean normalised correlation, 9 taps of a 5x5 patch) with up to DPAIRS neighbour frames
+// that were brought onto the keyframe by their ground model, at the shifts that heights of -0.5 .. 2.2 m
+// give along the baseline.  margin = cost on the ground - best cost above it: pavement joints match best on
+// the ground (margin 0), a person matches best at its height.  The margin is added to the ground cell under
+// the pixel at that height.  Gives evidence where no corner was tracked.  Method, constants and the host
+// reference: AgentNeon, experiments/s287_local_map_forgetting/agent2/dense_v3 (EXP-s289); checked
+// independently in experiments/s289_relief_port/dense_check.
+constexpr float DENSE_MIN_BASE = 4.5f, DENSE_MARGIN = 0.06f, DENSE_REG = 16.0f;
+constexpr float DENSE_VETO = 0.045f;              // mean margin of a cell from which it counts as an obstacle (set on r4 / r7, held out s4)
+constexpr int DENSE_MIN_PIX = 20;
+constexpr float DENSE_HYP[DHYP] = {0.0f, 0.5f, 1.0f, 1.5f, 2.2f, -0.5f};
+
+struct SimWarp { float m00, m01, m02, m10, m11, m12, bx, by; int sk; };
+
+RELIEF_COLD bool make_sim_warp(const DensePair& dp, SimWarp* sw) {
+    const double* h = dp.hr.h;
     const double det = h[0] * (h[4] * h[8] - h[5] * h[7]) - h[1] * (h[3] * h[8] - h[5] * h[6]) + h[2] * (h[3] * h[7] - h[4] * h[6]);
-    if (!(fabs(det) > 1e-12)) return;
+    if (!(fabs(det) > 1e-12)) return false;
     const double id = 1.0 / det;
-    const float i0 = static_cast<float>((h[4] * h[8] - h[5] * h[7]) * id), i1 = static_cast<float>((h[2] * h[7] - h[1] * h[8]) * id), i2 = static_cast<float>((h[1] * h[5] - h[2] * h[4]) * id);
-    const float i3 = static_cast<float>((h[5] * h[6] - h[3] * h[8]) * id), i4 = static_cast<float>((h[0] * h[8] - h[2] * h[6]) * id), i5 = static_cast<float>((h[2] * h[3] - h[0] * h[5]) * id);
-    const float i6 = static_cast<float>((h[3] * h[7] - h[4] * h[6]) * id), i7 = static_cast<float>((h[1] * h[6] - h[0] * h[7]) * id), i8 = static_cast<float>((h[0] * h[4] - h[1] * h[3]) * id);
-    const float c = g_dense.c, sn = g_dense.sn, tx = g_dense.tx, ty = g_dense.ty;
-    const float ccx = (W - 1) * 0.5f, ccy = (H - 1) * 0.5f;
-    const int x0 = (static_cast<int>(ccx - RIM * W * 0.5f) + 1) & ~1, x1 = static_cast<int>(ccx + RIM * W * 0.5f);
-    const int y0 = (static_cast<int>(ccy - RIM * H * 0.5f) + 1) & ~1, y1 = static_cast<int>(ccy + RIM * H * 0.5f);
-    int32_t sum = 0, n = 0;
-    for (int y = y0; y <= y1; y += 2) {
-        for (int x = x0; x <= x1; x += 2) {
-            int16_t* o = &g->dres[(y / 2) * (W / 2) + x / 2];
-            *o = INT16_MIN;
-            const float fx = static_cast<float>(x), fy = static_cast<float>(y);
-            const float w = i6 * fx + i7 * fy + i8;
-            if (!(w > 1e-6f)) continue;
-            const float px = (i0 * fx + i1 * fy + i2) / w, py = (i3 * fx + i4 * fy + i5) / w;
-            const float sx = c * px - sn * py + tx, sy = sn * px + c * py + ty;
-            if (!(sx >= 0.0f) || !(sy >= 0.0f) || sx >= static_cast<float>(W - 1) || sy >= static_cast<float>(H - 1)) continue;
-            const int ix = static_cast<int>(sx), iy = static_cast<int>(sy);
-            const int ax = static_cast<int>((sx - static_cast<float>(ix)) * 256.0f), ay = static_cast<int>((sy - static_cast<float>(iy)) * 256.0f);
-            const uint8_t* p = im_k + iy * W + ix;
-            const int top = (p[0] << 8) + ax * (p[1] - p[0]), bot = (p[W] << 8) + ax * (p[W + 1] - p[W]);
-            const int v = ((top << 8) + ay * (bot - top) + 32768) >> 16;
-            const int d = static_cast<int>(im_s[y * W + x]) - v;
-            *o = static_cast<int16_t>(d);
-            sum += d; ++n;
-        }
-    }
-#ifdef RELIEF_DEBUG
-    {
-        long sa = 0, sb = 0; int m = 0;
-        for (int y = y0; y <= y1; y += 2) for (int x = x0; x <= x1; x += 2) {
-            const int16_t d = g->dres[(y / 2) * (W / 2) + x / 2];
-            if (d == INT16_MIN) continue;
-            sa += abs(d); sb += abs(static_cast<int>(im_s[y * W + x]) - static_cast<int>(im_k[y * W + x])); ++m;
-        }
-        static int cnt = 0;
-        if (cnt++ % 25 == 0) fprintf(stderr, "dense: n %d mean|d| %.1f unwarped %.1f off %.1f | c %.3f sn %.3f tx %.1f ty %.1f | h %.3f %.3f %.1f / %.3f %.3f %.1f\n", m, (double)sa / m, (double)sb / m, (double)sum / n, c, sn, tx, ty, h[0]/h[8], h[1]/h[8], h[2]/h[8], h[3]/h[8], h[4]/h[8], h[5]/h[8]);
-    }
-#endif
-    if (n < 400) return;
-    const float off = static_cast<float>(sum) / static_cast<float>(n);        // exposure difference of the two frames
-    const float zs = ps.alt, cy = cosf(ps.yaw + g->yaw_off), sy_ = sinf(ps.yaw + g->yaw_off);
-    for (int y = y0; y <= y1; y += 2) {
-        for (int x = x0; x <= x1; x += 2) {
-            const int16_t d = g->dres[(y / 2) * (W / 2) + x / 2];
-            if (d == INT16_MIN) continue;
-            const int gxy = abs(g->gx[y * W + x]) + abs(g->gy[y * W + x]);     // Sobel: 8 x the grey step per pixel
-            float e = fabsf(static_cast<float>(d) - off) - RES_NOISE - RES_SLIP * static_cast<float>(gxy) * 0.125f;
-            if (e < 0.0f) e = 0.0f; else if (e > RES_CLIP) e = RES_CLIP;
-            const float u = (static_cast<float>(x) + 0.5f) * 2.0f - 0.5f - g->u_off - PXR * ps.pitch;
-            const float v = (static_cast<float>(y) + 0.5f) * 2.0f - 0.5f - g->v_off + PXR * ps.roll;
-            const float f = -g->ku * (u - 159.5f) / 160.0f, r = -g->kv * (v - 119.5f) / 120.0f;
-            const float wn = ps.n + (f * cy - r * sy_) * zs, we = ps.e + (f * sy_ + r * cy) * zs;
-            const int gi = static_cast<int>(floorf((wn - gm->n0) / SENTAI_RELIEF_CELL_M));
-            const int gj = static_cast<int>(floorf((we - gm->e0) / SENTAI_RELIEF_CELL_M));
-            if (gi < 0 || gi >= GRID || gj < 0 || gj >= GRID) continue;
-            if (gm->rn[gi][gj] >= 60000) { gm->rn[gi][gj] = 30000; gm->rsum[gi][gj] *= 0.5f; }
-            gm->rsum[gi][gj] += e; gm->rn[gi][gj]++;
+    const float i0 = static_cast<float>((h[4] * h[8] - h[5] * h[7]) * id), i1 = static_cast<float>((h[2] * h[7] - h[1] * h[8]) * id);
+    const float i2 = static_cast<float>((h[1] * h[5] - h[2] * h[4]) * id), i3 = static_cast<float>((h[5] * h[6] - h[3] * h[8]) * id);
+    const float i4 = static_cast<float>((h[0] * h[8] - h[2] * h[6]) * id), i5 = static_cast<float>((h[2] * h[3] - h[0] * h[5]) * id);
+    const float ax = i0 * dp.zx + i1 * dp.zy + i2, ay = i3 * dp.zx + i4 * dp.zy + i5;
+    sw->m00 = dp.c * i0 - dp.sn * i3; sw->m01 = dp.c * i1 - dp.sn * i4; sw->m02 = dp.c * ax - dp.sn * ay + dp.tx;
+    sw->m10 = dp.sn * i0 + dp.c * i3; sw->m11 = dp.sn * i1 + dp.c * i4; sw->m12 = dp.sn * ax + dp.c * ay + dp.ty;
+    sw->bx = dp.bx; sw->by = dp.by; sw->sk = dp.sk;
+    return true;
+}
+
+void dense_warp(const uint8_t* im_k, const SimWarp& sw, uint8_t* dst, uint8_t* valid) {
+    const int32_t dcx = static_cast<int32_t>(sw.m00 * 65536.0f), dcy = static_cast<int32_t>(sw.m10 * 65536.0f);
+    const int32_t max_x = (W - 1) << 16, max_y = (H - 1) << 16;
+    for (int y = 0; y < H; ++y) {
+        int32_t sx = static_cast<int32_t>((sw.m01 * static_cast<float>(y) + sw.m02) * 65536.0f);
+        int32_t sy = static_cast<int32_t>((sw.m11 * static_cast<float>(y) + sw.m12) * 65536.0f);
+        uint8_t* d = dst + y * W;
+        uint8_t* v = valid + y * W;
+        for (int x = 0; x < W; ++x, sx += dcx, sy += dcy) {
+            if (sx >= 0 && sy >= 0 && sx < max_x && sy < max_y) {
+                const int fx = (sx >> 8) & 255, fy = (sy >> 8) & 255;
+                const uint8_t* p = im_k + (sy >> 16) * W + (sx >> 16);
+                const int top = (p[0] << 8) + fx * (p[1] - p[0]);
+                const int bot = (p[W] << 8) + fx * (p[W + 1] - p[W]);
+                d[x] = static_cast<uint8_t>(((top << 8) + fy * (bot - top) + 32768) >> 16);
+                v[x] = 1;
+            } else {
+                d[x] = 0; v[x] = 0;
+            }
         }
     }
 }
-#endif
+
+void dense_residual(uint32_t s) {
+    Dense* const D = gd;
+    const sentai_relief_pose_t& ps = g->pose[ring_slot(s)];
+    const float zs = ps.alt;
+    if (zs < 3.0f) return;
+    SimWarp sws[DPAIRS];
+    int np = 0;
+    for (int i = D->np - 1; i >= 0 && np < DPAIRS; --i) {                   // largest baselines first
+        if (D->pair[i].bn < DENSE_MIN_BASE) continue;
+        if (make_sim_warp(D->pair[i], &sws[np])) ++np;
+    }
+    if (np < 1) return;
+    const uint8_t* im_s = g->img[ring_slot(s)];
+    // Shift of every height hypothesis in every pair (whole pixels along the baseline).
+    int offx[DPAIRS][DHYP], offy[DPAIRS][DHYP];
+    bool use[DHYP];
+    for (int hi = 0; hi < DHYP; ++hi) {
+        const float h = DENSE_HYP[hi];
+        use[hi] = h < zs - 1.0f;
+        const float gg = use[hi] ? h / (zs - h) : 0.0f;
+        for (int k = 0; k < np; ++k) { offx[k][hi] = static_cast<int>(lrintf(gg * sws[k].bx)); offy[k][hi] = static_cast<int>(lrintf(gg * sws[k].by)); }
+    }
+    for (int k = 0; k < np; ++k) dense_warp(g->img[sws[k].sk], sws[k], D->wk[k], D->vk[k]);
+    const int min_pairs = np >= 2 ? 2 : 1;
+    const float inv_taps = 1.0f / static_cast<float>(DTAP);
+    const float ccx = (W - 1) * 0.5f, ccy = (H - 1) * 0.5f;
+    const float cy = cosf(ps.yaw + g->yaw_off), sy = sinf(ps.yaw + g->yaw_off);
+    // Pixel by pixel, all pairs and heights at once: the work stays within a few image rows (the work area is
+    // in SDRAM; a version that swept whole images per height took 290 ms per keyframe on the board).
+    for (int y = 12; y <= H - 12; y += 2) {
+        for (int x = 14; x <= W - 14; x += 2) {
+            const float un = (static_cast<float>(x) - ccx) / (W * 0.5f), vn = (static_cast<float>(y) - ccy) / (H * 0.5f);
+            if (un * un + vn * vn >= RIM * RIM) continue;
+            int32_t ss = 0, ss2 = 0;                                         // keyframe patch: 9 taps of 5x5
+            int pv[DTAP];
+            {
+                int idx = 0;
+                for (int dy = -2; dy <= 2; dy += 2) {
+                    const uint8_t* p = im_s + (y + dy) * W + x;
+                    for (int dx = -2; dx <= 2; dx += 2) { const int v = p[dx]; pv[idx++] = v; ss += v; ss2 += v * v; }
+                }
+            }
+            const float ms = static_cast<float>(ss) * inv_taps;
+            const float vs = fmaxf(0.0f, static_cast<float>(ss2) * inv_taps - ms * ms);
+            if (vs < DENSE_REG * 0.25f) continue;                            // no texture
+            const float scale = (inv_taps * inv_taps) / sqrtf(vs + DENSE_REG);
+            int zm[DTAP];
+            for (int t = 0; t < DTAP; ++t) zm[t] = pv[t] * DTAP - ss;        // zero-mean
+            float cost[DHYP] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+            int cnt[DHYP] = {0, 0, 0, 0, 0, 0};
+            for (int k = 0; k < np; ++k) {
+                const uint8_t* wk = D->wk[k];
+                const uint8_t* vk = D->vk[k];
+                for (int hi = 0; hi < DHYP; ++hi) {
+                    if (!use[hi]) continue;
+                    const int yk = y + offy[k][hi], xk = x + offx[k][hi];
+                    if (yk < 2 || yk >= H - 2 || xk < 2 || xk >= W - 2) continue;
+                    const int c0 = yk * W + xk;
+                    if (!vk[c0 - 2 * W - 2] || !vk[c0 - 2 * W + 2] || !vk[c0 + 2 * W - 2] || !vk[c0 + 2 * W + 2]) continue;
+                    int32_t dot = 0, sk = 0, sk2 = 0;
+                    int t = 0;
+                    for (int dy = -2; dy <= 2; dy += 2) {
+                        const uint8_t* pk = wk + c0 + dy * W;
+                        for (int dx = -2; dx <= 2; dx += 2, ++t) { const int v = pk[dx]; dot += zm[t] * v; sk += v; sk2 += v * v; }
+                    }
+                    const float mk = static_cast<float>(sk) * (1.0f / 9.0f);
+                    const float vkv = static_cast<float>(sk2) * (1.0f / 9.0f) - mk * mk;
+                    float zncc = static_cast<float>(dot) * scale * (1.0f / sqrtf((vkv > 0.0f ? vkv : 0.0f) + DENSE_REG));
+                    zncc = zncc > 1.0f ? 1.0f : (zncc < -1.0f ? -1.0f : zncc);
+                    cost[hi] += 1.0f - zncc;
+                    cnt[hi]++;
+                }
+            }
+            if (cnt[0] < min_pairs) continue;
+            float c0 = cost[0] / static_cast<float>(cnt[0]);
+            if (cnt[5] >= min_pairs) {                                       // below the ground: also "no obstacle"
+                const float cneg = cost[5] / static_cast<float>(cnt[5]);
+                if (cneg < c0) c0 = cneg;
+            }
+            float c_best = 1e9f;
+            int hi_best = 0;
+            for (int hi = 1; hi <= 4; ++hi) {
+                if (cnt[hi] < min_pairs) continue;
+                const float ch = cost[hi] / static_cast<float>(cnt[hi]);
+                if (ch < c_best) { c_best = ch; hi_best = hi; }
+            }
+            if (hi_best == 0) continue;
+            const float margin = c0 - c_best > 0.0f ? c0 - c_best : 0.0f;
+            const float dz = zs - (margin > DENSE_MARGIN ? DENSE_HYP[hi_best] : 0.0f);
+            const float u = (static_cast<float>(x) + 0.5f) * 2.0f - 0.5f - g->u_off - PXR * ps.pitch;
+            const float v = (static_cast<float>(y) + 0.5f) * 2.0f - 0.5f - g->v_off + PXR * ps.roll;
+            const float f = -g->ku * (u - 159.5f) / 160.0f, r = -g->kv * (v - 119.5f) / 120.0f;
+            const int gi = static_cast<int>(floorf((ps.n + (f * cy - r * sy) * dz - gm->n0) / SENTAI_RELIEF_CELL_M));
+            const int gj = static_cast<int>(floorf((ps.e + (f * sy + r * cy) * dz - gm->e0) / SENTAI_RELIEF_CELL_M));
+            if (gi < 0 || gi >= GRID || gj < 0 || gj >= GRID) continue;
+            if (D->rn[gi][gj] >= 60000) { D->rn[gi][gj] = 30000; D->rsum[gi][gj] *= 0.5f; }
+            D->rsum[gi][gj] += margin; D->rn[gi][gj]++;
+        }
+    }
+}
 
 void hist_add(int gi, int gj, float h) {
     int b = static_cast<int>((h - SENTAI_RELIEF_H_LO_M) / SENTAI_RELIEF_BIN_M);
@@ -867,9 +954,7 @@ int solve_keyframe(uint32_t s) {
     pyr_s.lv[2] = nullptr; pyr_s.w[2] = 0; pyr_s.h[2] = 0;
     precompute_key_templates(pyr_s, nc);
     memset(g->cnt, 0, sizeof(g->cnt));
-#if SENTAI_RELIEF_DENSE
-    g_dense.ok = false;
-#endif
+    if (gd != nullptr) gd->np = 0;
     g->key_yaw_sum = 0.0f; g->key_yaw_n = 0;
     int used = 0;
     for (int j = 0; j < n_nb; ++j) {
@@ -891,9 +976,11 @@ int solve_keyframe(uint32_t s) {
         g->yaw_off = g->yaw_off < -0.3f ? -0.3f : (g->yaw_off > 0.3f ? 0.3f : g->yaw_off);
     }
     g->st.yaw_off = g->yaw_off;
-#if SENTAI_RELIEF_DENSE
-    if (g == gm && g_dense.ok) dense_residual(s);
-#endif
+    if (gd != nullptr && g == gm && gd->np > 0) {
+        const uint32_t t0 = now_us();
+        dense_residual(s);
+        g->st.us_dense = now_us() - t0;
+    }
     return solve_corners(s, nc);
 }
 
@@ -909,7 +996,19 @@ int sentai_relief_init(void* arena, size_t bytes, float n0, float e0) {
     g = static_cast<Ctx*>(arena);
     memset(g, 0, sizeof(Ctx));
     g->magic = MAGIC; g->n0 = n0; g->e0 = e0; g->ku = 0.5607f; g->kv = 0.4205f;
-    gm = g; g_ctx[0] = g; g_ctx[1] = nullptr;
+    gm = g; g_ctx[0] = g; g_ctx[1] = nullptr; gd = nullptr;
+    return SENTAI_RELIEF_OK;
+}
+
+size_t sentai_relief_dense_bytes(void) { return sizeof(Dense); }
+
+int sentai_relief_set_dense(void* arena, size_t bytes) {
+    if (gm == nullptr || gm->magic != MAGIC) return SENTAI_RELIEF_E_ARG;
+    if (arena == nullptr) { gd = nullptr; return SENTAI_RELIEF_OK; }
+    if (bytes < sizeof(Dense) || (reinterpret_cast<uintptr_t>(arena) & 7u) != 0) return SENTAI_RELIEF_E_ARG;
+    Dense* d = static_cast<Dense*>(arena);
+    memset(d, 0, sizeof(Dense));
+    d->magic = MAGIC; gd = d;
     return SENTAI_RELIEF_OK;
 }
 
@@ -1023,6 +1122,13 @@ int sentai_relief_push(const uint8_t* img160, const sentai_relief_pose_t* pose) 
     if (!isfinite(pose->n) || !isfinite(pose->e) || !isfinite(pose->alt) || !isfinite(pose->roll) || !isfinite(pose->pitch) || !isfinite(pose->yaw))
         return SENTAI_RELIEF_E_POSE;
     const uint32_t s = g->count;
+    // Frame selection by baseline (as keyframes are chosen in SVO / REMODE, Forster et al. 2014): a frame that
+    // moved less than STEP_MIN of the height since the last one kept adds no parallax and only shortens the
+    // distance the ring of frames spans.  High or slow flight therefore keeps fewer frames per second.
+    if (s > 0 && STEP_MIN > 0.0f) {
+        const sentai_relief_pose_t& last = g->pose[ring_slot(s - 1)];
+        if (hypotf(pose->n - last.n, pose->e - last.e) < STEP_MIN * pose->alt) { g->st.frames_skipped++; return 0; }
+    }
     const int sl = ring_slot(s);
     memcpy(g->img[sl], img160, NPIX);
     g->pose[sl] = *pose;
@@ -1055,6 +1161,7 @@ int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) {
 RELIEF_COLD int sentai_relief_cell_safe(int gi, int gj) {
     float h = 0.0f;
     if (sentai_relief_cell(gi, gj, 90, 2, &h) != 1 || h >= 0.3f) return 0;
+    if (gd != nullptr && gd->rn[gi][gj] >= DENSE_MIN_PIX && gd->rsum[gi][gj] >= DENSE_VETO * static_cast<float>(gd->rn[gi][gj])) return 0;   // dense evidence of an obstacle
     static const int8_t d[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
     for (int k = 0; k < 4; ++k)
         if (sentai_relief_cell(gi + d[k][0], gj + d[k][1], 85, 2, &h) == 1 && h >= 0.5f) return 0;
@@ -1146,14 +1253,10 @@ void sentai_relief_set_clock(uint32_t (*now_us_fn)(void)) { g_clock = now_us_fn;
 
 int sentai_relief_residual(int gi, int gj, float* mean, int* n) {
     if (gm == nullptr || gm->magic != MAGIC || mean == nullptr || n == nullptr || gi < 0 || gi >= GRID || gj < 0 || gj >= GRID) return SENTAI_RELIEF_E_ARG;
-#if SENTAI_RELIEF_DENSE
-    *n = gm->rn[gi][gj];
-    *mean = *n > 0 ? gm->rsum[gi][gj] / static_cast<float>(*n) : 0.0f;
+    if (gd == nullptr) { *n = 0; *mean = 0.0f; return SENTAI_RELIEF_E_ARG; }     // dense evidence not switched on
+    *n = gd->rn[gi][gj];
+    *mean = *n > 0 ? gd->rsum[gi][gj] / static_cast<float>(*n) : 0.0f;
     return SENTAI_RELIEF_OK;
-#else
-    *n = 0; *mean = 0.0f;
-    return SENTAI_RELIEF_E_ARG;                    // built without the dense check
-#endif
 }
 
 int sentai_relief_get_stats(sentai_relief_stats_t* out) {

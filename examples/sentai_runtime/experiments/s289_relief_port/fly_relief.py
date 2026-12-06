@@ -14,7 +14,7 @@ REC = os.environ.get("REC", "0") == "1"      # also record the frames to SD (EXP
 sys.argv = [sys.argv[0], TAG, "5.0", str(DIV), "shark"]; sys.path.insert(0, S287)
 import capture_sd as CS
 CH, CD, HR = CS.CH, CS.CD, CS.HR
-if os.environ.get("PATH_KIND") == "wide": CH.SPEED = 0.6      # at 11 m the parallax needs speed (AgentNeon, f1 audit)
+if os.environ.get("SPEED"): CH.SPEED = float(os.environ["SPEED"])      # m/s along the path (default 0.3); the solver picks its frames by distance flown
 GRID, CELL = 128, 0.5
 HOME = (-0.41, -0.06)                          # landing point of capture s4 (clear ground)
 
@@ -91,22 +91,23 @@ def main():
         while fl.is_alive():
             fl.join(timeout=15.0); s = CD.RS.get_state()["telem"]; ncpu += 1
             if ncpu == 8: show("  cpu in flight: " + str(q("sentai.rtos.cpu_usage()", 6.0))[:900])
+            if ncpu in (8, 16): show("  dense evidence, last keyframe (us): " + str(q("sentai.flow.gray_snap(16395, 1, 10)", 6.0))[:60])
             show("  t=%3.0f s %s | x=%.1f y=%.1f alt=%.1f yaw=%.0f %s" % (time.time() - t0, q("sentai.flow.gray_snap(0, 1, 9)"), s["x"], s["y"], s["alt_rel"], s["yaw_deg"], s["mode"]))
         show("  cpu: " + str(q("sentai.rtos.cpu_usage()", 6.0))[:900])
         if FWD: show("  forward camera: " + str(q("sentai.flow.gray_snap(1, 1, 9)")))
         show("  stop: " + str(q("sentai.flow.gray_snap(0, 1, 8)")) + " final " + str(q("sentai.flow.gray_snap(0, 1, 9)")))
         info = [int(q("sentai.flow.gray_snap(%d, 1, 10)" % (16390 + k))[0].split()[1]) for k in range(5)]     # heading correction, error left, pad n / e / side
         show("  heading correction %.2f deg (error left %.2f deg) | landing pad: side %.1f m at north %.2f east %.2f" % (info[0] / 100.0, info[1] / 100.0, info[4] / 100.0, info[2] / 100.0, info[3] / 100.0))
-        out = r.run("exec(\"G=sentai.flow.gray_snap\\nfor c in range(16384):\\n h=G(c,1,10)\\n if h is not None: print('C',c,h,G(c+85*65536,1,10),G(c+101*65536,1,10))\")", wait=240.0)
-        g = np.full((GRID, GRID), np.nan, np.float32); g85 = g.copy(); safe = np.zeros((GRID, GRID), np.uint8)
+        out = r.run("exec(\"G=sentai.flow.gray_snap\\nfor c in range(16384):\\n h=G(c,1,10)\\n if h is not None: print('C',c,h,G(c+85*65536,1,10),G(c+101*65536,1,10),G(17390+c,1,10))\")", wait=240.0)
+        g = np.full((GRID, GRID), np.nan, np.float32); g85 = g.copy(); safe = np.zeros((GRID, GRID), np.uint8); dense = np.full((GRID, GRID), -1.0, np.float32)
         for line in out.splitlines():
             a = line.split()
-            if len(a) == 5 and a[0] == "C":
-                i, j = int(a[1]) // GRID, int(a[1]) % GRID; g[i, j] = int(a[2]) / 100.0; g85[i, j] = int(a[3]) / 100.0; safe[i, j] = int(a[4])
+            if len(a) == 6 and a[0] == "C":
+                i, j = int(a[1]) // GRID, int(a[1]) % GRID; g[i, j] = int(a[2]) / 100.0; g85[i, j] = int(a[3]) / 100.0; safe[i, j] = int(a[4]); dense[i, j] = int(a[5]) / 1000.0 if int(a[5]) >= 0 else -1.0
         p = os.path.join(HERE, "grid_%s_board_q90.npz" % TAG)
         corner = [int(q("sentai.flow.gray_snap(%d, 1, 10)" % c)[0].split()[1]) / 100.0 for c in (16384, 16385)]   # as the board holds it
         np.savez_compressed(p, h=g, n0=corner[0], e0=corner[1], cell=CELL)
-        np.savez_compressed(os.path.join(HERE, "grid_%s_board_q85.npz" % TAG), h=g85, n0=corner[0], e0=corner[1], cell=CELL, safe=safe, pad=np.array([info[2] / 100.0, info[3] / 100.0, info[4] / 100.0]), yaw=np.array(info[:2]) / 100.0)
+        np.savez_compressed(os.path.join(HERE, "grid_%s_board_q85.npz" % TAG), h=g85, n0=corner[0], e0=corner[1], cell=CELL, safe=safe, dense=dense, pad=np.array([info[2] / 100.0, info[3] / 100.0, info[4] / 100.0]), yaw=np.array(info[:2]) / 100.0)
         show("  board map: %d cells (%d safe), grid corner (%.2f, %.2f)" % (int(np.isfinite(g).sum()), int(safe.sum()), corner[0], corner[1]))
         json.dump(log, open(os.path.join(HERE, "legs_%s.json" % TAG), "w"))
         if REC:

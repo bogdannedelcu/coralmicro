@@ -74,6 +74,8 @@ constexpr float kFwdMaxYaw = 0.21f;                // frame pairs that differ mo
 // radial term: sx, sy, cx, cy, tilt, roll about the axis, mount yaw (rad), attitude gain.
 const float kFwdModel[8] = {0.458758f, 0.598717f, 0.111081f, 0.013381f, 0.701651f, 0.050899f, -0.125029f, 1.048496f};
 void* s_arena1 = nullptr;
+void* s_dense = nullptr;                            // work area of the dense obstacle evidence
+bool s_dense_on = true;                            // sentai_relief_task_info(7) / (8): off / on from the next start
 uint8_t* s_in1 = nullptr;                          // kQueue1 raw frames, from the heap
 uint8_t* s_rect = nullptr;                         // one resampled frame
 sentai_relief_pose_t s_in1_pose[kQueue1];
@@ -238,6 +240,12 @@ int sentai_relief_task_start(int div_arg) {
     auto snap = [](float v) { return floorf(v / SENTAI_RELIEF_CELL_M) * SENTAI_RELIEF_CELL_M; };
     s_n0 = snap(have ? p.x : 0.0f) - half; s_e0 = snap(have ? p.y : 0.0f) - half;
     if (sentai_relief_init(s_arena, sentai_relief_arena_bytes(), s_n0, s_e0) != SENTAI_RELIEF_OK) return -5;
+    // Dense obstacle evidence (plane sweep, nadir camera): its work area is taken once and kept.
+    if (s_dense_on) {
+        if (!s_dense) s_dense = malloc(sentai_relief_dense_bytes());
+        if (!s_dense) return -4;
+        if (sentai_relief_set_dense(s_dense, sentai_relief_dense_bytes()) != SENTAI_RELIEF_OK) return -5;
+    }
     // Nadir camera: optical-centre offset (320x240 px) estimated from flights r4 / s4 / f1 with the PX4 level
     // offsets at zero (AgentNeon; host check on r4, r7: +0.01 AUC).  Changes when SENS_BOARD_*_OFF change.
     if (sentai_relief_set_camera(0.5607f, 0.4205f, 8.37f, -1.54f) != SENTAI_RELIEF_OK) return -5;
@@ -295,6 +303,18 @@ __attribute__((section(".sdram_text"), noinline)) int sentai_relief_task_info(in
     }
     if (what == 3) return static_cast<int>(lrintf(pad_e * 100.0f));
     if (what == 4) return static_cast<int>(lrintf(static_cast<float>(pad_side) * SENTAI_RELIEF_CELL_M * 100.0f));
+    if (what == 5) {                                // time of the dense evidence, last keyframe (us), camera 0
+        return sentai_relief_get_stats(&st) == SENTAI_RELIEF_OK ? static_cast<int>(st.us_dense) : 0;   // (0 while the forward camera is being solved)
+    }
+    if (what == 6) return s_dense_on ? 1 : 0;
+    if (what == 7 || what == 8) { s_dense_on = (what == 8); return s_dense_on ? 1 : 0; }
+    if (what >= 1000 && what < 1000 + SENTAI_RELIEF_GRID * SENTAI_RELIEF_GRID) {     // dense evidence of a cell: mean margin * 1000, -1 = not seen
+        float mean = 0.0f;
+        int n = 0;
+        const int c = what - 1000;
+        if (sentai_relief_residual(c / SENTAI_RELIEF_GRID, c % SENTAI_RELIEF_GRID, &mean, &n) != SENTAI_RELIEF_OK || n < 20) return -1;
+        return static_cast<int>(lrintf(mean * 1000.0f));
+    }
     return 0;
 }
 

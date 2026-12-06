@@ -42,7 +42,8 @@ typedef struct {
 } sentai_relief_pose_t;
 
 typedef struct {
-    uint32_t frames;                   // frames pushed
+    uint32_t frames;                   // frames kept
+    uint32_t frames_skipped;           // frames not kept: moved too little since the last one
     uint32_t keyframes;                // keyframes that produced points
     uint32_t key_no_nb;                // keyframes skipped: fewer than 4 usable neighbours
     uint32_t key_no_corners;           // keyframes skipped: fewer than 25 corners
@@ -57,9 +58,12 @@ typedef struct {
     uint32_t last_corners;             // corners of the last keyframe
     uint32_t last_nb;                  // neighbours used by the last keyframe
     uint32_t us_corners, us_warp, us_track, us_plane;   // stage times of the last keyframe (needs set_clock)
+    uint32_t us_dense;                 // dense obstacle evidence, last keyframe
     float yaw_err_sum;                 // sum over used pairs of the angle between the pose baseline and the image baseline (rad)
     uint32_t yaw_err_n;
     float yaw_off;                     // heading correction in use (rad), self-estimated from yaw_err
+    float lag_sk, lag_skk, lag_ske, lag_se;   // regression of the heading error on the path curvature (pose time-stamp test)
+    uint32_t lag_n;
 } sentai_relief_stats_t;
 
 // Bytes the arena must have.
@@ -91,8 +95,13 @@ int sentai_relief_pick_pad(float ref_n, float ref_e, float* pad_n, float* pad_e)
 // Raw histogram, SENTAI_RELIEF_GRID * SENTAI_RELIEF_GRID * SENTAI_RELIEF_BINS bytes (north, east, bin).
 const uint8_t* sentai_relief_hist(void);
 
-// Dense ground-consistency evidence of a cell: mean photometric residual after the ground homography (grey
-// levels above the tolerance) and the number of pixels that looked at the cell.
+// Dense obstacle evidence (plane sweep on the ground model, nadir camera): optional, needs a work area of
+// sentai_relief_dense_bytes().  Call set_dense after sentai_relief_init (null = off).  With it, a cell whose
+// pixels match better above the ground than on it is not safe (sentai_relief_cell_safe).
+size_t sentai_relief_dense_bytes(void);
+int sentai_relief_set_dense(void* arena, size_t bytes);
+// Evidence of a cell: mean margin (0 = ground matches best; obstacle from about 0.045) and the number of
+// pixels that looked at the cell.  E_ARG when the dense evidence is off.
 int sentai_relief_residual(int gi, int gj, float* mean, int* n);
 
 int sentai_relief_get_stats(sentai_relief_stats_t* out);
