@@ -37,7 +37,7 @@ constexpr float PXR = 285.36f;
 constexpr float RIM = 0.82f;
 constexpr float ALT_MIN = 3.0f, ALT_MAX = 14.5f, KEY_ALT_MIN = 3.5f, DALT_MAX = 0.35f;
 constexpr float BASE_MIN = 0.04f, BASE_MAX = 0.18f;
-constexpr float FB_MAX = 0.5f;
+constexpr float FB_MAX = 0.20f;                    // forward-backward tracking error (px); 0.5 let tracks straddling an obstacle edge through (EXP-s289)
 constexpr float RANSAC_PX = 0.7f;
 constexpr float INLIER_MIN = 0.42f;
 constexpr float SCALE_MIN = 0.72f, SCALE_MAX = 1.25f;
