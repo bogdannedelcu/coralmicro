@@ -1,0 +1,6 @@
+--- prior 0.03 per m, window 13 px
+median height per cell, against the aligned truth: 719 cells (23 % obstacle), 25 % of the truth covered | AUC 0.590
+   obstacle if height >= 0.45 m: found 8 %, free flagged 2.9 % | >= 0.75 m: found 7 %, free flagged 2.2 % | true obstacles: truth median 1.59 m, estimate 0.00 m; free cells: estimate 0.00 m
+85th percentile height per cell, against the aligned truth: 719 cells (23 % obstacle), 25 % of the truth covered | AUC 0.710
+   obstacle if height >= 0.45 m: found 80 %, free flagged 42.2 % | >= 0.75 m: found 76 %, free flagged 35.6 % | true obstacles: truth median 1.59 m, estimate 1.35 m; free cells: estimate 0.45 m
+--- prior 0.10 per m, window 13 px

@@ -7,3 +7,6 @@ dense_*_px4telem.jsonl
 sd_*/
 sd_*_index.npz
 whole_*.png
+mvs_*.npz
+mvs_*_3d.png
+truth_points_*.npz
