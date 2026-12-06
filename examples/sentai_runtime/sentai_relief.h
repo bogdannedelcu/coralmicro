@@ -107,6 +107,26 @@ typedef struct {
 int sentai_relief_pop_dirty_chunk(uint32_t now_ms, uint32_t min_gap_ms, int* chunk_out, int16_t* bx_dm, int16_t* by_dm,
                                   sentai_relief_box_t* out, int max_out);
 
+// --- Second camera (EXP-s289) -----------------------------------------------------------------------
+// The forward camera goes through the same solver: each frame is first resampled into the view a nadir
+// camera at the same position has of the ground ahead (sentai_relief_rectify_fwd), then pushed into its own
+// context (own frame ring) that writes into the map of camera 0.  One caller task: select, then push.
+//
+// Add the context of camera 1 (arena of sentai_relief_arena_bytes(), after sentai_relief_init).
+int sentai_relief_add_camera(void* arena, size_t bytes);
+// Choose the camera (0 or 1) that set_camera / set_max_yaw_change / push / get_stats refer to.
+int sentai_relief_select(int cam);
+// Frame pairs whose yaw differs by more than this are not used (0 = no limit).  Needed for the forward view,
+// where the ground far from the camera swings sideways in a turn.
+int sentai_relief_set_max_yaw_change(float rad);
+// Camera constants of the rectified forward view that spans f0 .. f1 heights ahead (pass to set_camera
+// with v_off 0).
+void sentai_relief_fwd_view(float f0, float f1, float* ku, float* kv, float* u_off_px);
+// Resample a 320x240 forward-camera frame into that view (160x120), taking roll and pitch out; push it with
+// roll = pitch = 0.  model[8] = sx, sy, cx, cy, tilt (rad, down from the horizon), roll about the axis (rad),
+// mount yaw (rad), attitude gain (AgentNeon's cam-1 self-calibration without the radial term).
+void sentai_relief_rectify_fwd(const uint8_t* src320, float roll, float pitch, const float* model, float f0, float f1, uint8_t* dst160);
+
 // 2x2 box average, 320x240 -> 160x120.
 void sentai_relief_downsample2(const uint8_t* src320, uint8_t* dst160);
 

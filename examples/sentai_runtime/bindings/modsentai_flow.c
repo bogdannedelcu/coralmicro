@@ -255,6 +255,7 @@ extern int sentai_relief_task_start(int div) __attribute__((weak));
 extern int sentai_relief_task_stop(void) __attribute__((weak));
 extern void sentai_relief_task_stats(uint32_t* out20) __attribute__((weak));
 extern int sentai_relief_task_origin_cm(int axis) __attribute__((weak));
+extern void sentai_relief_task_stats_fwd(uint32_t* out10) __attribute__((weak));
 extern int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) __attribute__((weak));
 static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
     // EXP-s287 debug capture: gray_snap(cam, 1, 2) prints the 320x240 snapshot as "H|cam|seq|320|240" plus
@@ -288,8 +289,8 @@ static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
             for (int i = 0; i < 7; ++i) tup[i] = mp_obj_new_int_from_uint(st[i]);
             return mp_obj_new_tuple(7, tup);
         }
-        // EXP-s289 height map (sentai_relief_task.cc), same debug entry: (div, 1, 7) start with every div-th
-        // frame of camera 0, (0, 1, 8) stop, (0, 1, 9) -> 20 counters (see sentai_relief_task_stats),
+        // EXP-s289 height map (sentai_relief_task.cc), same debug entry: (d0 + 16 * d1, 1, 7) start with every
+        // d0-th frame of camera 0 and every d1-th of the forward camera (d1 = 0: off), (1, 1, 9) -> 10 forward-camera counters, (0, 1, 8) stop, (0, 1, 9) -> 20 counters (see sentai_relief_task_stats),
         // (cell, 1, 10) with cell = north_index * 128 + east_index -> height in cm at the 90th percentile,
         // or None when the cell has fewer than 2 points.
         if (mode >= 7 && mode <= 10) {
@@ -302,6 +303,14 @@ static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
                 const int rc = sentai_relief_task_stop();
                 sentai_prep_gray_hi_enable(0);
                 return mp_obj_new_int(rc);
+            }
+            if (mode == 9 && cam_id == 1 && sentai_relief_task_stats_fwd) {   // forward camera: 10 counters
+                uint32_t sf[10];
+                memset(sf, 0, sizeof(sf));
+                sentai_relief_task_stats_fwd(sf);
+                mp_obj_t tf[10];
+                for (int i = 0; i < 10; ++i) tf[i] = mp_obj_new_int_from_uint(sf[i]);
+                return mp_obj_new_tuple(10, tf);
             }
             if (mode == 9) {
                 uint32_t st[20];

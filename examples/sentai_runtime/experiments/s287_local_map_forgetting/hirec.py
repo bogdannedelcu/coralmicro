@@ -50,21 +50,27 @@ def download(r, out_dir, show=print):
         got = sorted(n for l in o.splitlines() if l.startswith("LS ") for n in l[3:].strip().split(",") if n.endswith(".bin"))
         new = [n for n in got if n not in names]
         if not new: break
-        names += new; done = []
+        names += new; done = []; failed = False
         for n in new:
-            d = b""
+            d = b""; dead = 0
             for _ in range(40):                   # the file task answers "busy" until the file is loaded
-                try: d = urllib.request.urlopen("http://10.0.0.1/api/raw/log/hr/" + n, timeout=15).read()
-                except OSError: d = b""           # timeout or reset connection: ask again
+                try: d = urllib.request.urlopen("http://10.0.0.1/api/raw/log/hr/" + n, timeout=15).read(); dead = 0
+                except OSError:                   # timeout or reset connection: ask again
+                    d = b""; dead += 1
+                    if dead == 2: r.run("sentai.usb.ip(1)", wait=5.0)     # the USB network link went away (flight f1): bring it up again
+                    if dead >= 4: break
                 if len(d) >= REC and len(d) % REC == 0: break
                 time.sleep(0.05)
-            if len(d) < REC or len(d) % REC: show("  download FAILED for %s (%d B)" % (n, len(d))); continue
+            if len(d) < REC or len(d) % REC:
+                show("  download FAILED for %s (%d B); stopping, the card keeps the files" % (n, len(d))); failed = True; break
             p = os.path.join(out_dir, n); open(p, "wb").write(d); paths.append(p); total += len(d); done.append(n)
+        if failed: break
         if len(got) < 512: break
         if len(done) != len(new): break           # something failed: leave the card as it is
         lo, hi = int(done[0][:5]), int(done[-1][:5])   # downloaded and verified: free the listing for the next 512
         r.run("exec(\"for i in range(%d, %d):\\n try:\\n  sentai.fs.remove('/log/hr/%%05d.bin' %% i)\\n except Exception:\\n  pass\")" % (lo, hi + 1), wait=300.0)
     show("  downloaded %d of %d files, %.1f MB in %.1f s" % (len(paths), len(names), total / 1e6, time.time() - t0))
+    download.complete = len(paths) == len(names) and len(names) > 0     # read by the callers before they clean the card
     return paths
 
 

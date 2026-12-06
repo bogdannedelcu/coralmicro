@@ -58,6 +58,7 @@ struct KeyTpl {
 
 struct Ctx {
     uint32_t magic;
+    float max_dyaw;                               // frame pairs that differ more in yaw are not used (0 = no limit)
     float n0, e0, ku, kv, u_off, v_off;
     uint32_t count;
     sentai_relief_stats_t st;
@@ -79,7 +80,9 @@ struct Ctx {
 };
 
 constexpr uint32_t MAGIC = 0x52454C46u;
-Ctx* g = nullptr;
+Ctx* g = nullptr;                                 // context of the camera being solved (sentai_relief_select)
+Ctx* gm = nullptr;                                // context that owns the map (camera 0); all cameras write into it
+Ctx* g_ctx[2] = {nullptr, nullptr};
 uint32_t (*g_clock)(void) = nullptr;
 inline uint32_t now_us() { return g_clock != nullptr ? g_clock() : 0u; }
 
@@ -560,6 +563,7 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     const float df = tn * cys + te * sys, dr = -tn * sys + te * cys;
     const float bpx = (W / 4.0f) * df / (g->ku * zs), bpy = (H / 4.0f) * dr / (g->kv * zs);
     if (hypotf(bpx, bpy) < 2.2f) return false;
+    if (g->max_dyaw > 0.0f && fabsf(pk.yaw - ps.yaw) > g->max_dyaw) return false;
     const float dyaw = pk.yaw - ps.yaw, cyk = cosf(pk.yaw), syk = sinf(pk.yaw);
     const float dfk = tn * cyk + te * syk, drk = -tn * syk + te * cyk;
     const float du = (W / 2.0f) * dfk / (g->ku * zs) + (PXR / 2.0f) * (pk.pitch - ps.pitch);
@@ -639,11 +643,11 @@ void hist_add(int gi, int gj, float h) {
     int b = static_cast<int>((h - SENTAI_RELIEF_H_LO_M) / SENTAI_RELIEF_BIN_M);
     if (b < 0) b = 0;
     if (b >= BINS) b = BINS - 1;
-    uint8_t* cell = g->hist[gi][gj];
+    uint8_t* cell = gm->hist[gi][gj];
     if (cell[b] == 255)
         for (int i = 0; i < BINS; ++i) cell[i] = static_cast<uint8_t>(cell[i] >> 1);
     cell[b]++;
-    g->chunk_dirty[(gi / SENTAI_RELIEF_CHUNK) * (GRID / SENTAI_RELIEF_CHUNK) + gj / SENTAI_RELIEF_CHUNK] = 1;
+    gm->chunk_dirty[(gi / SENTAI_RELIEF_CHUNK) * (GRID / SENTAI_RELIEF_CHUNK) + gj / SENTAI_RELIEF_CHUNK] = 1;
 }
 
 int solve_corners(uint32_t s, int nc) {
@@ -679,8 +683,8 @@ int solve_corners(uint32_t s, int nc) {
         const float v = (g->p0[i][1] + 0.5f) * 2.0f - 0.5f - g->v_off + PXR * ps.roll;
         const float f = -g->ku * (u - 159.5f) / 160.0f, r = -g->kv * (v - 119.5f) / 120.0f;
         const float wn = ps.n + (f * cy - r * sy) * (zs - h), we = ps.e + (f * sy + r * cy) * (zs - h);
-        const int gi = static_cast<int>(floorf((wn - g->n0) / SENTAI_RELIEF_CELL_M));
-        const int gj = static_cast<int>(floorf((we - g->e0) / SENTAI_RELIEF_CELL_M));
+        const int gi = static_cast<int>(floorf((wn - gm->n0) / SENTAI_RELIEF_CELL_M));
+        const int gj = static_cast<int>(floorf((we - gm->e0) / SENTAI_RELIEF_CELL_M));
         g->st.points++; ++added;
         if (gi < 0 || gi >= GRID || gj < 0 || gj >= GRID) { g->st.points_off_grid++; continue; }
         hist_add(gi, gj, h);
@@ -731,7 +735,68 @@ int sentai_relief_init(void* arena, size_t bytes, float n0, float e0) {
     g = static_cast<Ctx*>(arena);
     memset(g, 0, sizeof(Ctx));
     g->magic = MAGIC; g->n0 = n0; g->e0 = e0; g->ku = 0.5607f; g->kv = 0.4205f;
+    gm = g; g_ctx[0] = g; g_ctx[1] = nullptr;
     return SENTAI_RELIEF_OK;
+}
+
+int sentai_relief_add_camera(void* arena, size_t bytes) {
+    if (gm == nullptr || gm->magic != MAGIC) return SENTAI_RELIEF_E_ARG;
+    if (arena == nullptr || arena == gm || bytes < sizeof(Ctx) || (reinterpret_cast<uintptr_t>(arena) & 7u) != 0) return SENTAI_RELIEF_E_ARG;
+    Ctx* c = static_cast<Ctx*>(arena);
+    memset(c, 0, sizeof(Ctx));
+    c->magic = MAGIC; c->n0 = gm->n0; c->e0 = gm->e0; c->ku = 0.5607f; c->kv = 0.4205f;
+    g_ctx[1] = c;
+    return SENTAI_RELIEF_OK;
+}
+
+int sentai_relief_select(int cam) {
+    if (cam < 0 || cam > 1 || g_ctx[cam] == nullptr) return SENTAI_RELIEF_E_ARG;
+    g = g_ctx[cam];
+    return SENTAI_RELIEF_OK;
+}
+
+int sentai_relief_set_max_yaw_change(float rad) {
+    if (g == nullptr || g->magic != MAGIC || !(rad >= 0.0f && rad < 4.0f)) return SENTAI_RELIEF_E_ARG;
+    g->max_dyaw = rad;
+    return SENTAI_RELIEF_OK;
+}
+
+void sentai_relief_fwd_view(float f0, float f1, float* ku, float* kv, float* u_off_px) {
+    const float k = (f1 - f0) * 0.5f * 160.0f / 159.5f;
+    if (ku) *ku = k;
+    if (kv) *kv = 0.75f * k;                       // square ground pixels
+    if (u_off_px) *u_off_px = f1 * 160.0f / k - 159.5f;
+}
+
+void sentai_relief_rectify_fwd(const uint8_t* src320, float roll, float pitch, const float* m, float f0, float f1, uint8_t* dst160) {
+    if (src320 == nullptr || m == nullptr || dst160 == nullptr) return;
+    float ku, kv, uo;
+    sentai_relief_fwd_view(f0, f1, &ku, &kv, &uo);
+    const float ro = roll * m[7], pi = pitch * m[7];
+    const float cr = cosf(ro), sr = sinf(ro), cp = cosf(pi), sp = sinf(pi);
+    const float cyc = cosf(m[6]), syc = sinf(m[6]), ct = cosf(m[4]), st = sinf(m[4]), crc = cosf(m[5]), src = sinf(m[5]);
+    const float isx = 1.0f / m[0], isy = 1.0f / m[1];
+    for (int V = 0; V < H; ++V) {
+        const float r1 = -kv * ((static_cast<float>(V) + 0.5f) * 2.0f - 0.5f - 119.5f) / 120.0f;
+        for (int U = 0; U < W; ++U) {
+            const float f1l = -ku * ((static_cast<float>(U) + 0.5f) * 2.0f - 0.5f - uo - 159.5f) / 160.0f;
+            // level ray (forward f1l, right r1, down 1) -> body -> camera (mount yaw, tilt, roll about the axis)
+            const float f = cp * f1l - sp, mm = sp * f1l + cp, r = cr * r1 + sr * mm, d = -sr * r1 + cr * mm;
+            const float fa = cyc * f + syc * r, ra = -syc * f + cyc * r;
+            float rz = ct * fa + st * d;
+            const float ry1 = -st * fa + ct * d;
+            if (rz < 0.05f) rz = 0.05f;
+            const float rx = (crc * ra + src * ry1) / rz, ry = (-src * ra + crc * ry1) / rz;
+            float x = (-ry * isy + m[2]) * 160.0f + 159.5f, y = (rx * isx + m[3]) * 120.0f + 119.5f;
+            if (x < 0.0f) x = 0.0f; else if (x > 318.999f) x = 318.999f;       // outside the camera: repeat the border
+            if (y < 0.0f) y = 0.0f; else if (y > 238.999f) y = 238.999f;
+            const int xi = static_cast<int>(x), yi = static_cast<int>(y);
+            const int ax = static_cast<int>((x - static_cast<float>(xi)) * 256.0f), ay = static_cast<int>((y - static_cast<float>(yi)) * 256.0f);
+            const uint8_t* p = src320 + yi * 320 + xi;
+            const int top = p[0] * (256 - ax) + p[1] * ax, bot = p[320] * (256 - ax) + p[321] * ax;
+            dst160[V * W + U] = static_cast<uint8_t>((top * (256 - ay) + bot * ay + 32768) >> 16);
+        }
+    }
 }
 
 int sentai_relief_set_camera(float ku, float kv, float u_off_px, float v_off_px) {
@@ -756,9 +821,9 @@ int sentai_relief_push(const uint8_t* img160, const sentai_relief_pose_t* pose) 
 }
 
 int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) {
-    if (g == nullptr || g->magic != MAGIC || h_m == nullptr || gi < 0 || gi >= GRID || gj < 0 || gj >= GRID || pct < 1 || pct > 100)
+    if (gm == nullptr || gm->magic != MAGIC || h_m == nullptr || gi < 0 || gi >= GRID || gj < 0 || gj >= GRID || pct < 1 || pct > 100)
         return SENTAI_RELIEF_E_ARG;
-    const uint8_t* cell = g->hist[gi][gj];
+    const uint8_t* cell = gm->hist[gi][gj];
     int tot = 0;
     for (int i = 0; i < BINS; ++i) tot += cell[i];
     if (tot < min_count || tot == 0) return 0;
@@ -772,24 +837,24 @@ int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) {
     return 1;
 }
 
-const uint8_t* sentai_relief_hist(void) { return (g != nullptr && g->magic == MAGIC) ? &g->hist[0][0][0] : nullptr; }
+const uint8_t* sentai_relief_hist(void) { return (gm != nullptr && gm->magic == MAGIC) ? &gm->hist[0][0][0] : nullptr; }
 int sentai_relief_pop_dirty_chunk(uint32_t now_ms, uint32_t min_gap_ms, int* chunk_out, int16_t* bx_dm, int16_t* by_dm,
                                   sentai_relief_box_t* out, int max_out) {
-    if (g == nullptr || g->magic != MAGIC || chunk_out == nullptr || bx_dm == nullptr || by_dm == nullptr || out == nullptr || max_out < 1) {
+    if (gm == nullptr || gm->magic != MAGIC || chunk_out == nullptr || bx_dm == nullptr || by_dm == nullptr || out == nullptr || max_out < 1) {
         return SENTAI_RELIEF_E_ARG;
     }
     const int per_side = GRID / SENTAI_RELIEF_CHUNK;
     for (int n = 0; n < SENTAI_RELIEF_CHUNKS; ++n) {   // round robin from the chunk after the last one sent
-        const int c = static_cast<int>((g->chunk_cursor + 1u + static_cast<uint32_t>(n)) % SENTAI_RELIEF_CHUNKS);
-        if (!g->chunk_dirty[c]) continue;
-        if (g->chunk_sent_ms[c] != 0u && (now_ms - g->chunk_sent_ms[c]) < min_gap_ms) continue;
-        g->chunk_dirty[c] = 0;
-        g->chunk_sent_ms[c] = now_ms != 0u ? now_ms : 1u;
-        g->chunk_cursor = static_cast<uint32_t>(c);
+        const int c = static_cast<int>((gm->chunk_cursor + 1u + static_cast<uint32_t>(n)) % SENTAI_RELIEF_CHUNKS);
+        if (!gm->chunk_dirty[c]) continue;
+        if (gm->chunk_sent_ms[c] != 0u && (now_ms - gm->chunk_sent_ms[c]) < min_gap_ms) continue;
+        gm->chunk_dirty[c] = 0;
+        gm->chunk_sent_ms[c] = now_ms != 0u ? now_ms : 1u;
+        gm->chunk_cursor = static_cast<uint32_t>(c);
         const int ci0 = (c / per_side) * SENTAI_RELIEF_CHUNK, cj0 = (c % per_side) * SENTAI_RELIEF_CHUNK;
         const float cell_dm = SENTAI_RELIEF_CELL_M * 10.0f;
-        const int16_t ox = static_cast<int16_t>(lrintf(g->n0 * 10.0f + static_cast<float>(ci0) * cell_dm));
-        const int16_t oy = static_cast<int16_t>(lrintf(g->e0 * 10.0f + static_cast<float>(cj0) * cell_dm));
+        const int16_t ox = static_cast<int16_t>(lrintf(gm->n0 * 10.0f + static_cast<float>(ci0) * cell_dm));
+        const int16_t oy = static_cast<int16_t>(lrintf(gm->e0 * 10.0f + static_cast<float>(cj0) * cell_dm));
         int nb = 0;
         for (int i = 0; i < SENTAI_RELIEF_CHUNK; ++i) {
             int run_cls = -1, run_dz = 0, run_j0 = 0;      // current run along east: class, height, first cell

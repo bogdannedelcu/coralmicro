@@ -169,6 +169,23 @@ def main():
                 log.append((time.time(), "pre_land", ok))
                 if not ok: show("  [land] landing point NOT reached; landing refused there, see position above")
                 land_checked(px4, show); landed.set(); return
+            if MODE == "facade":                                               # EXP-s289: forward camera at the facades, path checked on the plaza scan
+                sys.path.insert(0, os.path.join(HERE, "..", "s289_relief_port")); import facade_path
+                st = CD.RS.get_state()["telem"]; x0, y0, yaw0 = st["x"], st["y"], math.radians(st["yaw_deg"])
+                if math.hypot(x0 + 0.41, y0 + 0.03) > 0.6: raise RuntimeError("not on the pad the path was checked for: (%.2f, %.2f)" % (x0, y0))
+                pts, start_alt = facade_path.facade_points(x0, y0, yaw0, show)     # raises when no variant is clear: nothing armed yet
+                for attempt in range(3):                                       # the take-off command travels over the radio and can be lost
+                    px4.fly_to(x0, y0, start_alt, yaw_deg=st["yaw_deg"], hold_s=0.4)        # automatic vertical take-off only
+                    if CD.RS.get_state()["telem"]["alt_rel"] > 3.0: break
+                    show("  [takeoff] attempt %d: still on the ground (alt %.1f m)" % (attempt + 1, CD.RS.get_state()["telem"]["alt_rel"])); time.sleep(12.0)
+                else:
+                    raise RuntimeError("take-off did not happen: path not flown")
+                log.append((time.time(), "takeoff_done"))
+                CH.fly_path(px4, pts, stop_evt, log, yaw0=yaw0)
+                ok = goto_checked(px4, x0, y0, facade_path.HOME_ALT, pts[-1][3], show, tol=0.4) and goto_checked(px4, x0, y0, 5.0, pts[-1][3], show, tol=0.25)   # back over the pad high, then straight down
+                log.append((time.time(), "pre_land", ok))
+                if not ok: show("  [land] landing point NOT reached; landing refused there, see position above")
+                land_checked(px4, show); landed.set(); return
             px4.fly_to(-2.0, -5.0, 10.0, yaw_deg=0.0, hold_s=0.4)
             log.append((time.time(), "takeoff_done"))
             px4.fly_to(-3.0, -6.0, ALT, yaw_deg=0.0, hold_s=0.8)
@@ -196,7 +213,8 @@ def main():
                 out = os.path.join(HERE, "sd_%s" % TAG)
                 D = HR.parse(HR.download(r, out, show)); HR.report(D, show)
                 np.savez_compressed(os.path.join(HERE, "sd_%s_index.npz" % TAG), **{k: v for k, v in D.items() if k != "img"})
-                if len(D["cam"]) > 100: r.run(HR.CLEAN, wait=300.0)      # card cleaned only when the download worked
+                if getattr(HR.download, "complete", False): r.run(HR.CLEAN, wait=300.0)   # card cleaned only when EVERY file arrived (flight f1 lost its files otherwise)
+                else: show("  download incomplete: the card is NOT cleaned; fetch it with recover_sd.py")
             finally:
                 try: r.reset_board()
                 finally: r.close()

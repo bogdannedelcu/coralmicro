@@ -1,0 +1,54 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1966 (2026-12-06 20:33:12) board 58eb
+  [58eb pose stream] ['RATES (1, 57.0, 57.0, 11.0, 10, 10, 59, 5701632) (30488, 8, 1197971)']
+  [58eb pose] (1, -0.4002458, 0.02333036, -4.054142, -0.002460826, -0.002402233, -0.0002173844, 0.0002271662, 0.0007310803, 2.969851, -0.029, 94.096, -0.005342007)
+  ['REC_START 0']
+  [path] start 10 m, climb lap -1, turn to north-east -1, descent lap -1 (+ = right): worst margin +0.1 m (climb_2 at (-1.2, 0.3) alt 10.0: 2.6 m over what stands within 1.5 m, tall structure 18.3 m away)
+  [PX4] Arming & taking off to 10.0m...
+  t= 15 s ['REC_STATS (1, 198, 10, 15, 0, 459, 1350)'] | x=-0.4 y=0.0 alt=13.5 yaw=170 AUTO.TAKEOFF
+  [PX4] Moving to (-0.4, 0.0, alt=10.0m, yaw=170 deg)...
+  [SETTLED] pos=(-0.39,0.04) alt=10.16m yaw=170.2deg R=0.0 P=0.2
+  [path] OFFBOARD engaged
+  t= 30 s ['REC_STATS (1, 418, 16, 33, 0, 463, 1350)'] | x=-0.4 y=0.1 alt=6.3 yaw=170 OFFBOARD
+  t= 45 s ['REC_STATS (1, 637, 22, 52, 0, 471, 1350)'] | x=-0.7 y=0.1 alt=9.7 yaw=155 OFFBOARD
+  t= 60 s ['REC_STATS (1, 856, 28, 71, 0, 465, 1350)'] | x=-2.2 y=3.5 alt=9.7 yaw=51 OFFBOARD
+  t= 75 s ['REC_STATS (1, 1076, 34, 89, 0, 462, 1350)'] | x=1.7 y=4.3 alt=9.7 yaw=307 OFFBOARD
+  t= 90 s ['REC_STATS (1, 1296, 40, 107, 0, 461, 1350)'] | x=1.3 y=0.3 alt=9.7 yaw=202 OFFBOARD
+  t=105 s ['REC_STATS (1, 1518, 45, 125, 0, 461, 1350)'] | x=-2.2 y=0.9 alt=10.0 yaw=126 OFFBOARD
+  t=120 s ['REC_STATS (1, 1727, 62, 143, 0, 465, 1350)'] | x=-3.4 y=5.5 alt=10.6 yaw=60 OFFBOARD
+  t=136 s ['REC_STATS (1, 1945, 70, 161, 0, 465, 1350)'] | x=-0.6 y=9.2 alt=10.7 yaw=50 OFFBOARD
+  t=151 s ['REC_STATS (1, 2167, 73, 179, 0, 463, 1350)'] | x=1.7 y=11.8 alt=10.7 yaw=50 OFFBOARD
+  [snap 0 ] GT [1.7, 11.96, -10.68]
+  t=166 s ['REC_STATS (1, 2384, 82, 197, 0, 463, 1350)'] | x=2.5 y=15.3 alt=10.7 yaw=109 OFFBOARD
+  [snap 1 ] GT [2.34, 15.9, -10.72]
+  t=181 s ['REC_STATS (1, 2604, 88, 217, 0, 463, 1350)'] | x=1.0 y=17.6 alt=10.7 yaw=148 OFFBOARD
+  t=196 s ['REC_STATS (1, 2822, 96, 235, 0, 463, 1350)'] | x=-3.5 y=18.5 alt=10.7 yaw=180 OFFBOARD
+  t=211 s ['REC_STATS (1, 3041, 104, 253, 0, 464, 1350)'] | x=-7.3 y=17.1 alt=10.7 yaw=235 OFFBOARD
+  t=226 s ['REC_STATS (1, 3263, 108, 271, 0, 464, 1350)'] | x=-8.3 y=12.7 alt=10.7 yaw=270 OFFBOARD
+  t=241 s ['REC_STATS (1, 3485, 112, 289, 0, 462, 1350)'] | x=-8.4 y=8.0 alt=10.7 yaw=270 OFFBOARD
+  t=256 s ['REC_STATS (1, 3698, 124, 307, 0, 464, 1350)'] | x=-8.4 y=3.7 alt=10.7 yaw=270 OFFBOARD
+  [snap 2 ] GT [-8.3, 0.42, -10.68]
+  t=271 s ['REC_STATS (1, 3916, 132, 325, 0, 464, 1350)'] | x=-8.4 y=0.5 alt=10.7 yaw=270 OFFBOARD
+  t=286 s ['REC_STATS (1, 4130, 144, 343, 0, 465, 1350)'] | x=-7.5 y=-2.1 alt=10.7 yaw=310 OFFBOARD
+  [snap 3 ] GT [-7.32, -2.16, -10.67]
+  t=301 s ['REC_STATS (1, 4346, 154, 361, 0, 466, 1350)'] | x=-4.1 y=-3.6 alt=10.7 yaw=350 OFFBOARD
+  t=316 s ['REC_STATS (1, 4569, 157, 379, 0, 465, 1350)'] | x=-0.1 y=-4.3 alt=10.7 yaw=350 OFFBOARD
+  [snap 4 ] GT [-0.07, -4.35, -10.72]
+  t=331 s ['REC_STATS (1, 4788, 164, 398, 0, 466, 1350)'] | x=3.0 y=-2.9 alt=10.7 yaw=64 OFFBOARD
+  [snap 5 ] GT [3.36, -1.85, -10.68]
+  t=346 s ['REC_STATS (1, 5004, 174, 416, 0, 466, 1350)'] | x=3.3 y=-0.5 alt=10.7 yaw=118 OFFBOARD
+  t=361 s ['REC_STATS (1, 5221, 183, 434, 0, 467, 1350)'] | x=-0.5 y=1.8 alt=10.7 yaw=170 OFFBOARD
+  [snap 6 ] GT [-1.08, 1.91, -10.69]
+  t=376 s ['REC_STATS (1, 5441, 188, 453, 0, 466, 1350)'] | x=-0.6 y=0.7 alt=10.0 yaw=170 OFFBOARD
+  [goto] reached (-0.45, 0.21) alt 10.00
+  [goto] reached (-0.39, 0.07) alt 5.44
+  t=391 s ['REC_STATS (1, 5656, 199, 471, 0, 467, 1350)'] | x=-0.4 y=0.1 alt=-0.0 yaw=170 AUTO.LAND
+  [land] PX4 height 0.0 m, at rest 20 polls: forced disarm
+  [land] armed=False PX4 height -0.00 m at (-0.39, 0.08)
+  t=396 s ['REC_STATS (1, 5725, 199, 477, 0, 466, 1350)'] | x=-0.4 y=0.1 alt=-0.0 yaw=170 AUTO.LAND
+  ['REC_STOP 0 (0, 5727, 199, 478, 0, 466, 1350)']
+  downloaded 478 of 478 files, 440.4 MB in 63.2 s
+  cam 0: 2863 records in 395.4 s = 7.24 per s | interval median 133 ms, max 664 ms | missing (dropped) records 100 | pose age median 10 ms, max 28 ms | pose valid 100 %
+  cam 1: 2864 records in 395.4 s = 7.24 per s | interval median 133 ms, max 666 ms | missing (dropped) records 99 | pose age median 10 ms, max 28 ms | pose valid 100 %
+DONE sd_f1

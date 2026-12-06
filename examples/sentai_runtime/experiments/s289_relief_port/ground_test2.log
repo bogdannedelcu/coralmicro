@@ -1,0 +1,17 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1968 (2026-12-06 21:35:32) board 58eb
+heap before: ['RLF -1']
+start (3 + 16*3): ['RLF 0']
+t= 5 cam0 ['RLF (1, 24, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)']
+     cam1 ['RLF (24, 0, 1, 0, 0, 0, 9770, 0, 0, 0)']
+t=10 cam0 ['RLF (1, 62, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)']
+     cam1 ['RLF (62, 0, 1, 0, 0, 0, 12084, 0, 0, 0)']
+t=15 cam0 ['RLF (1, 100, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)']
+     cam1 ['RLF (101, 0, 1, 0, 0, 0, 13575, 0, 0, 0)']
+t=20 cam0 ['RLF (1, 139, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)']
+     cam1 ['RLF (139, 0, 1, 0, 0, 0, 14956, 0, 0, 0)']
+cpu: ["RLF [('mp_repl', 0), ('sentai_relief', 4), ('IDLE', 64), ('ctrlc', 0), ('link_tx', 0), ('tcpip_thread', 0), ('link_rx', 0), ('health_led', 0), ('det_prep', 10), ('flow_pub', 16), ('DHCP thread', 0), ('hw_wdog', 0), ('nav', 0), ('ipc_rx_task', 0), ('pmic_task', 0), ('m4_console_task', 0), ('btn_usb', 0), ('edgetpu_dfu_task', 0), ('cdc_ncm_task', 0), ('edgetpu_task', 0), ('app_main', 0), ('cam_tune', 0), ('m7_console_task_rx', 0), ('camera_task', 0), ('usb_device_task', 0), ('m7_console_task_tx', 0), ('Tmr Svc', 0), ('UsbHostTask', 0), ('ipc_tx_task', 0)]"]
+heap during: ['RLF -1']
+stop: ['RLF 0']
+DONE, board reset to its mission script, USB closed

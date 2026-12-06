@@ -1,0 +1,28 @@
+== r4
+  grid2_r4_cam0_q85          cells  632 (26 %) | AUC 0.849 | 75/70/55 % | >= 0.4 m: found 72 %, false 13.0 % (away from obstacles  3.5 %) | >= 0.8 m: found 63 %, false  6.5 % (away  | plaza scan:  638 cells | found 65 % | free flagged 12.8 %
+  grid2_r4_cam1_q85          cells  410 (17 %) | AUC 0.832 | 74/66/50 % | >= 0.4 m: found 67 %, false 11.8 % (away from obstacles  4.8 %) | >= 0.8 m: found 48 %, false  3.5 % (away  | plaza scan:  443 cells | found 56 % | free flagged 10.9 %
+cam 0: frames 2779 keyframes 454 | pairs 3726 used of 5834 (lk 1358, plane 657, scale 93) | points 20653 | 3.15 ms per keyframe
+cam 1: frames 2779 keyframes 145 | pairs 1794 used of 5844 (lk 136, plane 161, scale 276) | points 8631 | 1.11 ms per keyframe
+forward view resampling 0.28 ms per frame | errors 0
+  grid2_r4_both_q85          cells  829 (34 %) | AUC 0.861 | 78/71/56 % | >= 0.4 m: found 73 %, false 12.2 % (away from obstacles  4.3 %) | >= 0.8 m: found 61 %, false  5.3 % (away  | plaza scan:  864 cells | found 62 % | free flagged 11.6 %
+== s2
+  grid2_s2_cam0_q85          cells  490 (17 %) | AUC 0.887 | 78/78/59 % | >= 0.4 m: found 72 %, false  7.4 % (away from obstacles  2.5 %) | >= 0.8 m: found 52 %, false  2.8 % (away  | plaza scan:  491 cells | found 68 % | free flagged  8.9 %
+  grid2_s2_cam1_q85          cells  452 (15 %) | AUC 0.799 | 69/50/39 % | >= 0.4 m: found 59 %, false 11.1 % (away from obstacles  0.0 %) | >= 0.8 m: found 39 %, false  4.3 % (away  | plaza scan:  474 cells | found 54 % | free flagged 10.8 %
+cam 0: frames 3913 keyframes 558 | pairs 4846 used of 6437 (lk 1320, plane 244, scale 27) | points 30601 | 3.25 ms per keyframe
+cam 1: frames 3913 keyframes 488 | pairs 3703 used of 6444 (lk 920, plane 528, scale 46) | points 35089 | 2.00 ms per keyframe
+forward view resampling 0.27 ms per frame | errors 0
+  grid2_s2_both_q85          cells  620 (21 %) | AUC 0.888 | 78/69/57 % | >= 0.4 m: found 69 %, false  8.1 % (away from obstacles  2.0 %) | >= 0.8 m: found 47 %, false  2.0 % (away  | plaza scan:  643 cells | found 61 % | free flagged  9.0 %
+== s3
+  grid2_s3_cam0_q85          cells  528 (18 %) | AUC 0.886 | 81/81/69 % | >= 0.4 m: found 73 %, false  6.4 % (away from obstacles  2.3 %) | >= 0.8 m: found 56 %, false  2.5 % (away  | plaza scan:  529 cells | found 74 % | free flagged  6.4 %
+  grid2_s3_cam1_q85          cells  579 (20 %) | AUC 0.870 | 78/66/46 % | >= 0.4 m: found 72 %, false 10.5 % (away from obstacles  1.1 %) | >= 0.8 m: found 46 %, false  4.4 % (away  | plaza scan:  608 cells | found 63 % | free flagged 11.3 %
+cam 0: frames 4619 keyframes 628 | pairs 5114 used of 6790 (lk 1510, plane 122, scale 44) | points 26103 | 2.50 ms per keyframe
+cam 1: frames 4619 keyframes 566 | pairs 4682 used of 6789 (lk 410, plane 309, scale 96) | points 36319 | 1.95 ms per keyframe
+forward view resampling 0.28 ms per frame | errors 0
+  grid2_s3_both_q85          cells  677 (23 %) | AUC 0.906 | 82/76/59 % | >= 0.4 m: found 76 %, false  7.1 % (away from obstacles  1.2 %) | >= 0.8 m: found 52 %, false  3.7 % (away  | plaza scan:  706 cells | found 67 % | free flagged  8.2 %
+== s4
+  grid2_s4_cam0_q85          cells  673 (30 %) | AUC 0.865 | 81/67/46 % | >= 0.4 m: found 76 %, false 14.3 % (away from obstacles  3.2 %) | >= 0.8 m: found 60 %, false  7.3 % (away  | plaza scan:  677 cells | found 71 % | free flagged 13.6 %
+  grid2_s4_cam1_q85          cells  370 (16 %) | AUC 0.805 | 67/59/46 % | >= 0.4 m: found 59 %, false  8.8 % (away from obstacles  2.0 %) | >= 0.8 m: found 44 %, false  2.7 % (away  | plaza scan:  447 cells | found 53 % | free flagged  7.3 %
+cam 0: frames 2951 keyframes 530 | pairs 4267 used of 5846 (lk 966, plane 563, scale 50) | points 26349 | 4.07 ms per keyframe
+cam 1: frames 2951 keyframes 113 | pairs 1515 used of 5837 (lk 65, plane 196, scale 93) | points 6379 | 1.31 ms per keyframe
+forward view resampling 0.26 ms per frame | errors 0
+  grid2_s4_both_q85          cells  826 (37 %) | AUC 0.843 | 77/66/54 % | >= 0.4 m: found 72 %, false 11.5 % (away from obstacles  2.3 %) | >= 0.8 m: found 57 %, false  5.7 % (away  | plaza scan:  906 cells | found 67 % | free flagged  9.5 %

@@ -137,3 +137,36 @@ route is kept for the ground ahead. For buildings: cam 1 sees only 74-12 deg bel
 recorded flight has facades in view. Two-ray intersection with PX4 poses reaches 20-40 m but heights drift
 down with range (about 1.5 deg pitch bias) and no tall point is found beyond 20 m. Needed: a recorded flight
 8-15 m from the facades. Accepting tall points in the solver (gain up to 3) changed no score.
+
+## Two cameras through the firmware solver; facade flight f1 (2026-12-06, build 1968)
+
+Solver: second context for the forward camera (`sentai_relief_add_camera`, `_select`, `_set_max_yaw_change`,
+`_fwd_view`, `_rectify_fwd`), one map. Host harness `relief_host2.cc` / `relief_run2.py` (log `run2.log`),
+forward view 0.36-1.30 heights ahead, |yaw change| <= 0.21 rad, s4 camera model, 85th percentile:
+
+| Flight | cam 0: cells, AUC | both: cells, AUC |
+|---|---|---|
+| r4 | 632, 0.849 | 829, 0.861 |
+| s2 | 490, 0.887 | 620, 0.888 |
+| s3 | 528, 0.886 | 677, 0.906 |
+| s4 | 673, 0.865 | 826, 0.843 |
+| f1 (10.7 m, facade path) | 1109, 0.740 | 1623, 0.754 |
+
+Board task (`sentai_relief_task.cc`): start argument `d0 + 16 * d1`, raw cam-1 frames in a queue of 4, the
+solver task resamples and pushes them; `gray_snap(1, 1, 9)` returns 10 forward-camera counters. Ground test
+`ground_test2.py` (log `ground_test2.log`): start code 0 (memory fits), no drops in 20 s, resampling 10-15 ms
+per frame (wall), IDLE 64 %. Not flown yet.
+
+Facade flight f1 (`facade_path.py`, `capture_sd.py f1 5.0 3 facade`, data `s287.../sd_f1`, 2864 frames per
+camera, 7 truth snapshots): 11 m, legs towards the east and north blocks, closest 10-12 m. The path is
+checked against `truth_plaza.npz` for the pad position and heading (opening turns chosen by clearance, PX4
+yaw bias included, refuses when nothing is clear). Finding: at 10-12 m from a facade the forward camera
+still shows mostly ground; kiosks and the base of the buildings fill only the far 10-15 % of the frame
+(visible facade height = altitude - distance * tan 12 deg). Mapping the ground from 10.7 m scores lower
+(0.74-0.75) than from 5-8 m.
+
+Incidents: the first attempt stayed on the ground (take-off command lost on the radio; the mode now checks
+and repeats it). The second flight's recording was lost: the USB network link of the board died after 59 of
+496 files and the recovery script emptied the card (`HR.board_prep`). `hirec.download` now stops at the
+first dead file and re-raises the link; the card is cleaned only after a complete download; `recover_sd.py`
+fetches a recording without touching the card. The USB network drop itself is not explained.

@@ -64,6 +64,23 @@ volatile uint32_t s_active = 0;
 volatile uint32_t s_put = 0, s_get = 0;            // frames written by the producer / taken by the task
 volatile uint32_t s_solving = 0;                   // 1 while the task is inside the solver (for stop)
 
+// Forward camera (EXP-s289): raw 320x240 frames wait in their own queue; the task resamples each into the
+// nadir view of the ground ahead and pushes it into the second solver context (same map).
+constexpr uint32_t kQueue1 = 4;                    // frames (4 x 76.8 kB)
+constexpr size_t kFrame1 = 320u * 240u;
+constexpr float kFwdNear = 0.36f, kFwdFar = 1.30f; // ground covered by the forward view, in heights ahead
+constexpr float kFwdMaxYaw = 0.21f;                // frame pairs that differ more in yaw are not used (rad)
+// Forward-camera model: AgentNeon's self-calibration on flight s4 (cam1_fullmodel_s4.json) without the
+// radial term: sx, sy, cx, cy, tilt, roll about the axis, mount yaw (rad), attitude gain.
+const float kFwdModel[8] = {0.458758f, 0.598717f, 0.111081f, 0.013381f, 0.701651f, 0.050899f, -0.125029f, 1.048496f};
+void* s_arena1 = nullptr;
+uint8_t* s_in1 = nullptr;                          // kQueue1 raw frames, from the heap
+uint8_t* s_rect = nullptr;                         // one resampled frame
+sentai_relief_pose_t s_in1_pose[kQueue1];
+volatile uint32_t s_put1 = 0, s_get1 = 0;
+uint32_t s_frame_no1 = 0, s_div1 = 0;              // s_div1 = 0: forward camera off
+volatile uint32_t s_pushed1 = 0, s_drops1 = 0, s_no_pose1 = 0, s_solves1 = 0, s_solve_us_sum1 = 0, s_cpu_us_sum1 = 0, s_rect_us_sum = 0;
+
 pose_rec_t s_hist[kPoseHist];
 uint32_t s_hist_n = 0;                             // poses written (PrepTask only)
 uint32_t s_frame_no = 0, s_div = 3;
@@ -106,15 +123,51 @@ void process_one(uint32_t slot) {
     s_pushed = s_pushed + 1u;
 }
 
+// One forward-camera frame: resample, push into context 1, back to context 0 (which the readers expect).
+void process_fwd(uint32_t slot) {
+    if (sentai_relief_select(1) != SENTAI_RELIEF_OK) { s_errors = s_errors + 1u; return; }
+    sentai_relief_stats_t before, after;
+    memset(&before, 0, sizeof(before));
+    memset(&after, 0, sizeof(after));
+    (void)sentai_relief_get_stats(&before);
+    const uint32_t c0 = own_cpu_us();
+    const uint64_t t0 = coralmicro::TimerMicros();
+    sentai_relief_pose_t pose = s_in1_pose[slot];
+    sentai_relief_rectify_fwd(s_in1 + slot * kFrame1, pose.roll, pose.pitch, kFwdModel, kFwdNear, kFwdFar, s_rect);
+    s_rect_us_sum = s_rect_us_sum + static_cast<uint32_t>(coralmicro::TimerMicros() - t0);
+    pose.roll = 0.0f; pose.pitch = 0.0f;             // taken out by the resampling
+    const int rc = sentai_relief_push(s_rect, &pose);
+    const uint32_t us = static_cast<uint32_t>(coralmicro::TimerMicros() - t0);
+    (void)sentai_relief_get_stats(&after);
+    if (rc < 0) {
+        s_errors = s_errors + 1u;
+    } else if (after.pairs_tried != before.pairs_tried) {
+        s_solves1 = s_solves1 + 1u;
+        s_solve_us_sum1 = s_solve_us_sum1 + us;
+        s_cpu_us_sum1 = s_cpu_us_sum1 + (own_cpu_us() - c0);
+    }
+    s_pushed1 = s_pushed1 + 1u;
+    (void)sentai_relief_select(0);
+}
+
 void relief_task(void*) {
     for (;;) {
         (void)xSemaphoreTake(s_sem, pdMS_TO_TICKS(1000));
-        for (uint32_t n = 0; n < kQueue; ++n) {      // at most one queue length per wake-up
+        for (uint32_t n = 0; n < kQueue; ++n) {      // at most one queue length per wake-up, cameras in turn
             const uint32_t get = __atomic_load_n(&s_get, __ATOMIC_ACQUIRE);
-            if (get == __atomic_load_n(&s_put, __ATOMIC_ACQUIRE)) break;
+            const uint32_t get1 = __atomic_load_n(&s_get1, __ATOMIC_ACQUIRE);
+            const bool have0 = get != __atomic_load_n(&s_put, __ATOMIC_ACQUIRE);
+            const bool have1 = get1 != __atomic_load_n(&s_put1, __ATOMIC_ACQUIRE);
+            if (!have0 && !have1) break;
             __atomic_store_n(&s_solving, 1u, __ATOMIC_RELEASE);
-            process_one(get % kQueue);
-            __atomic_store_n(&s_get, get + 1u, __ATOMIC_RELEASE);
+            if (have0) {
+                process_one(get % kQueue);
+                __atomic_store_n(&s_get, get + 1u, __ATOMIC_RELEASE);
+            }
+            if (have1) {
+                process_fwd(get1 % kQueue1);
+                __atomic_store_n(&s_get1, get1 + 1u, __ATOMIC_RELEASE);
+            }
             __atomic_store_n(&s_solving, 0u, __ATOMIC_RELEASE);
         }
     }
@@ -153,9 +206,11 @@ bool pose_at_lag(uint32_t now_ms, sentai_relief_pose_t* out) {
 
 extern "C" {
 
-// Start (or restart the map): every `div`-th frame of camera 0 goes to the solver.  The grid is centred on
-// the current PX4 position.
-int sentai_relief_task_start(int div) {
+// Start (or restart the map).  div = d0 + 16 * d1: every d0-th frame of camera 0 goes to the solver, and
+// every d1-th frame of the forward camera (d1 = 0: forward camera off).  The grid is centred on the current
+// PX4 position.  Returns 0, -2 (no task), -4 (no memory), -5 / -6 (solver refused the set-up).
+int sentai_relief_task_start(int div_arg) {
+    const int div = div_arg & 15, div1 = (div_arg >> 4) & 15;
     if (__atomic_load_n(&s_active, __ATOMIC_ACQUIRE) != 0u) return 0;
     if (!s_sem) s_sem = xSemaphoreCreateBinaryStatic(&s_sem_buf);
     if (!s_task && s_sem) {
@@ -167,6 +222,12 @@ int sentai_relief_task_start(int div) {
     if (!s_arena) s_arena = malloc(sentai_relief_arena_bytes());
     if (!s_in) s_in = static_cast<uint8_t*>(malloc(kQueue * kFrame));
     if (!s_arena || !s_in) return -4;
+    if (div1 > 0) {                                  // forward camera: second context, raw queue, one resampled frame
+        if (!s_arena1) s_arena1 = malloc(sentai_relief_arena_bytes());
+        if (!s_in1) s_in1 = static_cast<uint8_t*>(malloc(kQueue1 * kFrame1));
+        if (!s_rect) s_rect = static_cast<uint8_t*>(malloc(kFrame));
+        if (!s_arena1 || !s_in1 || !s_rect) return -4;
+    }
     sentai_link_pose_t p;
     memset(&p, 0, sizeof(p));
     const bool have = sentai_link_get_pose(&p) == 1 && p.have_lpos;
@@ -177,6 +238,17 @@ int sentai_relief_task_start(int div) {
     s_n0 = snap(have ? p.x : 0.0f) - half; s_e0 = snap(have ? p.y : 0.0f) - half;
     if (sentai_relief_init(s_arena, sentai_relief_arena_bytes(), s_n0, s_e0) != SENTAI_RELIEF_OK) return -5;
     sentai_relief_set_clock(clock_us);
+    if (div1 > 0) {
+        float ku = 0.0f, kv = 0.0f, uo = 0.0f;
+        sentai_relief_fwd_view(kFwdNear, kFwdFar, &ku, &kv, &uo);
+        if (sentai_relief_add_camera(s_arena1, sentai_relief_arena_bytes()) != SENTAI_RELIEF_OK || sentai_relief_select(1) != SENTAI_RELIEF_OK ||
+            sentai_relief_set_camera(ku, kv, uo, 0.0f) != SENTAI_RELIEF_OK || sentai_relief_set_max_yaw_change(kFwdMaxYaw) != SENTAI_RELIEF_OK ||
+            sentai_relief_select(0) != SENTAI_RELIEF_OK) return -6;
+    }
+    s_div1 = static_cast<uint32_t>(div1); s_frame_no1 = 0;
+    s_pushed1 = 0; s_drops1 = 0; s_no_pose1 = 0; s_solves1 = 0; s_solve_us_sum1 = 0; s_cpu_us_sum1 = 0; s_rect_us_sum = 0;
+    __atomic_store_n(&s_put1, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_get1, 0u, __ATOMIC_RELEASE);
     s_div = (div < 1) ? 1u : static_cast<uint32_t>(div);
     s_frame_no = 0; s_hist_n = 0;
     s_pushed = 0; s_drops = 0; s_no_pose = 0; s_errors = 0;
@@ -204,9 +276,23 @@ int sentai_relief_task_stop(void) {
 // Called by PrepTask for every 320x240 luma frame it produced.  Never blocks.
 void sentai_relief_offer(int cam, uint32_t seq, const uint8_t* luma) {
     (void)seq;
-    if (cam != 0 || !luma) return;
+    if ((cam != 0 && cam != 1) || !luma) return;
     if (__atomic_load_n(&s_active, __ATOMIC_ACQUIRE) == 0u) return;
     const uint32_t now_ms = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    if (cam == 1) {                                  // forward camera: raw frame into its queue (pose history is fed by camera 0)
+        if (s_div1 == 0u) return;
+        const uint32_t fn1 = s_frame_no1++;
+        if ((fn1 % s_div1) != 0u) return;
+        const uint32_t put1 = __atomic_load_n(&s_put1, __ATOMIC_ACQUIRE);
+        if (put1 - __atomic_load_n(&s_get1, __ATOMIC_ACQUIRE) >= kQueue1) { s_drops1 = s_drops1 + 1u; return; }
+        sentai_relief_pose_t pose1;
+        if (!pose_at_lag(now_ms, &pose1)) { s_no_pose1 = s_no_pose1 + 1u; return; }
+        memcpy(s_in1 + (put1 % kQueue1) * kFrame1, luma, kFrame1);
+        s_in1_pose[put1 % kQueue1] = pose1;
+        __atomic_store_n(&s_put1, put1 + 1u, __ATOMIC_RELEASE);
+        (void)xSemaphoreGive(s_sem);
+        return;
+    }
     sentai_link_pose_t p;
     memset(&p, 0, sizeof(p));
     if (sentai_link_get_pose(&p) == 1 && p.have_lpos && p.have_att && (now_ms - p.t_ms) <= kPoseMaxAgeMs) {
@@ -252,6 +338,22 @@ void sentai_relief_task_stats(uint32_t* out20) {
     out16[10] = st.keyframes; out16[11] = st.pairs_used; out16[12] = st.pairs_tried; out16[13] = st.points;                        // (the largest queue fill is out[4] >> 16)
     out16[14] = st.last_corners; out16[15] = st.last_nb;
     out20[16] = st.us_corners; out20[17] = st.us_warp; out20[18] = st.us_track; out20[19] = st.us_plane;
+}
+
+// Forward camera: out[0..9] = frames pushed, drops, no_pose, keyframe solves, mean wall us per solve (with the
+// resampling), mean CPU us per solve, mean resampling us per frame, keyframes with points, pairs used, pairs tried.
+void sentai_relief_task_stats_fwd(uint32_t* out10) {
+    if (!out10) return;
+    sentai_relief_stats_t st;
+    memset(&st, 0, sizeof(st));
+    // The solver task may switch the context while this runs; the counters are then those of camera 0 for
+    // this one reading (debug read-out only).
+    if (s_div1 != 0u && sentai_relief_select(1) == SENTAI_RELIEF_OK) { (void)sentai_relief_get_stats(&st); (void)sentai_relief_select(0); }
+    out10[0] = s_pushed1; out10[1] = s_drops1; out10[2] = s_no_pose1; out10[3] = s_solves1;
+    out10[4] = (s_solves1 > 0u) ? (s_solve_us_sum1 / s_solves1) : 0u;
+    out10[5] = (s_solves1 > 0u) ? (s_cpu_us_sum1 / s_solves1) : 0u;
+    out10[6] = (s_pushed1 > 0u) ? (s_rect_us_sum / s_pushed1) : 0u;
+    out10[7] = st.keyframes; out10[8] = st.pairs_used; out10[9] = st.pairs_tried;
 }
 
 }  // extern "C"

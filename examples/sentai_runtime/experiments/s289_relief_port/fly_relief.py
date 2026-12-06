@@ -71,7 +71,7 @@ def main():
         if REC:
             show("  recorder: " + str(HR.rec_stats(r)) + " " + str(HR.rec_stop(r)))
             D = HR.parse(HR.download(r, os.path.join(S287, "sd_%s" % TAG), show)); HR.report(D, show)
-            if len(D["cam"]) > 100: r.run(HR.CLEAN, wait=300.0)
+            if getattr(HR.download, "complete", False): r.run(HR.CLEAN, wait=300.0)   # only when every file arrived
     finally:
         stop_evt.set(); tl_stop.set()
         if poll is not None: poll.terminate()
