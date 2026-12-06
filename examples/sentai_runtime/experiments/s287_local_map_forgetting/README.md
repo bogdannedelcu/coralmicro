@@ -250,3 +250,10 @@ ground position: firmware model 0.211 m -> fitted 0.128 m, with PX4 roll / pitch
 Plane + parallax on the forward camera with the fitted model (`MODEL=cam1_model_s2.json`):
 AUC 0.622 -> 0.718, free cells flagged away from obstacles at 0.4 m 28.7 % -> 16.4 %, at 0.8 m 6.4 % -> 2.7 %.
 Still below the nadir camera (0.847, 2.3 %).  The fit uses the same flight it is scored on (6 numbers).
+
+### 10.4 Both cameras in one grid (host, 2026-12-06), `m_c4_combine.py`, `combine_s2.log`
+
+Plane + parallax points of the nadir camera and of the forward camera (fitted model) in one 0.5 m grid.
+Coverage of the truth 20 % -> 26 %; AUC 0.847 (nadir alone) -> 0.797 (nadir where it has points, forward
+elsewhere) / 0.793 (all points together).  The cells that only the forward camera fills score AUC 0.658
+(163 cells).  The forward camera adds area and lowers quality; no gain on this flight.

@@ -1,0 +1,10 @@
+nadir points 12042 in 654 cells; forward points 4228 in 885 cells; cells only the forward camera has: 427
+union: 823 cells
+fill: 807 cells
+fwd08: 823 cells
+forward-only cells: 219 cells
+grid_s2_ground0            cells  587 (20 %) | AUC 0.847 | found at 20/10/5 % false: 78/67/51 % | >= 0.4 m: found 67 %, false 10.5 % (away from obstacles  2.3 %) | >= 0.8 m: found 44 %, false  4.0 % (away from obstacles  0.0 %) | height error -0.55 m
+grid_s2_both_union         cells  766 (26 %) | AUC 0.793 | found at 20/10/5 % false: 69/49/35 % | >= 0.4 m: found 64 %, false 16.6 % (away from obstacles  4.3 %) | >= 0.8 m: found 35 %, false  5.0 % (away from obstacles  0.4 %) | height error -0.65 m
+grid_s2_both_fill          cells  750 (26 %) | AUC 0.797 | found at 20/10/5 % false: 66/53/34 % | >= 0.4 m: found 61 %, false 13.3 % (away from obstacles  3.7 %) | >= 0.8 m: found 33 %, false  4.8 % (away from obstacles  0.4 %) | height error -0.62 m
+grid_s2_both_fwd08         cells  766 (26 %) | AUC 0.678 | found at 20/10/5 % false: 57/49/36 % | >= 0.4 m: found 47 %, false  9.9 % (away from obstacles  2.4 %) | >= 0.8 m: found 33 %, false  4.3 % (away from obstacles  0.0 %) | height error -0.60 m
+grid_s2_both_fwdonly       cells  163 ( 6 %) | AUC 0.658 | found at 20/10/5 % false: 36/19/ 9 % | >= 0.4 m: found 49 %, false 26.9 % (away from obstacles 15.4 %) | >= 0.8 m: found 11 %, false  8.6 % (away from obstacles  3.8 %) | height error -0.93 m
