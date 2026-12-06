@@ -54,7 +54,8 @@ def download(r, out_dir, show=print):
         for n in new:
             d = b""
             for _ in range(40):                   # the file task answers "busy" until the file is loaded
-                d = urllib.request.urlopen("http://10.0.0.1/api/raw/log/hr/" + n, timeout=30).read()
+                try: d = urllib.request.urlopen("http://10.0.0.1/api/raw/log/hr/" + n, timeout=15).read()
+                except OSError: d = b""           # timeout or reset connection: ask again
                 if len(d) >= REC and len(d) % REC == 0: break
                 time.sleep(0.05)
             if len(d) < REC or len(d) % REC: show("  download FAILED for %s (%d B)" % (n, len(d))); continue

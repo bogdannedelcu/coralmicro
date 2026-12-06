@@ -1,0 +1,87 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1955 (2026-12-06 13:51:57) board 58eb
+  [58eb pose stream] ['RATES (1, 44.0, 44.0, 8.0, 19, 21, 15, 0) (19941, 1627, 1350623)']
+  [58eb pose] (1, 0.04432247, -5.848809, -3.474265, 0.0004188018, -0.001082858, -0.003416727, -0.04494235, 0.004215754, 0.04074938, 0.013, 94.106, 0.01374722)
+  ['REC_START 0']
+  [PX4] Arming & taking off to 10.0m...
+  [PX4] Moving to (-2.0, -5.0, alt=10.0m, yaw=0 deg)...
+  t= 15 s ['REC_STATS (1, 184, 10, 14, 0, 789, 1142)'] | x=0.0 y=-5.9 alt=14.0 yaw=2 OFFBOARD
+  [SETTLED] pos=(-2.19,-4.88) alt=9.93m yaw=358.3deg R=0.0 P=3.3
+  [PX4] Moving to (-3.0, -6.0, alt=8.0m, yaw=0 deg)...
+  [SETTLED] pos=(-3.06,-6.12) alt=7.74m yaw=359.1deg R=-2.7 P=1.7
+  [path] OFFBOARD engaged
+  t= 30 s ['REC_STATS (1, 406, 14, 32, 0, 769, 1142)'] | x=-3.7 y=-6.1 alt=8.0 yaw=0 OFFBOARD
+  t= 45 s ['REC_STATS (1, 622, 24, 51, 0, 771, 1255)'] | x=-8.0 y=-6.0 alt=8.0 yaw=360 OFFBOARD
+  [snap 0 ] GT [-8.02, -6.03, -8.06]
+  t= 60 s ['REC_STATS (1, 840, 32, 69, 0, 766, 1255)'] | x=-10.9 y=-6.0 alt=8.0 yaw=360 OFFBOARD
+  [snap 1 ] GT [-13.03, -6.01, -7.99]
+  t= 75 s ['REC_STATS (1, 1060, 38, 87, 0, 766, 1255)'] | x=-13.0 y=-5.8 alt=8.0 yaw=360 OFFBOARD
+  [snap 2 ] GT [-12.98, -3.46, -8.04]
+  t= 90 s ['REC_STATS (1, 1278, 46, 105, 0, 764, 1261)'] | x=-13.0 y=-3.5 alt=8.0 yaw=360 OFFBOARD
+  t=105 s ['REC_STATS (1, 1496, 54, 123, 0, 761, 1388)'] | x=-8.2 y=-3.5 alt=8.0 yaw=360 OFFBOARD
+  [snap 3 ] GT [-7.97, -3.49, -8.03]
+  t=120 s ['REC_STATS (1, 1716, 60, 142, 0, 761, 1388)'] | x=-7.1 y=-3.5 alt=8.0 yaw=360 OFFBOARD
+  t=136 s ['REC_STATS (1, 1932, 70, 160, 0, 762, 1388)'] | x=-3.0 y=-3.5 alt=8.0 yaw=0 OFFBOARD
+  [snap 4 ] GT [-2.97, -3.5, -8.02]
+  t=151 s ['REC_STATS (1, 2146, 82, 178, 0, 764, 1388)'] | x=-2.0 y=-5.0 alt=8.0 yaw=360 OFFBOARD
+  [snap 5 ] GT [-1.99, -5.03, -8.05]
+  [snap 6 ] GT [-1.98, -5.02, -8.06]
+  t=166 s ['REC_STATS (1, 2360, 94, 195, 0, 765, 1388)'] | x=-2.4 y=-3.7 alt=7.9 yaw=0 OFFBOARD
+  t=181 s ['REC_STATS (1, 2584, 96, 214, 0, 763, 1388)'] | x=-6.3 y=-2.4 alt=7.5 yaw=360 OFFBOARD
+  t=196 s ['REC_STATS (1, 2796, 110, 232, 0, 765, 1388)'] | x=-8.0 y=-5.0 alt=7.3 yaw=360 OFFBOARD
+  [snap 7 ] GT [-7.99, -5.04, -7.23]
+  t=211 s ['REC_STATS (1, 3018, 114, 250, 0, 764, 1388)'] | x=-6.2 y=-7.7 alt=7.0 yaw=0 OFFBOARD
+  t=226 s ['REC_STATS (1, 3236, 122, 268, 0, 764, 1388)'] | x=-2.3 y=-6.2 alt=6.6 yaw=360 OFFBOARD
+  [snap 8 ] GT [-2.01, -4.98, -6.5]
+  t=241 s ['REC_STATS (1, 3452, 133, 286, 0, 765, 1388)'] | x=-2.2 y=-3.9 alt=6.4 yaw=360 OFFBOARD
+  t=256 s ['REC_STATS (1, 3672, 140, 304, 0, 764, 1388)'] | x=-5.7 y=-2.1 alt=6.0 yaw=0 OFFBOARD
+  t=271 s ['REC_STATS (1, 3885, 152, 322, 0, 766, 1388)'] | x=-8.0 y=-5.0 alt=5.8 yaw=0 OFFBOARD
+  [snap 9 ] GT [-7.98, -5.04, -5.72]
+  t=286 s ['REC_STATS (1, 4104, 160, 340, 0, 766, 1388)'] | x=-6.2 y=-7.7 alt=5.5 yaw=0 OFFBOARD
+  t=301 s ['REC_STATS (1, 4320, 170, 358, 0, 766, 1388)'] | x=-2.5 y=-6.6 alt=5.1 yaw=0 OFFBOARD
+  [snap 10 ] GT [-2.01, -4.99, -4.98]
+  t=316 s ['REC_STATS (1, 4532, 184, 376, 0, 767, 1388)'] | x=-2.0 y=-5.0 alt=6.2 yaw=0 OFFBOARD
+  t=331 s ['REC_STATS (1, 4752, 190, 395, 0, 767, 1388)'] | x=-1.9 y=-5.1 alt=8.0 yaw=292 OFFBOARD
+  t=346 s ['REC_STATS (1, 4966, 202, 412, 0, 768, 1388)'] | x=-2.1 y=-5.1 alt=8.0 yaw=180 OFFBOARD
+  [snap 11 ] GT [-2.15, -5.05, -8.06]
+  t=361 s ['REC_STATS (1, 5186, 208, 431, 0, 767, 1388)'] | x=-2.8 y=-2.8 alt=7.8 yaw=235 OFFBOARD
+  t=377 s ['REC_STATS (1, 5406, 214, 449, 0, 767, 1388)'] | x=-6.8 y=-2.6 alt=7.4 yaw=322 OFFBOARD
+  [snap 12 ] GT [-8.08, -4.98, -7.21]
+  t=392 s ['REC_STATS (1, 5626, 220, 468, 0, 767, 1388)'] | x=-8.0 y=-5.4 alt=7.2 yaw=14 OFFBOARD
+  t=407 s ['REC_STATS (1, 5846, 226, 486, 0, 766, 1388)'] | x=-5.0 y=-8.1 alt=6.9 yaw=101 OFFBOARD
+  t=422 s ['REC_STATS (1, 6060, 238, 503, 0, 767, 1388)'] | x=-1.9 y=-5.0 alt=6.5 yaw=180 OFFBOARD
+  [snap 13 ] GT [-1.93, -5.06, -6.48]
+  t=437 s ['REC_STATS (1, 6276, 248, 522, 0, 767, 1422)'] | x=-3.0 y=-2.6 alt=6.3 yaw=234 OFFBOARD
+  t=452 s ['REC_STATS (1, 6500, 250, 540, 0, 767, 1422)'] | x=-7.0 y=-2.8 alt=6.0 yaw=322 OFFBOARD
+  [snap 14 ] GT [-8.07, -4.97, -5.72]
+  t=467 s ['REC_STATS (1, 6719, 257, 559, 0, 767, 1422)'] | x=-8.0 y=-5.1 alt=5.8 yaw=9 OFFBOARD
+  t=482 s ['REC_STATS (1, 6932, 270, 576, 0, 767, 1422)'] | x=-5.0 y=-8.1 alt=5.4 yaw=96 OFFBOARD
+  t=497 s ['REC_STATS (1, 7152, 276, 595, 0, 767, 1422)'] | x=-2.0 y=-5.4 alt=5.0 yaw=181 OFFBOARD
+  [snap 15 ] GT [-1.93, -5.04, -4.95]
+  t=512 s ['REC_STATS (1, 7368, 286, 613, 0, 767, 1422)'] | x=-2.1 y=-4.9 alt=6.0 yaw=112 OFFBOARD
+  [PX4] Moving to (0.0, -6.0, alt=8.0m, yaw=0 deg)...
+  t=527 s ['REC_STATS (1, 7586, 294, 631, 0, 768, 1422)'] | x=-1.5 y=-5.1 alt=7.9 yaw=360 OFFBOARD
+  [SETTLED] pos=(0.08,-6.12) alt=7.85m yaw=358.5deg R=-5.5 P=-0.2
+  [PX4] Landing cleanly...
+  t=542 s ['REC_STATS (1, 7802, 304, 649, 0, 768, 1422)'] | x=0.6 y=-5.9 alt=-0.0 yaw=357 AUTO.LAND
+  [LANDED] alt=-0.01m armed=False
+  t=547 s ['REC_STATS (1, 7874, 304, 655, 0, 768, 1422)'] | x=0.6 y=-5.9 alt=-0.0 yaw=357 AUTO.LAND
+  ['REC_STOP 0 (0, 7876, 304, 657, 0, 767, 1422)']
+Traceback (most recent call last):
+  File "/home/bogdan/work/coralmicro/examples/sentai_runtime/experiments/s287_local_map_forgetting/capture_sd.py", line 120, in <module>
+    main()
+    ~~~~^^
+  File "/home/bogdan/work/coralmicro/examples/sentai_runtime/experiments/s287_local_map_forgetting/capture_sd.py", line 110, in main
+    D = HR.parse(HR.download(r, out, show)); HR.report(D, show)
+                 ~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "/home/bogdan/work/coralmicro/examples/sentai_runtime/experiments/s287_local_map_forgetting/hirec.py", line 57, in download
+    d = urllib.request.urlopen("http://10.0.0.1/api/raw/log/hr/" + n, timeout=30).read()
+  File "/usr/lib/python3.14/http/client.py", line 500, in read
+    s = self._safe_read(self.length)
+  File "/usr/lib/python3.14/http/client.py", line 648, in _safe_read
+    data = self.fp.read(cursize)
+  File "/usr/lib/python3.14/socket.py", line 725, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+TimeoutError: timed out
