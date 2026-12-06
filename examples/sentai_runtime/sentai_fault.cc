@@ -12,6 +12,8 @@
 
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_soc_src.h"
 
+#include "third_party/freertos_kernel/include/FreeRTOS.h"
+#include "third_party/freertos_kernel/include/task.h"
 #include <stdint.h>
 #include <stddef.h>
 
@@ -183,7 +185,7 @@ extern "C" void sentai_assert_fail(uint32_t caller_lr) {
 // extern "C" is required so the naked assembly trampolines can branch here
 // by unmangled name.
 // ---------------------------------------------------------------------------
-extern "C" void sentai_fault_c(uint32_t *frame, uint16_t fault_code) {
+extern "C" void sentai_fault_c(uint32_t *frame, uint16_t fault_code, uint32_t exc_return) {
     // Mask interrupts immediately so no ISR can preempt crash logging (FLT-H2).
     __asm volatile("cpsid i" ::: "memory");
 
@@ -267,6 +269,29 @@ extern "C" void sentai_fault_c(uint32_t *frame, uint16_t fault_code) {
     if (hfsr & 0x00000002UL) fault_puts("  VECTTBL: vector table read fault\r\n");
     if (hfsr & 0x40000000UL) fault_puts("  FORCED: hard fault escalated from lower fault\r\n");
 
+    // Faulting context: EXC_RETURN (bit 4 clear = extended FP frame, bit 2 = PSP), xPSR, r12 and the task
+    // name, then the raw words above the 8-word frame.  A wrong return address taken from the stack
+    // (INVSTATE with a data pointer as PC) can only be explained from these.
+    fault_field("  EXC=", exc_return);
+    if (frame_ok) { fault_field(" xPSR=", frame[7]); fault_field(" r12=", frame[4]); }
+    fault_field(" SP=", sp);
+    if ((exc_return & 4UL) != 0UL) {
+        const char* tn = pcTaskGetName(nullptr);
+        if (tn != nullptr) { fault_puts(" task="); sentai_fault_text(tn, fault_strlen(tn) > 15 ? 15 : fault_strlen(tn)); }
+    }
+    fault_puts("\r\n");
+    // Raw words around the frame: 8 below it (stale saves of the last switch), the frame, 16 above.
+    if (frame_ok && (((sp - 256UL) & 0xFFF00000UL) == (sp & 0xFFF00000UL))) {
+        fault_puts("  raw-8..+23:");
+        for (int32_t i = -8; i < 24; i++) {
+            char b[10]; uint32_t n = 0; b[n++] = (i == 0 || i == 8) ? '|' : ' ';
+            const uint32_t v = frame[i];
+            for (int h = 0; h < 8; h++) { const uint32_t nib = (v >> (28 - 4 * h)) & 0xFu; b[n++] = (char)(nib < 10u ? ('0' + nib) : ('A' + nib - 10u)); }
+            sentai_fault_text(b, n);
+        }
+        fault_puts("\r\n");
+    }
+
     // Scan stack above exception frame for potential return addresses, clamped
     // strictly to the containing RAM region's end (never cross __StackTop) and
     // covering ITCM, OCRAM (.usb_host), and SDRAM code sections (FLT-H1).
@@ -304,6 +329,7 @@ extern "C" __attribute__((naked)) void HardFault_Handler(void) {
         "mrseq r0, msp     \n\t"   // r0 = MSP (fault in ISR or main stack)
         "mrsne r0, psp     \n\t"   // r0 = PSP (fault in FreeRTOS task)
         "movw r1, #0x0FFF  \n\t"   // r1 = SERR_SYS_HARDFAULT (low 16 bits)
+        "mov  r2, lr       \n\t"   // r2 = EXC_RETURN (frame type, stack used)
         "b    sentai_fault_c\n\t"
     );
 }
@@ -319,6 +345,7 @@ extern "C" __attribute__((naked)) void BusFault_Handler(void) {
         "mrseq r0, msp     \n\t"
         "mrsne r0, psp     \n\t"
         "movw r1, #0x0FF4  \n\t"   // r1 = SERR_SYS_BUS_FAULT
+        "mov  r2, lr       \n\t"   // r2 = EXC_RETURN (frame type, stack used)
         "b    sentai_fault_c\n\t"
     );
 }
@@ -330,6 +357,7 @@ extern "C" __attribute__((naked)) void UsageFault_Handler(void) {
         "mrseq r0, msp     \n\t"
         "mrsne r0, psp     \n\t"
         "movw r1, #0x0FF5  \n\t"   // r1 = SERR_SYS_USAGE_FAULT
+        "mov  r2, lr       \n\t"   // r2 = EXC_RETURN (frame type, stack used)
         "b    sentai_fault_c\n\t"
     );
 }
@@ -344,6 +372,7 @@ extern "C" __attribute__((naked)) void DebugMon_Handler(void) {
         "mrseq r0, msp     \n\t"
         "mrsne r0, psp     \n\t"
         "movw r1, #0x0FF7  \n\t"   // r1 = SERR_SYS_WATCHPOINT
+        "mov  r2, lr       \n\t"   // r2 = EXC_RETURN (frame type, stack used)
         "b    sentai_fault_c\n\t"
     );
 }
@@ -355,6 +384,7 @@ extern "C" __attribute__((naked)) void MemManage_Handler(void) {
         "mrseq r0, msp     \n\t"
         "mrsne r0, psp     \n\t"
         "movw r1, #0x0FF6  \n\t"   // r1 = SERR_SYS_MEMMANAGE
+        "mov  r2, lr       \n\t"   // r2 = EXC_RETURN (frame type, stack used)
         "b    sentai_fault_c\n\t"
     );
 }

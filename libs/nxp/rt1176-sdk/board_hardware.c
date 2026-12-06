@@ -69,6 +69,19 @@ bool BOARD_InitSEMC(void) {
   /* Initialize SEMC. */
   SEMC_GetDefaultConfig(&config);
   config.dqsMode = kSEMC_Loopbackdqspad; /* For more accurate timing. */
+  /* EXP-s280 (2026-12-06): SEMC queue B must stay off (BMCR1 = 0).  With its
+   * page-hit (WPH) or bank-rotation (WBR) weight non-zero a 32-byte D-cache
+   * line in SDRAM now and then reads back with the content it had at its
+   * previous write-back: every store made since is lost, a task pops a stale
+   * return address and the board resets (INVSTATE / USAGE_FAULT / IBUSERR in
+   * whichever task owns the line).  Measured: both the SDK typical weights
+   * and the W24-T12 tuning fail, WPH or WBR alone is enough, BMCR1 = 0
+   * survives, SDRAM write-through survives.  That fits the SEMC serving a
+   * linefill ahead of the queued eviction write of the same line; the
+   * reordering itself was not observed on the bus.  Queue A (BMCR0) keeps
+   * the SDK weights.  Do not re-enable queue B for throughput.  Evidence:
+   * experiments/s280_geom_occupancy_eval/README.md section 13. */
+  config.queueWeight.queuebEnable = false;
   SEMC_Init(SEMC, &config);
 
   /* Configure SDRAM. */
@@ -99,19 +112,11 @@ bool BOARD_InitSEMC(void) {
   sdramconfig.refreshBurstLen = 1;
   sdramconfig.delayChain = 2;
 
-  // W24-T12 (2026-10-31, EXP-s258): SDRAM arbitration weights for the
-  // non-core AXI queue (CSI / PXP / USB EHCI / eDMA).  Max QoS and age
-  // weight plus max page-hit weight measured -5 ms per 1.9 MB Edge TPU
-  // input transfer under SXGA 30 fps camera + PXP load (81 -> 76 ms, 12.1
-  // -> 12.9 fps), no change on the VGA45 path.  Bank-rotation weight (WBR)
-  // and read/write-switch weight (WRWS) made it worse.  SDK typical values
-  // were WQOS 5 / WAGE 8 / WPH 0x24 / WRWS 0x60 / WBR 0x40.
+  // W24-T12 (2026-10-31, EXP-s258) raised the queue B weights here for 5 ms
+  // on the SXGA Edge TPU transfer.  Removed by EXP-s280: any non-zero WPH or
+  // WBR loses cache-line write-backs (see queuebEnable above).
   bool ok = SEMC_ConfigureSDRAM(SEMC, kSEMC_SDRAM_CS0, &sdramconfig, clockFrq) ==
             kStatus_Success;
-  if (ok) {
-    SEMC->BMCR1 = SEMC_BMCR1_WQOS(0xFU) | SEMC_BMCR1_WAGE(0xFU) | SEMC_BMCR1_WPH(0xFFU) |
-                  SEMC_BMCR1_WRWS(0x60U) | SEMC_BMCR1_WBR(0x40U);
-  }
   return ok;
 }
 

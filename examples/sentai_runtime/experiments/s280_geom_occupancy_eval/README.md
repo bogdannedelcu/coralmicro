@@ -247,7 +247,7 @@ Flight d3 (plaza + zebra, GeomTask on the board, USB debug mode), `board_d3_scor
 
 Board and host replay give the same class on 99.4 % of 628 common cells.
 
-## 11. Board resets with the detection pipeline running (open)
+## 11. Board resets with the detection pipeline running (root cause and fix: section 13)
 
 Two of three attempts at the next flight (d4) ended in a board reset in the air (the drone landed by itself).
 Every reset left a CPU fault record, not a watchdog reset: mostly `USAGE_FAULT UNALIGNED` at
@@ -284,3 +284,62 @@ flight, `board_d5_score.txt`:
 The truth here is the union of nine snapshots, which is why the base rate is 52-56 % instead of ~21 %
 (moving pedestrians accumulate); recall and the "flat but occupied" share (40 %) are depressed by the same
 effect and are not comparable with d3.  One flight, not repeated.
+
+## 13. Board reset root cause: SEMC queue B reordering loses D-cache line write-backs  (2026-12-06, fix in build 1927)
+
+Done on the ground, without Unreal and without flying.
+
+**Reproduction.** `reset_repro_runs.sh <log> 90 <runs> tcp` starts the detection pipeline (TPU on), flow
+and geom steps for 90 s while `reset_repro_netload.py` floods the board over USB-Ethernet with TCP
+connects.  On the unfixed firmware a run ends in a reset in 30-60 % of the cases, depending on the build
+(the rate moves with the memory layout: 0 of 12 on one diagnostic build, 4 of 8 on the next).
+
+**What the fault records show.** Never the same code location, always the same pattern: a function pops a
+wrong return address from a task stack in SDRAM (det_infer, UsbHostTask, link_rx, tcpip_thread).  The raw
+stack dump added to the fault record shows that one 32-byte cache line of the stack holds the content it
+had before the task was last switched out; the stores made after the task resumed are gone, the lines
+next to it are current.  The earlier symptoms (garbage `hostHandle`, garbage qTD list head) are the same
+thing hitting a heap object.
+
+**Ruled out by test** (each with the reproduction above): FreeRTOS port / BASEPRI erratum (CPU is r1p2),
+lazy FP stacking, tickless idle, D-cache invalidate by address over the victims (inventory: none), a
+runtime cache disable (only at boot), EHCI qTD list handling, orphaned URBs after a timeout, a stack
+pointer shift, a context-switch mismatch.  Moving the two usual victim stacks to DTCM only moved the fault
+to the next task with a stack in SDRAM.
+
+**What decided it** (`reset_repro_semc_bisect.log`):
+
+| change, everything else equal | result |
+|---|---|
+| SDRAM MPU region write-through instead of write-back | 0 lost of 26 over three builds; on build 1925, alternating, write-back lost 4 of 8 and write-through 0 of 8; loop rate drops from 360 to 200 |
+| amplifier task (stores to and reads 128 SDRAM lines every tick) | write-back: reset within 1-5 s on every run, with or without network load; write-through: 3 of 3 survive 60 s |
+| amplifier, SDK typical `BMCR1` instead of the W24-T12 weights | no difference: with either set 5 of 6 runs reset within 1-5 s and the sixth died during pipeline start |
+| amplifier, `BMCR0 = 0` only | resets (3 of 3) |
+| amplifier, `BMCR1 = 0` | survives 60 s (3 of 3; 4 of 4 with `BMCR0 = 0` as well) |
+| amplifier, one `BMCR1` field at a time | WPH (page hit) alone resets, WBR (bank rotation) alone resets; WQOS, WAGE, WRWS alone survive 2 of 2 each |
+
+So the SEMC's SDRAM command queue B, with a page-hit or bank-rotation weight, now and then returns a
+cache line with the content of its previous write-back.  This fits a linefill served ahead of the queued
+eviction write of the same line; the reordering was not observed on the bus, it is inferred.  It is not
+specific to the W24-T12 tuning of 2026-10-31: the SDK default weights fail as well.  The Cortex-M7 errata
+notice has no open erratum that matches (1313001 needs a write-through store).
+
+**Fix.** `BOARD_InitSEMC` (`libs/nxp/rt1176-sdk/board_hardware.c`) leaves queue B off
+(`queueWeight.queuebEnable = false`, `SEMC->BMCR1 = 0`) and no longer overrides the weights afterwards.
+Read back on the board: `BMCR0 = 0x00104085`, `BMCR1 = 0`.  Cost: the 5 ms on the SXGA Edge TPU transfer
+that W24-T12 had gained; the VGA45 loop rate is unchanged (360 iterations per 90 s run).
+
+**Proof on the clean build 1927.**
+- `reset_repro_ab_b1927.log`: 20 alternating runs, 90 s + TCP load, same binary.  Old weights poked back
+  at start (`BMCR1=0x4060FFFF`): 3 of 10 reset (30, 32, 38 s).  Fix as built: 0 of 10.
+- `reset_repro_fixed_b1927.log`: 20 more runs on the fix alone: 20 survived, 0 reset.
+  Together 30 of 30 runs of 90 s without a reset where the old setting loses about one in three.
+
+**Kept from the hunt.** The fault record now carries `EXC_RETURN`, xPSR, r12, SP, the task name and 32 raw
+words around the exception frame (`sentai_fault.cc`); without them this class of fault cannot be read.
+
+**Not fixed here** (found on the way, each still a real defect): `USB_HostEdgeTpuDeinit` frees the class
+instance while `TpuDriver::usb_instance_` keeps the pointer; the EHCI driver links a transfer into the
+pipe list outside the lock; the Edge TPU driver sends 8-byte headers from stack buffers and never cancels
+a timed-out URB; static tasks (geom/nav/link_tx) can be re-created before the idle task reaped them.
+
