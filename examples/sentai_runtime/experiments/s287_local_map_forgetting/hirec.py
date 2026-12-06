@@ -44,17 +44,25 @@ def download(r, out_dir, show=print):
     """Fetch every /log/hr file over HTTP; returns the list of local paths (sorted)."""
     os.makedirs(out_dir, exist_ok=True)
     r.run("sentai.usb.ip(1)", wait=5.0)
-    o = r.run("print('LS', ','.join(f[0] for f in sentai.fs.ls('/log/hr')))", wait=30.0)
-    names = sorted(n for l in o.splitlines() if l.startswith("LS ") for n in l[3:].strip().split(",") if n.endswith(".bin"))
-    t0 = time.time(); total = 0; paths = []
-    for n in names:
-        d = b""
-        for _ in range(40):                       # the file task answers "busy" until the file is loaded
-            d = urllib.request.urlopen("http://10.0.0.1/api/raw/log/hr/" + n, timeout=30).read()
-            if len(d) >= REC and len(d) % REC == 0: break
-            time.sleep(0.05)
-        if len(d) < REC or len(d) % REC: show("  download FAILED for %s (%d B)" % (n, len(d))); continue
-        p = os.path.join(out_dir, n); open(p, "wb").write(d); paths.append(p); total += len(d)
+    t0 = time.time(); total = 0; paths = []; names = []
+    for _round in range(8):                       # the directory listing returns at most 512 names per call
+        o = r.run("print('LS', ','.join(f[0] for f in sentai.fs.ls('/log/hr')))", wait=30.0)
+        got = sorted(n for l in o.splitlines() if l.startswith("LS ") for n in l[3:].strip().split(",") if n.endswith(".bin"))
+        new = [n for n in got if n not in names]
+        if not new: break
+        names += new; done = []
+        for n in new:
+            d = b""
+            for _ in range(40):                   # the file task answers "busy" until the file is loaded
+                d = urllib.request.urlopen("http://10.0.0.1/api/raw/log/hr/" + n, timeout=30).read()
+                if len(d) >= REC and len(d) % REC == 0: break
+                time.sleep(0.05)
+            if len(d) < REC or len(d) % REC: show("  download FAILED for %s (%d B)" % (n, len(d))); continue
+            p = os.path.join(out_dir, n); open(p, "wb").write(d); paths.append(p); total += len(d); done.append(n)
+        if len(got) < 512: break
+        if len(done) != len(new): break           # something failed: leave the card as it is
+        lo, hi = int(done[0][:5]), int(done[-1][:5])   # downloaded and verified: free the listing for the next 512
+        r.run("exec(\"for i in range(%d, %d):\\n try:\\n  sentai.fs.remove('/log/hr/%%05d.bin' %% i)\\n except Exception:\\n  pass\")" % (lo, hi + 1), wait=300.0)
     show("  downloaded %d of %d files, %.1f MB in %.1f s" % (len(paths), len(names), total / 1e6, time.time() - t0))
     return paths
 

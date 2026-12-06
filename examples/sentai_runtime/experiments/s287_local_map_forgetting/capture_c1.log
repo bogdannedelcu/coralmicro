@@ -1,0 +1,32 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1955 (2026-12-06 13:51:57) board 58eb
+  [58eb pose stream] ['RATES (1, 44.0, 45.0, 3.0, 12, 12, 22, 10) (891801, 59442, 60242532)']
+  [58eb pose] (1, 0.0008576297, -2.110534e-05, -3.627644, 0.001411448, -0.001284523, 0.0006201179, -0.04346029, 0.00946886, 0.1330926, 0.008000001, 94.259, 0.025961
+  ['REC_START 0']
+  [PX4] Arming & taking off to 10.0m...
+  [PX4] Moving to (-2.0, -5.0, alt=10.0m, yaw=0 deg)...
+  t= 15 s ['REC_STATS (1, 196, 2, 15, 0, 391, 972)'] | x=-0.1 y=-0.1 alt=14.2 yaw=8 OFFBOARD
+  [SETTLED] pos=(-0.72,-4.32) alt=10.24m yaw=0.1deg R=-5.0 P=-0.3
+  [PX4] Moving to (-3.0, -6.0, alt=8.0m, yaw=0 deg)...
+  [SETTLED] pos=(-2.63,-5.73) alt=8.17m yaw=359.8deg R=-3.0 P=-0.1
+  [cal] OFFBOARD engaged
+  t= 30 s ['REC_STATS (1, 419, 5, 34, 0, 421, 972)'] | x=-2.2 y=-5.6 alt=8.0 yaw=360 OFFBOARD
+  t= 45 s ['REC_STATS (1, 635, 15, 52, 0, 434, 1166)'] | x=-4.2 y=-5.7 alt=8.0 yaw=360 OFFBOARD
+  t= 60 s ['REC_STATS (1, 858, 18, 71, 0, 430, 1166)'] | x=-4.3 y=-5.7 alt=8.0 yaw=360 OFFBOARD
+  t= 75 s ['REC_STATS (1, 1080, 22, 89, 0, 428, 1166)'] | x=-2.6 y=-6.4 alt=8.0 yaw=360 OFFBOARD
+  t= 90 s ['REC_STATS (1, 1304, 24, 107, 0, 428, 1166)'] | x=-2.6 y=-5.2 alt=8.0 yaw=0 OFFBOARD
+  t=105 s ['REC_STATS (1, 1524, 30, 126, 0, 430, 1241)'] | x=-2.7 y=-5.7 alt=8.0 yaw=36 OFFBOARD
+  t=121 s ['REC_STATS (1, 1740, 40, 144, 0, 433, 1396)'] | x=-2.9 y=-5.6 alt=8.0 yaw=39 OFFBOARD
+  [PX4] Moving to (0.0, -6.0, alt=8.0m, yaw=0 deg)...
+  [SETTLED] pos=(0.40,-6.08) alt=7.99m yaw=0.0deg R=-3.6 P=0.5
+  [PX4] Landing cleanly...
+  t=136 s ['REC_STATS (1, 1962, 44, 163, 0, 431, 1396)'] | x=-0.5 y=-5.8 alt=6.7 yaw=0 AUTO.LAND
+  t=151 s ['REC_STATS (1, 2186, 46, 181, 0, 430, 1396)'] | x=0.0 y=-5.8 alt=-0.0 yaw=1 AUTO.LAND
+  [LANDED] alt=-0.01m armed=False
+  t=151 s ['REC_STATS (1, 2192, 46, 181, 0, 430, 1396)'] | x=0.0 y=-5.8 alt=-0.0 yaw=1 AUTO.LAND
+  ['REC_STOP 0 (0, 2194, 46, 183, 0, 430, 1396)']
+  downloaded 183 of 183 files, 168.7 MB in 23.8 s
+  cam 0: 1097 records in 151.1 s = 7.25 per s | interval median 133 ms, max 666 ms | missing (dropped) records 23 | pose age median 11 ms, max 79 ms | pose valid 100 %
+  cam 1: 1097 records in 151.1 s = 7.26 per s | interval median 133 ms, max 669 ms | missing (dropped) records 23 | pose age median 11 ms, max 101 ms | pose valid 100 %
+DONE sd_c1
