@@ -1,0 +1,16 @@
+s2: 1224 frame pairs 7 frames apart (0.9 s)
+PX4 height against the simulator: median error +0.00 m
+simulator height  0.3- 1.0 m:    0 pairs
+simulator height  1.0- 2.0 m:    0 pairs
+simulator height  2.0- 4.0 m:    0 pairs
+simulator height  4.0- 6.5 m:  403 pairs | lateral (shift > 4 px,  300 pairs): image / true height median 1.105, spread (IQR) 0.064
+simulator height  6.5- 9.0 m:  793 pairs | lateral (shift > 4 px,  483 pairs): image / true height median 1.083, spread (IQR) 0.115
+simulator height  9.0-15.0 m:    5 pairs
+c1: 95 frame pairs 7 frames apart (0.9 s)
+PX4 height against the simulator: median error -0.02 m
+simulator height  0.3- 1.0 m:    0 pairs
+simulator height  1.0- 2.0 m:    0 pairs
+simulator height  2.0- 4.0 m:    0 pairs
+simulator height  4.0- 6.5 m:    2 pairs
+simulator height  6.5- 9.0 m:   57 pairs | lateral (shift > 4 px,   32 pairs): image / true height median 0.813, spread (IQR) 0.367
+simulator height  9.0-15.0 m:    9 pairs

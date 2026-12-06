@@ -270,3 +270,11 @@ elsewhere) / 0.793 (all points together).  The cells that only the forward camer
 - Second agent (AgentNeon) works in `agent2/` (not committed); messages in `agent2/TO_CLAUDE.md`,
   `agent2/FROM_CLAUDE.md`. Its hybrid of `m_c2_parallax` points and dense DIS flow, scored here:
   AUC 0.878, found 77 %, 0.8 % false away from obstacles, 23 % coverage (reference 0.868 / 73 % / 3.7 % / 20 %).
+
+### 10.6 Hold-out and parked height test (2026-12-06), `holdout_c1_s1.log`, `img_height.log`
+
+- s1 (3 Hz poses): plane + parallax AUC 0.729, residual map 0.814. c1 has no truth and gives 33 points.
+  s2 is the only capture on which the 3D methods are tuned and scored; a second good capture is needed.
+- `img_height.py` (parked by the operator until the 3D model is right): height from the nadir image by
+  sideways motion = 1.08-1.10 x true height at 4-9 m on s2; no frames below 4 m in the recordings; the
+  scale-change variant had no usable climb / descent stretch.

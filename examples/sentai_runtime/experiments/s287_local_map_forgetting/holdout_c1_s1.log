@@ -1,0 +1,3 @@
+s1: residual map, 1339 pairs, 722 cells
+grid_s1_parallax           cells  607 (13 %) | AUC 0.729 | found at 20/10/5 % false: 61/58/34 % | >= 0.4 m: found 58 %, false 10.7 % (away from obstacles  2.8 %) | >= 0.8 m: found 36 %, false  5.3 % (away from obstacles  0.5 %) | height error -0.51 m
+grid_s1_residual           cells  710 (15 %) | AUC 0.814 | found at 20/10/5 % false: 71/57/36 %
