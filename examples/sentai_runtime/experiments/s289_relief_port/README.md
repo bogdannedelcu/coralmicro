@@ -128,3 +128,12 @@ corner mask off) added cell by cell; 85th percentile; snapshot truth.
 | s4 | 688, 0.864 | 286, 0.783 | 796 (+16 %), 0.857 |
 
 More map for a small loss of quality on the long flights; cam 1 is the weaker source there.
+
+### Far structure with the forward camera (feasibility, `cam1_far.py`)
+
+AgentNeon's raw-image cam-1 solver scored below the rectified route (his own comparison), so the rectified
+route is kept for the ground ahead. For buildings: cam 1 sees only 74-12 deg below the horizon (ground
+0.3-4.6 heights ahead); 90 % of the plaza cells >= 6 m are more than 23 m from the take-off point, so no
+recorded flight has facades in view. Two-ray intersection with PX4 poses reaches 20-40 m but heights drift
+down with range (about 1.5 deg pitch bias) and no tall point is found beyond 20 m. Needed: a recorded flight
+8-15 m from the facades. Accepting tall points in the solver (gain up to 3) changed no score.
