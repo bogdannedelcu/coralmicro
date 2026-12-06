@@ -89,3 +89,9 @@ again (4 Hz, newest message at most 1 s old). Logs: `rate_921600_b1956*.log`, `r
   with build 1957.
 - MAV_1_MODE is still "Onboard" in PX4; setting it to "Custom" would make PX4 start with the reduced set.
 - The image-to-pose delay of the optical rig is 0.2-0.3 s (EXP-s287 `sync_lag.py`).
+
+## PX4 level offsets (2026-12-06, from EXP-s287 section 10.7 / 10.10)
+
+`SENS_BOARD_X_OFF` 2.5559470653533936 -> 0 and `SENS_BOARD_Y_OFF` -0.4784170985221863 -> 0, persisted.
+In HIL they were applied to the simulated IMU and biased roll by -2.5 deg and pitch by +0.4 deg against
+the simulator.  Restore the old values (or redo the level calibration) before a real flight.

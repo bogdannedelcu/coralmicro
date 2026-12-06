@@ -316,3 +316,17 @@ the image instead of PX4.
 working copies stay in `agent2/`, not committed).  `m15`: no 320x240 buffer, ground homography fitted
 directly between keyframe and neighbour at 160x120 after de-rotation with the PX4 attitude, dense DIS flow +
 depth filter at 80x60.  My run: `neon/m15_verify.log`.
+
+### 10.10 PX4 level offsets zeroed; camera-to-monitor identity; lens question (2026-12-06)
+
+- PX4, with the operator's agreement: `SENS_BOARD_X_OFF` 2.5559470653533936 -> 0, `SENS_BOARD_Y_OFF`
+  -0.4784170985221863 -> 0 (persisted, PX4 rebooted, read back).  Restore these values before a real flight
+  with this autopilot.  Captures s1, c1, s2, s3 were flown WITH the offsets: they need the correction
+  constants (`neon/cam0_tilt_c1.json`); later captures need only the small test-pattern offsets (10.7).
+- `rig_mira/which_monitor.py` (pattern on one monitor at a time): board cam0 sees the left monitor (nadir
+  view; 111 corners, 0 on the other), cam1 the right monitor (forward view; 66 corners, 0 on the other).
+- Lens focal length is not determined by the test pattern: only f / distance is (cam0 1.779 px/mm, cam1
+  1.624 px/mm at 640x480).  Operator's ruler: forward monitor 32 cm, nadir 35 cm -> f = 623 px (HFOV 54.4 deg)
+  for cam0 and 520 px (63.3 deg) for cam1; the Dec 5 script assumed the reverse (both 569 px, 58.7 deg).
+  A free fit of f and distance from the perspective of the tilted pattern cannot tell them apart (rms 0.60 to
+  0.63 px for f = 520 to 650).  Map results do not depend on this (they use the image scale on the monitor).
