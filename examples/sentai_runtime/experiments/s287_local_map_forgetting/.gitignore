@@ -3,3 +3,4 @@ dense_*_gt_*.npz
 dense_*_gtpoll.jsonl
 hi_*.png
 lo_*.png
+dense_*_px4telem.jsonl

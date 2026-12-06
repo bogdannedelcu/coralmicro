@@ -157,3 +157,28 @@ The parallax sweep improves with every doubling (2-4 m: 0.57 -> 0.67 -> 0.74; he
 the intensity residual does not.  The combined score gains at 2-4 m (0.71 -> 0.89) and loses a little near
 the path.  One flight, no tuning per resolution (same 5x5 px matching window and 7 height hypotheses at all
 three), union truth with moving people.
+
+## 9. Decision-time evaluation (`proto_decide.py`) and flight h2 at 5 m  -- section 8 does not hold up
+
+Map built only from the cam0 pairs of the 20 s before each truth snapshot, scored on that snapshot's cells
+(scores z-normalised per snapshot, pooled).  AUC residual / sweep / both:
+
+| flight | 80x60 | 160x120 | 320x240 |
+|---|---|---|---|
+| h1, 7.5 m, 10 snapshots, 1729 cells | 0.799 / 0.643 / 0.786 | 0.810 / 0.659 / 0.799 | 0.787 / 0.660 / 0.779 |
+| h2, 5 m, 11 snapshots, 991 cells | 0.816 / 0.614 / 0.770 | 0.803 / 0.667 / 0.787 | 0.774 / 0.628 / 0.749 |
+
+Neither a finer image nor a lower altitude changes the scores; the sweep stays below the residual and the sum
+does not beat the residual.  The gain of section 8 came, at least partly, from the union truth.  Limits: the
+20 s map covers 14-16 % of the truth view; the sweep is not tuned per resolution.
+
+Found while doing this: 7 of 18 snapshots of each flight (orbit facing the centre, descent) have NO usable
+pair, because the registration is a pure image shift and the gates require yaw within 0.03 rad and altitude
+within 2 % (same gates as `solve_cam0_resid` in the firmware).  A helix with yaw rotation therefore feeds
+nothing into the residual layer.  Next: registration by the pose-predicted homography (rotation, scale,
+shift) with an image-based refinement.
+
+Flight h2 (`capture_hi.py h2 5.0`): 794 frames per camera, 18 snapshots, PX4 telemetry from the ground
+console at 9.3 Hz (`dense_h2_px4telem.jsonl`, 4762 rows).  Frames are streamed over USB (one per 0.6 s per
+camera) and the pose is read when the frame is requested, not when it was taken; recording on the SD card
+with a per-frame tick and pose is the planned replacement.

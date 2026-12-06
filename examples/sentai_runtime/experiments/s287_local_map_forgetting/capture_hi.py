@@ -5,19 +5,20 @@ Board side (USB REPL): per camera, the pose the board holds (sentai.link.pose())
 320x240 grey snapshot (sentai.flow.gray_snap(cam, 1, 2), build >= 1950) with the frame sequence number.
 Host side: AirSim kinematics at ~30 Hz and nadir/front Scene + DepthPlanar snapshots at the marked points
 (offline audit only, never sent to the board).
-Flight (alt 7.5 m, 0.3 m/s): A plaza + zebra legs, fixed yaw; B circle r = 3 m, fixed yaw; C the same circle
-facing its centre (about 6 deg/s of yaw); D slow descent to 4 m over the centre.
+Flight (alt_m, 0.3 m/s): A plaza + zebra legs, fixed yaw; B circle r = 3 m, fixed yaw; C the same circle
+facing its centre (about 6 deg/s of yaw); D slow descent by 3.5 m over the centre.
 Output here: hi_<tag>.npz + dense_<tag>_gt_<k>.npz + dense_<tag>_gtpoll.jsonl
-Usage: capture_hi.py <tag>            (rig up, pre-flight checks of thesis/AGENTS.md passed)"""
+Usage: capture_hi.py <tag> [alt_m=7.5]   (also writes dense_<tag>_px4telem.jsonl, PX4 telemetry at ~10 Hz; rig up, pre-flight checks of thesis/AGENTS.md passed)"""
 import glob, json, math, os, subprocess, sys, threading, time
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 TAG = sys.argv[1]
+ALT_ARG = float(sys.argv[2]) if len(sys.argv) > 2 else 7.5
 sys.path.insert(0, os.path.join(HERE, "..", "s280_geom_occupancy_eval"))
 sys.argv = [sys.argv[0], TAG, "7.5", "zebra"]
 import capture_dense as CD                    # noqa: E402  (snap, GT_POLL, MavPX4, RS, SR)
 CD.HERE = HERE; CD.TAG = TAG
-ALT, SPEED = 7.5, 0.3
+ALT, SPEED = ALT_ARG, 0.3
 CEN = (-5.0, -5.0); RAD = 3.0
 
 BOARD_INIT = [
@@ -49,7 +50,7 @@ def path_points():
             yaw = 0.0 if phase == "B" else math.atan2(CEN[1] - y, CEN[0] - x)
             P.append((x, y, ALT, yaw, i % 4 == 0, "%s%d" % (phase, i)))
     P.append((CEN[0], CEN[1], ALT, 0.0, True, "D0"))
-    P.append((CEN[0], CEN[1], 4.0, 0.0, True, "D1"))
+    P.append((CEN[0], CEN[1], max(3.0, ALT - 3.5), 0.0, True, "D1"))
     return P
 
 
@@ -82,6 +83,17 @@ def fly_path(px4, pts, stop_evt, log):
     px4.cmd_long(176, 1, 4, 3)                   # AUTO.LOITER
 
 
+def telem_logger(path, stop_evt):
+    """PX4 telemetry as the ground console has it (radio link), ~10 Hz, with host time."""
+    with open(path, "w") as f:
+        while not stop_evt.is_set():
+            try:
+                t = CD.RS.get_state()["telem"]; f.write(json.dumps([time.time(), t]) + "\n"); f.flush()
+            except Exception as e:                 # console busy: skip this sample, keep the flight going
+                f.write(json.dumps([time.time(), {"error": str(e)[:80]}]) + "\n")
+            time.sleep(0.1)
+
+
 def save(recs, log):
     if not recs[0] and not recs[1]: return
     out = dict(legs=json.dumps(log))
@@ -97,6 +109,8 @@ def main():
     r = CD.SR.SentaiREPL(glob.glob('/dev/serial/by-id/*SentAI*')[0])
     poll = subprocess.Popen([CD.VPY, "-c", CD.GT_POLL, os.path.join(HERE, "dense_%s_gtpoll.jsonl" % TAG)], env=CD.env())
     stop_evt = threading.Event(); landed = threading.Event(); log = []; recs = [[], []]
+    tl_stop = threading.Event()
+    threading.Thread(target=telem_logger, args=(os.path.join(HERE, "dense_%s_px4telem.jsonl" % TAG), tl_stop), daemon=True).start()
     try:
         for line in BOARD_INIT:
             for l in r.run(line, wait=10.0).splitlines():
@@ -151,6 +165,7 @@ def main():
             if not landed.is_set():              # the flight thread did not finish: bring the drone down here
                 px4.fly_to(0.0, -6.0, 8.0, yaw_deg=0.0, hold_s=0.5); px4.land()
         finally:
+            tl_stop.set()
             try: r.reset_board()
             finally: r.close()
     print("SAVED hi_%s.npz samples cam0=%d cam1=%d" % (TAG, len(recs[0]), len(recs[1])), flush=True)
