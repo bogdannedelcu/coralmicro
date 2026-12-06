@@ -292,6 +292,8 @@ static void k_adaptive_threshold_pxp(const uint8_t* src, uint8_t* dst,
     PXP_Start(DEMO_PXP);
 
     // Robust timeout via DWT cycle counter.  100M cycles @ 800 MHz = 125 ms.
+    // Deliberate spin (embeded.md rule 11): this is a benchmark that times the
+    // PXP itself, run on demand from the REPL, not a pipeline path.
     uint32_t t_start = dwt_cyc();
     volatile uint32_t iters = 0;
     while (!(kPXP_CompleteFlag & PXP_GetStatusFlags(DEMO_PXP))) {

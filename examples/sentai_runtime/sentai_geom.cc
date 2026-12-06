@@ -2265,6 +2265,15 @@ int sentai_geom_dbg_land_next(int* cursor, int16_t* gn, int16_t* ge, uint16_t* r
 
 uint32_t sentai_geom_resid_pairs(int cam_id) { return (cam_id == 0 || cam_id == 1) ? s_res_pairs_c[cam_id] : 0u; }
 
+// Cheap change detector for callers that only need to know whether a new
+// frame pair was processed (EXP-s283: the link heartbeat ran the full table
+// scan below on every loop pass while the mapper was idle, 2.5 % CPU).
+// Two plain word reads, no lock: a torn pair of values can at worst trigger
+// one extra or one late status evaluation.
+uint32_t sentai_geom_pairs_total(void) {
+    return s_pairs_c[0] + s_pairs_c[1];
+}
+
 void sentai_geom_stats(sentai_geom_stats_t* st) {
     if (!st) return;
     memset(st, 0, sizeof(*st));

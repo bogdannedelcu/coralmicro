@@ -70,6 +70,8 @@ int  sentai_geom_chunk_meta(uint16_t cid, int16_t* bx_dm, int16_t* by_dm, int16_
 void sentai_geom_chunk_counts(int* macro_chunks_out, int* micro_chunks_out);
 
 void sentai_geom_stats(sentai_geom_stats_t* st);
+// Sum of the cam0 and cam1 processed-pair counters; lock-free change detector.
+uint32_t sentai_geom_pairs_total(void);
 
 // cam0 residual layer (0.5 m cells): number of frame pairs fused, and a cursor over all landing cells for
 // offline evaluation (start *cursor = 0; returns the cell class 0 unknown / 1 obstacle / 2 flat, <0 when done).

@@ -3911,6 +3911,14 @@ int sentai_cam_chase_begin(int rows_per_slice, int wait_sync, uint8_t** out_buf,
   return 0;
 }
 extern "C" __attribute__((section(".sdram_text")))
+// Polling by necessity (embeded.md rule 11, case c): the event is "the CSI
+// DMA has overwritten the marker of slice k" and the CSI has no interrupt
+// for a row position.  Bounded by timeout_us.  The loop yields instead of
+// sleeping because a slice lasts well under one tick; the cost is that the
+// caller stays runnable for the whole frame, so chase mode (opt-in,
+// sentai_pipeline_chase_prep_set) must be re-profiled before it becomes a
+// default.  The same applies to the frame-counter wait in
+// sentai_cam_chase_begin and to sentai_pxp_chase_test.
 int sentai_cam_chase_wait_slice(int k, uint32_t timeout_us) {
   if (!s_chase.buf || k < 0 || k >= s_chase.nslices) return -1;
   volatile uint8_t* m = chase_marker(s_chase.buf, s_chase.pitch, chase_last_row(s_chase, k));

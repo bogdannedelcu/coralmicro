@@ -166,7 +166,11 @@ void tick_map_chunk_stream(uint32_t t_now, uint32_t* last_map_tx_ms, uint32_t* l
             return;
         }
         // Periodic compact m3d status heartbeat (includes total active onboard chunk count c=mc+uc for delivery audit!)
-        if ((t_now - *last_stat_tx_ms) >= 1800u) {
+        // EXP-s283: the full status (three table scans under the geom lock) is
+        // built only when the pair counter moved; with the mapper idle this
+        // branch used to run it on every pass of the task loop.
+        if ((t_now - *last_stat_tx_ms) >= 1800u &&
+            sentai_geom_pairs_total() != *last_tot_p) {
             sentai_geom_status_t st;
             sentai_geom_task_status(&st);
             int mc = 0, uc = 0;

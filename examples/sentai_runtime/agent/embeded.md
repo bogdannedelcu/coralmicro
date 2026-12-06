@@ -84,6 +84,17 @@ within FTTI (§4.2).
 11. **ISR minimal** — capture event, ack HW, defer real work.
     No heavy processing, no blocking, no shared-state manipulation
     in ISR.
+    **Event first, never spin** — a task that waits for hardware or
+    for another task blocks on a semaphore / queue / notification
+    given from the ISR (or the producer), with a deadline. A poll
+    loop with `taskYIELD()` is still a busy wait: the task stays
+    runnable and takes the CPU from every lower priority (EXP-s282:
+    the PXP poll cost 4 % CPU at VGA and 50 % at SXGA; fixed in
+    EXP-s283). Polling is allowed only (a) before the scheduler
+    runs, (b) for waits proven shorter than about 20 us, or (c) when
+    the hardware offers no interrupt for the event; in case (c) the
+    loop sleeps (`vTaskDelay`) between polls where the timing
+    allows, and the comment states which case applies and why.
 12. **Explicit failure containment** — every critical module
     declares: what can fail, how detected, what's logged, what
     recovery applies.
