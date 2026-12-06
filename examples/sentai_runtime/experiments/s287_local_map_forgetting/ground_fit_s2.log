@@ -1,0 +1,8 @@
+s2 cam 1: 9869 tracks (median 113 frames), 35779 ground fits (inlier share median 56 %), 5594 points, kept 4228; fit residual median 0.061 m; longest baseline median 2.02 m
+heights: 5th -0.73, 25th -0.25, 50th 0.04, 75th 0.43, 95th 1.06 m
+s2 cam 1: 9869 tracks (median 113 frames), 29779 ground fits (inlier share median 62 %), 4149 points, kept 3154; fit residual median 0.062 m; longest baseline median 2.12 m
+heights: 5th -0.68, 25th -0.21, 50th 0.04, 75th 0.38, 95th 1.12 m
+grid_s2_ground1            cells  509 (17 %) | AUC 0.622 | found at 20/10/5 % false: 40/25/13 % | >= 0.4 m: found 66 %, false 43.1 % (away from obstacles 28.7 %) | >= 0.8 m: found 30 %, false 13.2 % (away from obstacles  6.4 %) | height error -0.73 m
+grid_s2_ground1_fit        cells  518 (18 %) | AUC 0.718 | found at 20/10/5 % false: 52/34/19 % | >= 0.4 m: found 63 %, false 26.6 % (away from obstacles 16.4 %) | >= 0.8 m: found 27 %, false  8.9 % (away from obstacles  2.7 %) | height error -0.79 m
+grid_s2_ground1_fit8       cells  413 (14 %) | AUC 0.709 | found at 20/10/5 % false: 52/39/19 % | >= 0.4 m: found 59 %, false 26.2 % (away from obstacles 16.0 %) | >= 0.8 m: found 29 %, false  6.9 % (away from obstacles  0.0 %) | height error -0.83 m
+grid_s2_ground0            cells  587 (20 %) | AUC 0.847 | found at 20/10/5 % false: 78/67/51 % | >= 0.4 m: found 67 %, false 10.5 % (away from obstacles  2.3 %) | >= 0.8 m: found 44 %, false  4.0 % (away from obstacles  0.0 %) | height error -0.55 m

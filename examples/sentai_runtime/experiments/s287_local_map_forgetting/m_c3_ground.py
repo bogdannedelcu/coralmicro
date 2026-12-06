@@ -12,7 +12,7 @@ it slides against the camera motion, by g times the motion, whatever the camera 
   3. h = z g / (1 + g), and the point stands at X = (G_s + g C_s) / (1 + g).
 Output: grid_<tag>_ground<CAM>.npz (0.5 m cells, upper height of the points), ground<CAM>_<tag>.npz (points).
 Usage: CAM=1 MAXLEN=150 m_c3_ground.py <sd tag> [lag_s=0.25]   env: STEP, MINB (m), FAR (m, forward camera)"""
-import math, os, sys
+import json, math, os, sys
 import cv2
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -20,6 +20,7 @@ import m_c_tracks as T
 P, ALT, W, H, CAM = T.P, T.ALT, T.W, T.H, T.CAM
 STEP = int(os.environ.get("STEP", "6")); MINB = float(os.environ.get("MINB", "0.5")); Q = float(os.environ.get("Q", "0.85")); FAR = float(os.environ.get("FAR", "12"))
 A00, A01, B0, A10, A11, B1 = 0.02893, 0.44620, 0.00332, -0.60183, 0.02236, -0.01764; C45 = 0.70710678
+MODEL = json.load(open(os.environ["MODEL"])) if os.environ.get("MODEL") else None     # fitted forward camera model (cam1_fit.py)
 SC = 30.0                                            # ground metres -> units of about one nadir pixel, for the RANSAC threshold
 
 def ground(k, u, v):
@@ -27,6 +28,10 @@ def ground(k, u, v):
     un = (u - (W - 1) / 2) / (W / 2); vn = (v - (H - 1) / 2) / (H / 2); z = ALT[k]
     if CAM == 0:
         un -= T.PXR * P[k, 8] / (W / 2); vn += T.PXR * P[k, 7] / (H / 2); f, r = -T.KU * un * z, -T.KV * vn * z
+    elif MODEL is not None:
+        import cam1_fit
+        n_, e_, f = cam1_fit.ground(MODEL["p"], un, vn, P[k, 1], P[k, 2], z, P[k, 7], P[k, 8], P[k, 9], MODEL["att"])
+        return None if f > FAR else (float(n_), float(e_))
     else:
         rx = A00 * un + A01 * vn + B0; ry = A10 * un + A11 * vn + B1; d = C45 * (1 + ry)
         if d < 0.2: return None

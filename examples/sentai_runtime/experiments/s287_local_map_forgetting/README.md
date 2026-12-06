@@ -240,3 +240,13 @@ sweep (tilt 45 deg, scale 1.0), and roll / pitch of the drone are not applied.  
 never been calibrated on the rig at FOV 115.  Not concluded: whether the forward camera helps once its
 model is fitted.  Next: fit the forward camera model from the data (ground tracks, both cameras), then
 repeat row 4.
+
+### 10.3 Forward camera model fitted from the spiral (host, 2026-12-06), `cam1_fit_s2.log`, `ground_fit_s2.log`
+
+`cam1_fit.py`: 6-number affine ray model fitted on 2500 forward-camera tracks of s2 so that a tracked point
+lands on the same ground position from every frame (robust loss).  Median distance from the track's own
+ground position: firmware model 0.211 m -> fitted 0.128 m, with PX4 roll / pitch applied (without them
+0.162 m, with the opposite sign 0.213 m).  Main change: lateral offset B0 0.003 -> -0.106 (about 6 deg).
+Plane + parallax on the forward camera with the fitted model (`MODEL=cam1_model_s2.json`):
+AUC 0.622 -> 0.718, free cells flagged away from obstacles at 0.4 m 28.7 % -> 16.4 %, at 0.8 m 6.4 % -> 2.7 %.
+Still below the nadir camera (0.847, 2.3 %).  The fit uses the same flight it is scored on (6 numbers).

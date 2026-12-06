@@ -1,0 +1,4 @@
+s2: 2500 tracks, 58056 observations
+roll/pitch +0: median distance from the track's own ground position: firmware model 0.224 m -> fitted 0.162 m | fitted: [0.008, 0.442, -0.0822, -0.5926, 0.0081, 0.029]
+roll/pitch +1: median distance from the track's own ground position: firmware model 0.211 m -> fitted 0.128 m | fitted: [0.0321, 0.4554, -0.1062, -0.6232, 0.0331, 0.0264]
+roll/pitch -1: median distance from the track's own ground position: firmware model 0.260 m -> fitted 0.213 m | fitted: [-0.0128, 0.425, -0.0518, -0.5698, -0.0118, 0.0396]
