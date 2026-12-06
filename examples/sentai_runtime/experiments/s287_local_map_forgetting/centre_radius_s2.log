@@ -1,0 +1,40 @@
+--- centre radius 0.95 (ground radius at 8 m: 4.3 m forward)
+whole flight: 1576 pairs used of 1807, 833 cells scored (21 % obstacle), 28 % of the truth cells covered
+AUC 0.708 | recall at 20 % false positives 56 % | at 10 %: 35 % | at 5 %: 26 %
+  top of obstacle 0.5-1.0 m:   18 cells, recall  56 %
+  top of obstacle 1.0-1.5 m:   54 cells, recall  46 %
+  top of obstacle 1.5-2.2 m:   98 cells, recall  65 %
+  top of obstacle 2.2-99.0 m:    9 cells, recall  22 %
+with one cell (0.5 m) of tolerance: recall 82 %; free cells above threshold that touch a true obstacle: 49 % of the false positives
+--- centre radius 0.6 (ground radius at 8 m: 2.7 m forward)
+whole flight: 1576 pairs used of 1807, 560 cells scored (23 % obstacle), 19 % of the truth cells covered
+AUC 0.883 | recall at 20 % false positives 82 % | at 10 %: 70 % | at 5 %: 54 %
+  top of obstacle 0.5-1.0 m:   18 cells, recall  83 %
+  top of obstacle 1.0-1.5 m:   40 cells, recall  72 %
+  top of obstacle 1.5-2.2 m:   68 cells, recall  90 %
+  top of obstacle 2.2-99.0 m:    4 cells, recall  50 %
+with one cell (0.5 m) of tolerance: recall 98 %; free cells above threshold that touch a true obstacle: 73 % of the false positives
+--- centre radius 0.4 (ground radius at 8 m: 1.8 m forward)
+whole flight: 1576 pairs used of 1807, 411 cells scored (25 % obstacle), 14 % of the truth cells covered
+AUC 0.893 | recall at 20 % false positives 86 % | at 10 %: 67 % | at 5 %: 50 %
+  top of obstacle 0.5-1.0 m:   13 cells, recall  85 %
+  top of obstacle 1.0-1.5 m:   33 cells, recall  85 %
+  top of obstacle 1.5-2.2 m:   56 cells, recall  86 %
+  top of obstacle 2.2-99.0 m:    2 cells, recall 100 %
+with one cell (0.5 m) of tolerance: recall 100 %; free cells above threshold that touch a true obstacle: 84 % of the false positives
+--- centre radius 0.25 (ground radius at 8 m: 1.1 m forward)
+whole flight: 1576 pairs used of 1807, 285 cells scored (27 % obstacle), 10 % of the truth cells covered
+AUC 0.817 | recall at 20 % false positives 76 % | at 10 %: 51 % | at 5 %: 42 %
+  top of obstacle 0.5-1.0 m:    9 cells, recall  89 %
+  top of obstacle 1.0-1.5 m:   22 cells, recall  77 %
+  top of obstacle 1.5-2.2 m:   45 cells, recall  71 %
+  top of obstacle 2.2-99.0 m:    2 cells, recall 100 %
+with one cell (0.5 m) of tolerance: recall 97 %; free cells above threshold that touch a true obstacle: 83 % of the false positives
+RIN 0.95 == fixed gates: 10 of 16 snapshots scored,  1996 cells (19 % occupied) | AUC 0.774, recall at 20 % false-pos 56 % | median refinement shift 1.1 px (80x60 scale)
+RIN 0.95    per snapshot (pairs used / AUC): 0:- 1:4/0.50 2:14/1.00 3:107/0.53 4:109/0.73 5:107/0.79 6:89/0.85 7:96/0.81 8:86/0.84 9:87/0.83 10:67/0.87 11:- 12:- 13:- 14:- 15:-
+RIN 0.95 == free  gates: 14 of 16 snapshots scored,  2902 cells (21 % occupied) | AUC 0.754, recall at 20 % false-pos 55 % | median refinement shift 1.3 px (80x60 scale)
+RIN 0.95    per snapshot (pairs used / AUC): 0:- 1:4/0.50 2:14/1.00 3:107/0.53 4:109/0.73 5:107/0.79 6:89/0.85 7:62/0.80 8:116/0.84 9:117/0.83 10:93/0.88 11:- 12:89/0.65 13:95/0.77 14:107/0.72 15:90/0.78
+RIN 0.5 == fixed gates: 10 of 16 snapshots scored,   893 cells (20 % occupied) | AUC 0.832, recall at 20 % false-pos 72 % | median refinement shift 1.1 px (80x60 scale)
+RIN 0.5    per snapshot (pairs used / AUC): 0:- 1:4/0.02 2:14/na 3:107/0.55 4:109/0.83 5:107/0.91 6:89/0.92 7:96/0.91 8:86/0.86 9:87/0.91 10:67/0.93 11:- 12:- 13:- 14:- 15:-
+RIN 0.5 == free  gates: 14 of 16 snapshots scored,  1330 cells (23 % occupied) | AUC 0.825, recall at 20 % false-pos 70 % | median refinement shift 1.3 px (80x60 scale)
+RIN 0.5    per snapshot (pairs used / AUC): 0:- 1:4/0.02 2:14/na 3:107/0.55 4:109/0.83 5:107/0.91 6:89/0.92 7:62/0.91 8:116/0.86 9:117/0.91 10:93/0.93 11:- 12:89/0.79 13:95/0.85 14:107/0.81 15:90/0.87

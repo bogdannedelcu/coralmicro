@@ -27,7 +27,11 @@ red = lambda a: a.reshape(H, 240 // H, W, 320 // W).mean((1, 3)).astype(np.float
 hp = lambda a, s=3.0: a - cv2.GaussianBlur(a, (0, 0), s)
 win = cv2.createHanningWindow((W, H), cv2.CV_32F)
 u, v = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32)); un, vn = (u - (W - 1) / 2) / (W / 2), (v - (H - 1) / 2) / (H / 2)
-inside = (un ** 2 + vn ** 2) < 0.9
+# RIN: only pixels within this normalised radius of the image centre are written into the map.  Away from
+# the centre an object of height h at ground distance d from the point below the drone is drawn on the
+# ground d*h/(z-h) further out (1.7 m person, 3 m off centre, 8 m up: 0.8 m).
+RIN = float(os.environ.get("RIN", "0.95"))
+inside = (un ** 2 + vn ** 2) < RIN ** 2
 
 def auc(y, s):
     o = np.argsort(s); r = np.empty(len(s)); r[o] = np.arange(1, len(s) + 1)
@@ -76,8 +80,10 @@ def build(pairs):
     s = res / np.maximum(resn, 1)
     return {(c // G - OFF + o_n, c % G - OFF + o_e): s[c] for c in np.nonzero(resn >= 24 * R * R)[0]}, used, shifts
 
-views = sorted((T.view_truth(fn, E) for fn in glob.glob(os.path.join(HERE, "dense_%s_gt_[0-9]*.npz" % TAG))), key=lambda v: v[0])
-print("%s at %dx%d, window %.0f s, lag %.2f s, %d snapshots" % (TAG, W, H, WIN, LAG, len(views)))
+import truth_aligned as TA   # noqa: E402
+RAW = os.environ.get("TRUTH", "aligned") == "raw"      # TRUTH=raw: snapshots as captured (they disagree by ~0.2 m)
+views = sorted(TA.views(TAG, not RAW), key=lambda v: v[0])
+print("%s at %dx%d, window %.0f s, lag %.2f s, %d snapshots, truth %s" % (TAG, W, H, WIN, LAG, len(views), "raw" if RAW else "aligned"))
 for name, ymax, atol in (("fixed", 0.03, 0.02), ("free", YAW_MAX, 0.15)):
     Y = []; S = []; rows = []; SH = []
     for k, (t, occ, free) in enumerate(views):

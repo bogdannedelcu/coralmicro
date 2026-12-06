@@ -89,7 +89,10 @@ def build(pairs, R):
         out[(c // G - OFF + o_n, c % G - OFF + o_e)] = (s_res[c], s_sweep[c])
     return out
 
-views = sorted((T.view_truth(fn, E) for fn in glob.glob(os.path.join(HERE, "dense_%s_gt_[0-9]*.npz" % TAG))), key=lambda v: v[0])
+import truth_aligned as TA   # noqa: E402
+RAW = os.environ.get("TRUTH", "aligned") == "raw"      # TRUTH=raw: snapshots as captured (they disagree by ~0.2 m)
+views = sorted(TA.views(TAG, not RAW), key=lambda v: v[0])
+print("truth:", "raw" if RAW else "aligned (truth_aligned.py)")
 PAIRS = [pairs_in(t - WIN, t) for t, _, _ in views]
 print("%s: %d snapshots, window %.0f s, pairs per snapshot: %s" % (TAG, len(views), WIN, [len(p) for p in PAIRS]))
 for R in [int(x) for x in os.environ.get("RES", "1,2,4").split(",")]:

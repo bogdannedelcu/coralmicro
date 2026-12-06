@@ -12,21 +12,10 @@ import io, contextlib
 with contextlib.redirect_stdout(io.StringIO()):
     import proto_helix as PH
 E, T = PH.E, PH.T
-top = {}; seen = {}
-for fn in sorted(glob.glob(os.path.join(PH.HERE, "dense_%s_gt_[0-9]*.npz" % PH.TAG))):
-    g = np.load(fn)
-    n, e, h = E.depth_points(g["bot_dep"], np.asarray(g["bot_pos"], float), g["bot_q"], np.ravel(g["bot_fov"])[0])
-    h = h - float(np.median(h)); loc = {}
-    for a, b, hh in zip(np.floor(n / T.CELL).astype(int), np.floor(e / T.CELL).astype(int), h):
-        c = loc.setdefault((int(a), int(b)), [0, 0, -9.0]); c[0] += 1; c[1] += hh >= T.H_OBST; c[2] = max(c[2], hh)
-    for k, (m, nob, hm) in loc.items():
-        if m < 6: continue
-        cls = 1 if nob >= 3 else (0 if hm < T.H_FREE else -1)
-        if cls < 0: continue
-        seen.setdefault(k, []).append(cls); top[k] = max(top.get(k, -9.0), hm)
-occ = {k for k, v in seen.items() if max(v) == 1}; free = {k for k, v in seen.items() if max(v) == 0}
-flip = sum(1 for v in seen.values() if len(v) > 1 and min(v) != max(v))
-print("union truth: %d obstacle cells, %d free cells; %d cells seen as both in different snapshots" % (len(occ), len(free), flip))
+import truth_aligned as TA
+RAW = os.environ.get("TRUTH", "aligned") == "raw"
+occ, free, top, flip = TA.consolidated(PH.TAG, not RAW)
+print("%s truth, all snapshots together: %d obstacle cells, %d free cells; %d cells seen as both in different snapshots" % ("raw" if RAW else "aligned", len(occ), len(free), flip))
 pairs = []
 for t0 in np.arange(PH.TH[0], PH.TH[-1], 20.0): pairs += PH.pairs_in(t0, t0 + 20.0, PH.YAW_MAX, 0.15)
 G = 400
@@ -49,7 +38,7 @@ nocc = {c for c in occ}
 fnear = np.array([any((c[0] + a, c[1] + b) in nocc for a in (-1, 0, 1) for b in (-1, 0, 1)) for c in cells])
 print("with one cell (0.5 m) of tolerance: recall %.0f %%; free cells above threshold that touch a true obstacle: %.0f %% of the false positives" %
       (100 * near[Y].mean(), 100 * fnear[(~Y) & (S >= thr)].mean()))
-ks = list(seen.keys()) + list(m.keys()); a0 = min(k[0] for k in ks); b0 = min(k[1] for k in ks); a1 = max(k[0] for k in ks); b1 = max(k[1] for k in ks)
+ks = list(occ) + list(free) + list(m.keys()); a0 = min(k[0] for k in ks); b0 = min(k[1] for k in ks); a1 = max(k[0] for k in ks); b1 = max(k[1] for k in ks)
 Tm = np.zeros((a1 - a0 + 1, b1 - b0 + 1), np.uint8); Sm = np.zeros_like(Tm)
 for k in free: Tm[k[0] - a0, k[1] - b0] = 110
 for k in occ: Tm[k[0] - a0, k[1] - b0] = 255
