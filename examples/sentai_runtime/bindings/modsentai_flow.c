@@ -248,6 +248,9 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_flow_body_read_obj,
 extern int sentai_prep_copy_cam_gray(int cam_id, uint8_t* dst, uint32_t* out_seq);
 extern int sentai_prep_copy_cam_gray_hi(int cam_id, uint8_t* dst, uint32_t* out_seq);
 extern void sentai_prep_gray_hi_enable(int on);
+extern int sentai_hirec_start(const char* dir, int div) __attribute__((weak));
+extern int sentai_hirec_stop(void) __attribute__((weak));
+extern void sentai_hirec_stats(uint32_t* out7) __attribute__((weak));
 static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
     // EXP-s287 debug capture: gray_snap(cam, 1, 2) prints the 320x240 snapshot as "H|cam|seq|320|240" plus
     // 240 lines of 640 hex characters and returns seq (None until a frame exists); gray_snap(cam, 1, 3)
@@ -260,6 +263,26 @@ static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
         char line[642];
         uint32_t seq = 0;
         if (mode == 3) { sentai_prep_gray_hi_enable(0); return mp_const_none; }
+        // EXP-s287 SD recorder (sentai_hirec.cc), driven through the same debug entry so that no new
+        // names are needed: (div, 1, 4) start into /log/hr keeping every div-th frame per camera,
+        // (0, 1, 5) stop and flush, (0, 1, 6) -> (active, records, drops, files, write_errors, mean_ms, max_ms).
+        if (mode >= 4 && mode <= 6) {
+            if (!sentai_hirec_start || !sentai_hirec_stop || !sentai_hirec_stats) return mp_const_none;
+            if (mode == 4) {
+                sentai_prep_gray_hi_enable(1);
+                return mp_obj_new_int(sentai_hirec_start("/log/hr", cam_id));
+            }
+            if (mode == 5) {
+                const int rc = sentai_hirec_stop();
+                sentai_prep_gray_hi_enable(0);
+                return mp_obj_new_int(rc);
+            }
+            uint32_t st[7] = {0, 0, 0, 0, 0, 0, 0};
+            sentai_hirec_stats(st);
+            mp_obj_t tup[7];
+            for (int i = 0; i < 7; ++i) tup[i] = mp_obj_new_int_from_uint(st[i]);
+            return mp_obj_new_tuple(7, tup);
+        }
         sentai_prep_gray_hi_enable(1);
         if (sentai_prep_copy_cam_gray_hi(cam_id, s_tmp_hi, &seq) != 0) return mp_const_none;
         mp_printf(&mp_plat_print, "H|%d|%u|320|240\n", cam_id, (unsigned)seq);

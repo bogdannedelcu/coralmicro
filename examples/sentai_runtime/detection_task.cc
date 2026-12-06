@@ -911,6 +911,9 @@ static volatile uint32_t s_prep_gray_hi_seq[2] = {0, 0};      // odd = being wri
 static volatile uint32_t s_prep_gray_hi_frame[2] = {0, 0};    // 80x60 sequence of the frame held
 static volatile uint32_t s_prep_gray_hi_on = 0;
 
+// Recorder hook (sentai_hirec.cc, board build only; weak so that SIM / emulator builds link without it).
+extern "C" void sentai_hirec_offer(int cam, uint32_t seq, const uint8_t* luma) __attribute__((weak));
+
 extern "C" void sentai_prep_gray_hi_enable(int on) {
     __atomic_store_n(&s_prep_gray_hi_on, on ? 1u : 0u, __ATOMIC_RELEASE);
 }
@@ -1025,6 +1028,9 @@ static uint32_t publish_aux_slots_from_raw(uint8_t* raw, int cam_id) {
                     __atomic_store_n(&s_prep_gray_hi_frame[cam_id],
                                      __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_RELAXED) >> 1, __ATOMIC_RELEASE);
                     __atomic_store_n(&s_prep_gray_hi_seq[cam_id], hs + 2u, __ATOMIC_RELEASE);
+                    if (sentai_hirec_offer) {
+                        sentai_hirec_offer(cam_id, __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_RELAXED) >> 1, d);
+                    }
                 }
                 sentai_prep_slot_commit(SENTAI_PREP_SLOT_FLOW_GRAY_80x60);
             }

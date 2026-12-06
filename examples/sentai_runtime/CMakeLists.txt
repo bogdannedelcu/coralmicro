@@ -275,6 +275,7 @@ add_executable_m7(sentai_runtime
     # every caller in the image.  M7 firmware only (not the M4 worker, not
     # the SIM build).  See the header comment of the file.
     sentai_memfast.c
+    sentai_hirec.cc  # EXP-s287 debug recorder (320x240 frames + pose to SD)
     sentai_explore.cc
     modsentai_hal.cc
     sentai_power.cc              # EXP-s279: sentai.sys.power_off (SNVS deep power-down, SRTC wake)
