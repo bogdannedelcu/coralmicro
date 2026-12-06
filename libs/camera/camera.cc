@@ -47,9 +47,11 @@ extern "C" {
     extern volatile uint32_t g_cam_buf_task_unknown;
     extern volatile int      g_cam_current_id;       // build #946 — sync from task ctx
     // W24-T20: runtime sensor geometry + receiver width divisor (camera_support.c).
-    // m_ncamera is NOT a non-cacheable MPU region (region 9 maps all SDRAM
-    // write-back), so the cache maintenance below must cover the whole live
-    // frame: g_runtime_cam_h rows of (g_runtime_cam_w / g_sentai_csi_wdiv) * 4 B.
+    // EXP-s281 (2026-12-06): m_ncamera (0x82000000..0x83FFFFFF) is now a real
+    // non-cacheable region (board.c: MPU region 9 covers only the lower 32 MB,
+    // the upper half falls to region 1, normal non-cacheable), so buffers there
+    // get no cache maintenance.  A frame buffer below 0x82000000 (none today)
+    // still gets it, and then it must cover the whole live frame: g_runtime_cam_h rows of (g_runtime_cam_w / g_sentai_csi_wdiv) * 4 B.
     // Sized by the compile-time VGA constants it covered only rows 0..239 of an
     // SXGA frame and every CPU reader of the rows above could see stale lines.
     extern volatile uint32_t g_runtime_cam_w;
@@ -1291,7 +1293,9 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
       DBG_OUTPUT ("CAMERA_RECEIVER_GetFullBuffer:status = OK, invalidate %u bytes\r\n",
                   (unsigned)LiveFrameBytes());
 #if (__CORTEX_M == 7) || (__CORTEX_M == 4)
-      DCACHE_InvalidateByRange(buffer, LiveFrameBytes());
+      if (buffer < 0x82000000u) {  // cacheable SDRAM only (EXP-s281)
+        DCACHE_InvalidateByRange(buffer, LiveFrameBytes());
+      }
 #if defined(__DSB)
   __DSB();
 #else
@@ -1357,7 +1361,9 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
 
     if (buffer) {
 #if (__CORTEX_M == 7) || (__CORTEX_M == 4)
-      DCACHE_CleanInvalidateByRange(buffer, LiveFrameBytes());
+      if (buffer < 0x82000000u) {  // cacheable SDRAM only (EXP-s281)
+        DCACHE_CleanInvalidateByRange(buffer, LiveFrameBytes());
+      }
 #endif
       status = CAMERA_RECEIVER_SubmitEmptyBuffer(&cameraReceiver, (uint32_t)buffer);
       DBG_OUTPUT ("CAMERA_RECEIVER_SubmitEmptyBuffer:status = %ld\r\n", status);

@@ -1,0 +1,48 @@
+diff --git a/libs/camera/camera.cc b/libs/camera/camera.cc
+index af0928cd..054058c0 100644
+--- a/libs/camera/camera.cc
++++ b/libs/camera/camera.cc
+@@ -1291,7 +1291,9 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
+       DBG_OUTPUT ("CAMERA_RECEIVER_GetFullBuffer:status = OK, invalidate %u bytes\r\n",
+                   (unsigned)LiveFrameBytes());
+ #if (__CORTEX_M == 7) || (__CORTEX_M == 4)
+-      DCACHE_InvalidateByRange(buffer, LiveFrameBytes());
++      if (buffer < 0x82000000u) { /* EXP-s281: m_ncamera is non-cacheable */
++        DCACHE_InvalidateByRange(buffer, LiveFrameBytes());
++      }
+ #if defined(__DSB)
+   __DSB();
+ #else
+@@ -1357,7 +1359,9 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
+ 
+     if (buffer) {
+ #if (__CORTEX_M == 7) || (__CORTEX_M == 4)
+-      DCACHE_CleanInvalidateByRange(buffer, LiveFrameBytes());
++      if (buffer < 0x82000000u) { /* EXP-s281: m_ncamera is non-cacheable */
++        DCACHE_CleanInvalidateByRange(buffer, LiveFrameBytes());
++      }
+ #endif
+       status = CAMERA_RECEIVER_SubmitEmptyBuffer(&cameraReceiver, (uint32_t)buffer);
+       DBG_OUTPUT ("CAMERA_RECEIVER_SubmitEmptyBuffer:status = %ld\r\n", status);
+diff --git a/third_party/modified/nxp/rt1176-sdk/board.c b/third_party/modified/nxp/rt1176-sdk/board.c
+index 450307fc..66f4853c 100644
+--- a/third_party/modified/nxp/rt1176-sdk/board.c
++++ b/third_party/modified/nxp/rt1176-sdk/board.c
+@@ -128,7 +128,7 @@ void BOARD_ConfigMPU(void)
+ 
+     /* Region 1 setting: Memory with Device type, not shareable, non-cacheable. */
+     MPU->RBAR = ARM_MPU_RBAR(1, 0x80000000U);
+-    MPU->RASR = ARM_MPU_RASR(0, ARM_MPU_AP_FULL, 2, 0, 0, 0, 0, ARM_MPU_REGION_SIZE_512MB);
++    MPU->RASR = ARM_MPU_RASR(0, ARM_MPU_AP_FULL, 1, 0, 0, 0, 0, ARM_MPU_REGION_SIZE_512MB); /* EXP-s281: normal, non-cacheable (was device) */
+ 
+     /* Region 2 setting: Memory with Device type, not shareable,  non-cacheable. */
+     MPU->RBAR = ARM_MPU_RBAR(2, 0x60000000U);
+@@ -163,7 +163,7 @@ void BOARD_ConfigMPU(void)
+ #ifdef USE_SDRAM
+     /* Region 9 setting: Memory with Normal type, not shareable, outer/inner write back */
+     MPU->RBAR = ARM_MPU_RBAR(9, 0x80000000U);
+-    MPU->RASR = ARM_MPU_RASR(0, ARM_MPU_AP_FULL, 0, 0, 1, 1, 0, ARM_MPU_REGION_SIZE_64MB);
++    MPU->RASR = ARM_MPU_RASR(0, ARM_MPU_AP_FULL, 0, 0, 1, 1, 0, ARM_MPU_REGION_SIZE_32MB); /* EXP-s281: lower 32 MB cached; 0x82000000.. (m_ncamera) falls to region 1 */
+ #endif
+ 
+     while ((size >> i) > 0x1U)
