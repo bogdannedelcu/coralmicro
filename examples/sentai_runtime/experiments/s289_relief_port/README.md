@@ -103,3 +103,14 @@ unchanged solver with other camera constants. Solver change: the yaw prior turns
 point. Untuned: r4 AUC 0.731 (769 cells; nadir 0.850, 623 cells), s3 0.744; false obstacle cells away from
 obstacles 20-32 % at 0.4 m. Most frame pairs are still rejected (tracking, plane fit, scale gate). Not on
 the board yet.
+
+### Forward camera, findings so far (host only)
+
+- Ground pixels of the rectified view must be square (KV = 0.75 KU): the solver turns the image rigidly.
+- Scale check corrected (AgentNeon): it assumed the image centre is the pivot of a yaw turn.
+- `cam1_prior_check.py`: after the pose prior the residual shift is 1.6 px in the rectified view (nadir
+  2.2 px), also in turns.
+- Frame pairs with a large yaw change spoil the cam-1 map. cam 1 alone, forward 0.2-1.3 heights, q90:
+  r4 0.784 without a limit, 0.860 with |yaw change| <= 0.10 rad; long flights with that limit: s2 0.798,
+  s3 0.754, s4 0.787 (nadir: 0.886 / 0.877 / 0.868). Looking further ahead (1.5-1.96 heights) is worse.
+- Not done: both cameras in one map.

@@ -602,13 +602,15 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     const int n_in = hom_ransac(a, q0, n_ok, &hr, inl);
     g->st.us_plane += now_us() - t_c;
     if (n_in == 0 || static_cast<float>(n_in) < INLIER_MIN * static_cast<float>(n_ok)) { g->st.pairs_h_fail++; return false; }
+    // Scale check: image shift of the ground between the two frames against the pose baseline.  hr maps the
+    // neighbour, already turned and shifted by the pose prior, onto the keyframe; for the ground plane and a
+    // true baseline of scale * B it moves the image centre by -(scale - 1) * B, whatever the yaw change and
+    // wherever the principal point lies (found by AgentNeon: the old form assumed the image centre is the
+    // pivot of the yaw turn, wrong for the forward camera's rectified view).
     const double ccx = 79.0, ccy = 59.0;
-    const double wx = ccx - tx, wy = ccy - ty;
-    const double kx = c * wx + sn * wy, ky = -sn * wx + c * wy;
     double hx, hy;
-    hom_apply(hr, kx, ky, &hx, &hy);
-    const float hsx = static_cast<float>(0.5 * (hx - ccx)), hsy = static_cast<float>(0.5 * (hy - ccy));
-    const float bix = -(hsx - (PXR / 4.0f) * (ps.pitch - pk.pitch)), biy = -(hsy + (PXR / 4.0f) * (ps.roll - pk.roll));
+    hom_apply(hr, ccx, ccy, &hx, &hy);
+    const float bix = bpx - static_cast<float>(0.5 * (hx - ccx)), biy = bpy - static_cast<float>(0.5 * (hy - ccy));
     const float scale = (bix * bpx + biy * bpy) / (bpx * bpx + bpy * bpy + 1e-6f);
     if (scale < SCALE_MIN || scale > SCALE_MAX) { g->st.pairs_scale_fail++; return false; }
     const float b160x = 2.0f * scale * bpx, b160y = 2.0f * scale * bpy;
