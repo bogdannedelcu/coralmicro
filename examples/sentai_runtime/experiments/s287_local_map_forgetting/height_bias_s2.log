@@ -1,0 +1,14 @@
+parallax_s2.npz: 11892 points with truth under them
+  truth says ground (and around):  7402 points, estimate median -0.01 m, 10th -0.32, 90th +0.35
+  truth 0.4-0.8 m:   213 points, truth median 0.67, estimate median 0.23 (ratio 0.34), estimate 25th -0.00, 75th 0.58; estimated below 0.3 m: 57 %
+  truth 0.8-1.2 m:   241 points, truth median 1.00, estimate median 0.16 (ratio 0.16), estimate 25th -0.04, 75th 0.67; estimated below 0.3 m: 60 %
+  truth 1.2-1.6 m:   596 points, truth median 1.43, estimate median 0.40 (ratio 0.28), estimate 25th 0.02, 75th 1.08; estimated below 0.3 m: 46 %
+  truth 1.6-2.2 m:   422 points, truth median 1.73, estimate median 0.37 (ratio 0.21), estimate 25th 0.01, 75th 0.99; estimated below 0.3 m: 47 %
+  estimate >= 0.8 m: 1172 points; truth under them median 0.16 m, truth within 0.1 m around 1.40 m; truth says ground around: 26 %
+ground0_s2.npz: 12021 points with truth under them
+  truth says ground (and around):  7673 points, estimate median -0.02 m, 10th -0.31, 90th +0.32
+  truth 0.4-0.8 m:   226 points, truth median 0.67, estimate median 0.19 (ratio 0.28), estimate 25th -0.02, 75th 0.55; estimated below 0.3 m: 59 %
+  truth 0.8-1.2 m:   226 points, truth median 1.01, estimate median 0.12 (ratio 0.12), estimate 25th -0.03, 75th 0.58; estimated below 0.3 m: 62 %
+  truth 1.2-1.6 m:   612 points, truth median 1.43, estimate median 0.25 (ratio 0.18), estimate 25th -0.02, 75th 1.05; estimated below 0.3 m: 51 %
+  truth 1.6-2.2 m:   410 points, truth median 1.72, estimate median 0.32 (ratio 0.19), estimate 25th -0.00, 75th 0.97; estimated below 0.3 m: 50 %
+  estimate >= 0.8 m: 1056 points; truth under them median 0.15 m, truth within 0.1 m around 1.43 m; truth says ground around: 25 %
