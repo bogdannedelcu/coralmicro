@@ -20,6 +20,9 @@ int sentai_prep_copy_cam_gray(int cam_id, uint8_t* dst, uint32_t* seq_out);
 }
 
 #include "sentai_geom.h"
+// sqrt / fabs / floor / round as single FPU instructions instead of libm
+// calls through SDRAM veneers (the build uses -fno-builtin).
+#include "sentai_fastmath.h"
 
 namespace {
 
@@ -76,7 +79,7 @@ inline float wrap_pi(float a) {
 }
 
 inline int16_t floor_div_int(float v, float step) {
-    return static_cast<int16_t>(floorf(v / step));
+    return static_cast<int16_t>(sentai_floorf(v / step));
 }
 
 inline int16_t clamp_i16(int v, int lo, int hi) {
@@ -675,13 +678,13 @@ inline void land_add_obs(int16_t gn, int16_t ge, float h_m, uint16_t weight, flo
     LandCell* c = land_get_or_create(gn, ge);
     if (!c) return;
     if (c->obs_votes < 60000) c->obs_votes += weight;
-    int16_t z_hi = clamp_i16(static_cast<int>(roundf(h_m * 10.0f)), -200, 600);
+    int16_t z_hi = clamp_i16(static_cast<int>(sentai_roundf(h_m * 10.0f)), -200, 600);
     // Low obstacles from nadir/close-range default base near z_surf unless elevated canopy/overhang
-    int16_t z_lo = clamp_i16(static_cast<int>(roundf((h_m > 3.2f ? (h_m - 1.5f) : z_surf_m) * 10.0f)), -200, 600);
+    int16_t z_lo = clamp_i16(static_cast<int>(sentai_roundf((h_m > 3.2f ? (h_m - 1.5f) : z_surf_m) * 10.0f)), -200, 600);
     if (z_lo < c->z0_dm) c->z0_dm = z_lo;
     if (z_hi > c->z1_dm) c->z1_dm = z_hi;
     if (c->flat_votes == 0) {
-        c->zsurf_dm = clamp_i16(static_cast<int>(roundf(z_surf_m * 10.0f)), -200, 600);
+        c->zsurf_dm = clamp_i16(static_cast<int>(sentai_roundf(z_surf_m * 10.0f)), -200, 600);
     }
     chunk_sync_micro_cell(*c);
 }
@@ -690,7 +693,7 @@ inline void land_add_flat(int16_t gn, int16_t ge, float z_surf_m) {
     LandCell* c = land_get_or_create(gn, ge);
     if (!c) return;
     if (c->flat_votes < 60000) c->flat_votes++;
-    int16_t zs = clamp_i16(static_cast<int>(roundf(z_surf_m * 10.0f)), -200, 600);
+    int16_t zs = clamp_i16(static_cast<int>(sentai_roundf(z_surf_m * 10.0f)), -200, 600);
     if (c->flat_votes == 1) c->zsurf_dm = zs;
     else c->zsurf_dm = static_cast<int16_t>((static_cast<int>(c->zsurf_dm) * 3 + zs) / 4);
     chunk_sync_micro_cell(*c);
@@ -737,10 +740,10 @@ float hx_eval_dyaw(const int8_t* hp1, const int8_t* hp2, float alt1,
             if (xb < 3.0f || xb >= 76.0f || yb < 3.0f || yb >= 56.0f) continue;
             float vg = bilin_80x60(hp2, xg, yg);
             float vb = bilin_80x60(hp2, xb, yb);
-            float dg = fabsf(va - vg);
-            float db = fabsf(va - vb);
+            float dg = sentai_fabsf(va - vg);
+            float db = sentai_fabsf(va - vb);
             s_diff += (dg < db) ? dg : db;
-            s_norm += fabsf(va) + 0.5f * (fabsf(vg) + fabsf(vb));
+            s_norm += sentai_fabsf(va) + 0.5f * (sentai_fabsf(vg) + sentai_fabsf(vb));
             cnt++;
         }
     }
@@ -761,7 +764,7 @@ int solve_helix_frame(int f2_idx, int* new_vox_out, float* dy_deg_out) {
     int n_cands = 0;
     for (int k = 0; k < s_hx_n1; ++k) {
         float dz_k = f2.alt - s_hx_t1[k].alt;
-        if (dz_k >= 3.2f && dz_k <= 11.8f && fabsf(wrap_pi(f2.yaw - s_hx_t1[k].yaw)) <= 0.22f) {
+        if (dz_k >= 3.2f && dz_k <= 11.8f && sentai_fabsf(wrap_pi(f2.yaw - s_hx_t1[k].yaw)) <= 0.22f) {
             cands[n_cands++] = k;
         }
     }
@@ -818,7 +821,7 @@ int solve_helix_frame(int f2_idx, int* new_vox_out, float* dy_deg_out) {
     for (int y = 6; y <= 52; y += 3) {
         for (int x = 8; x <= 75; x += 3) {
             float tex = 0.0f;
-            for (int o = 0; o < 9; ++o) tex += fabsf(static_cast<float>(f1.hp[(y + offs[o][1]) * kW + (x + offs[o][0])]));
+            for (int o = 0; o < 9; ++o) tex += sentai_fabsf(static_cast<float>(f1.hp[(y + offs[o][1]) * kW + (x + offs[o][0])]));
             if (tex < 26.0f) continue;
             float xg = -100.0f, yg = -100.0f;
             bool gnd_ok = cam1_proj_rigid(x, y, f1.alt, df, dr, dz, ct, st, dp, drl, 0.0f, &xg, &yg) &&
@@ -827,7 +830,7 @@ int solve_helix_frame(int f2_idx, int* new_vox_out, float* dy_deg_out) {
             if (gnd_ok) {
                 sad_g = 0.0f;
                 for (int o = 0; o < 9; ++o) {
-                    sad_g += fabsf(static_cast<float>(f1.hp[(y + offs[o][1]) * kW + (x + offs[o][0])]) -
+                    sad_g += sentai_fabsf(static_cast<float>(f1.hp[(y + offs[o][1]) * kW + (x + offs[o][0])]) -
                                    bilin_80x60(f2.hp, xg + offs[o][0], yg + offs[o][1]));
                 }
                 if (sad_g < 0.72f * (tex + 18.0f)) continue;
@@ -844,7 +847,7 @@ int solve_helix_frame(int f2_idx, int* new_vox_out, float* dy_deg_out) {
                 if (xz < 3.0f || xz >= 76.0f || yz < 3.0f || yz >= 56.0f) continue;
                 float sc = 0.0f;
                 for (int o = 0; o < 9; ++o) {
-                    sc += fabsf(static_cast<float>(f1.hp[(y + offs[o][1]) * kW + (x + offs[o][0])]) -
+                    sc += sentai_fabsf(static_cast<float>(f1.hp[(y + offs[o][1]) * kW + (x + offs[o][0])]) -
                                 bilin_80x60(f2.hp, xz + offs[o][0], yz + offs[o][1]));
                 }
                 sads_k[zi] = sc;
@@ -853,7 +856,7 @@ int solve_helix_frame(int f2_idx, int* new_vox_out, float* dy_deg_out) {
             if (b_k < 0) continue;
             if (gnd_ok) {
                 // Require genuine parallax separation from ground plane to stop low-object Z-overestimation!
-                float dpix_g = sqrtf((b_xz - xg) * (b_xz - xg) + (b_yz - yg) * (b_yz - yg));
+                float dpix_g = sentai_sqrtf((b_xz - xg) * (b_xz - xg) + (b_yz - yg) * (b_yz - yg));
                 if (dpix_g < 2.4f) continue;
                 float drop = (sad_g - b_sad) / (sad_g + 1.0f);
                 if (drop < 0.40f || (b_sad / (tex + 18.0f)) > 0.54f) continue;
@@ -883,7 +886,7 @@ int solve_helix_frame(int f2_idx, int* new_vox_out, float* dy_deg_out) {
             // Close-range plaza hits (pf < 19m) over ground-visible rays need stronger ground-parallax
             // separation so 1.8m pedestrians/umbrellas aren't lifted to z=6..10m floating boxes!
             if (gnd_ok && pf < 19.0f) {
-                float dpix_g2 = sqrtf((b_xz - xg) * (b_xz - xg) + (b_yz - yg) * (b_yz - yg));
+                float dpix_g2 = sentai_sqrtf((b_xz - xg) * (b_xz - xg) + (b_yz - yg) * (b_yz - yg));
                 if (dpix_g2 < 3.1f) continue;
             }
             float wn = f1.lx + pf * cy - pr * sy;
@@ -906,7 +909,7 @@ int solve_helix_frame(int f2_idx, int* new_vox_out, float* dy_deg_out) {
             if (i == j) continue;
             float ddn = s_raw_hits[i].wn - s_raw_hits[j].wn;
             float dde = s_raw_hits[i].we - s_raw_hits[j].we;
-            if (ddn * ddn + dde * dde < 11.0f && fabsf(s_raw_hits[i].he - s_raw_hits[j].he) < 2.6f) {
+            if (ddn * ddn + dde * dde < 11.0f && sentai_fabsf(s_raw_hits[i].he - s_raw_hits[j].he) < 2.6f) {
                 ok = true; break;
             }
         }
@@ -937,10 +940,10 @@ int solve_cam1_step(const int8_t* hpA, const int8_t* hpB,
                     float df, float dr, float dz, float dyaw, float dpitch, float droll,
                     int32_t pid) {
     // Allow EITHER horizontal motion (bh >= 0.65m, |dz| <= 0.85*bh) OR clean vertical takeoff climb (dz >= +1.25m)!
-    float bh = sqrtf(df * df + dr * dr);
+    float bh = sentai_sqrtf(df * df + dr * dr);
     bool vclimb = (dz >= 1.25f && altA >= 2.8f && altA <= 13.5f &&
-                   fabsf(dpitch) <= 0.06f && fabsf(droll) <= 0.06f && fabsf(dyaw) <= 0.07f);
-    if (!vclimb && (bh < 0.65f || fabsf(dz) > 0.85f * bh)) return 0;
+                   sentai_fabsf(dpitch) <= 0.06f && sentai_fabsf(droll) <= 0.06f && sentai_fabsf(dyaw) <= 0.07f);
+    if (!vclimb && (bh < 0.65f || sentai_fabsf(dz) > 0.85f * bh)) return 0;
     float ct = cosf(dyaw), st = sinf(dyaw);
     float cy = cosf(yawA), sy = sinf(yawA);
     static const int8_t offs[9][2] = {
@@ -956,7 +959,7 @@ int solve_cam1_step(const int8_t* hpA, const int8_t* hpB,
     for (int y = 8; y <= 52; y += stride) {
         for (int x = 10; x <= 70; x += stride) {
             float tex = 0.0f;
-            for (int o = 0; o < 9; ++o) tex += fabsf(static_cast<float>(hpA[(y + offs[o][1]) * kW + (x + offs[o][0])]));
+            for (int o = 0; o < 9; ++o) tex += sentai_fabsf(static_cast<float>(hpA[(y + offs[o][1]) * kW + (x + offs[o][0])]));
             if (tex < (low_alt ? 26.0f : 30.0f)) continue;
 
             float xg = -100.0f, yg = -100.0f;
@@ -966,7 +969,7 @@ int solve_cam1_step(const int8_t* hpA, const int8_t* hpB,
             if (gnd_ok) {
                 sad_g = 0.0f;
                 for (int o = 0; o < 9; ++o) {
-                    sad_g += fabsf(static_cast<float>(hpA[(y + offs[o][1]) * kW + (x + offs[o][0])]) -
+                    sad_g += sentai_fabsf(static_cast<float>(hpA[(y + offs[o][1]) * kW + (x + offs[o][0])]) -
                                    bilin_80x60(hpB, xg + offs[o][0], yg + offs[o][1]));
                 }
                 if (sad_g < 0.72f * (tex + 18.0f)) continue;
@@ -983,7 +986,7 @@ int solve_cam1_step(const int8_t* hpA, const int8_t* hpB,
                 if (xz < 3.0f || xz >= 76.0f || yz < 3.0f || yz >= 56.0f) continue;
                 float sc = 0.0f;
                 for (int o = 0; o < 9; ++o) {
-                    sc += fabsf(static_cast<float>(hpA[(y + offs[o][1]) * kW + (x + offs[o][0])]) -
+                    sc += sentai_fabsf(static_cast<float>(hpA[(y + offs[o][1]) * kW + (x + offs[o][0])]) -
                                 bilin_80x60(hpB, xz + offs[o][0], yz + offs[o][1]));
                 }
                 sads_k[zi] = sc;
@@ -991,7 +994,7 @@ int solve_cam1_step(const int8_t* hpA, const int8_t* hpB,
             }
             if (b_k < 0) continue;
             if (gnd_ok) {
-                float dpix_g = sqrtf((b_xz - xg) * (b_xz - xg) + (b_yz - yg) * (b_yz - yg));
+                float dpix_g = sentai_sqrtf((b_xz - xg) * (b_xz - xg) + (b_yz - yg) * (b_yz - yg));
                 if (dpix_g < 1.8f) continue;
                 float drop = (sad_g - b_sad) / (sad_g + 1.0f);
                 if (drop < 0.34f || (b_sad / (tex + 18.0f)) > 0.58f) continue;
@@ -1033,7 +1036,7 @@ int solve_cam1_step(const int8_t* hpA, const int8_t* hpB,
         for (int j = 0; j < n_raw; ++j) {
             if (i == j) continue;
             float ddn = h.wn - s_raw_hits[j].wn, dde = h.we - s_raw_hits[j].we;
-            if (ddn * ddn + dde * dde < max_r2 && fabsf(h.he - s_raw_hits[j].he) < 3.0f) {
+            if (ddn * ddn + dde * dde < max_r2 && sentai_fabsf(h.he - s_raw_hits[j].he) < 3.0f) {
                 ok = true; break;
             }
         }
@@ -1063,11 +1066,11 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
                     float df, float dr, float dpitch, float droll,
                     int32_t pid) {
     if (alt_m < 4.0f) return 0;
-    if (fabsf(dpitch) > 0.08f || fabsf(droll) > 0.08f) return 0;
+    if (sentai_fabsf(dpitch) > 0.08f || sentai_fabsf(droll) > 0.08f) return 0;
 
     float tx = ((C0_TX_F * df + C0_TX_R * dr) / alt_m) * 40.0f;
     float ty = ((C0_TY_F * df + C0_TY_R * dr) / alt_m) * 30.0f;
-    float tnorm = sqrtf(tx * tx + ty * ty);
+    float tnorm = sentai_sqrtf(tx * tx + ty * ty);
     if (tnorm < 2.2f || tnorm > 32.0f) return 0;
 
     // Tilt between the two frames moves the whole ground image without any parallax: +C0_PX_RAD px along u
@@ -1077,8 +1080,8 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
     const float ay = -C0_PX_RAD * droll;
 
     // 1. Dominant surface shift (gx, gy) — searches wide at high alt (rooftops/rivers) or +-6px locally at low alt!
-    int gx = static_cast<int>(roundf(tx + ax));
-    int gy = static_cast<int>(roundf(ty + ay));
+    int gx = static_cast<int>(sentai_roundf(tx + ax));
+    int gy = static_cast<int>(sentai_roundf(ty + ay));
     float best_sc = 1e9f;
     const bool low_alt = (alt_m <= 14.5f);
 
@@ -1158,7 +1161,7 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
     float cy = cosf(yawA), sy = sinf(yawA);
     // Ground motion due to translation only (tilt part removed) -> comparable with the baseline (tx, ty).
     const float gtx = static_cast<float>(gx) - ax, gty = static_cast<float>(gy) - ay;
-    float gnorm = sqrtf(gtx * gtx + gty * gty);
+    float gnorm = sentai_sqrtf(gtx * gtx + gty * gty);
     float align = (gnorm > 0.5f && tnorm > 0.5f) ? ((gtx * tx + gty * ty) / (gnorm * tnorm)) : 0.0f;
 
     // 2. Measure real surface elevation z_surf directly under drone (rooftops z>0 & sunken rivers/quays z<0)
@@ -1170,8 +1173,8 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
             (gnorm < 0.65f * tnorm || gnorm > 1.45f * tnorm)) {
             float z_dom = clampf(alt_m * (tnorm / gnorm), 1.8f, alt_m + 14.0f);
             float z_est = alt_m - z_dom;
-            if (fabsf(z_est) >= 2.8f) {
-                if (s_z_surf_cnt > 0 && fabsf(z_est - s_z_surf_cand) < 1.5f) {
+            if (sentai_fabsf(z_est) >= 2.8f) {
+                if (s_z_surf_cnt > 0 && sentai_fabsf(z_est - s_z_surf_cand) < 1.5f) {
                     s_z_surf_cnt++;
                     s_z_surf_cand = 0.5f * (z_est + s_z_surf_cand);
                     if (s_z_surf_cnt >= 3) z_surf = s_z_surf_cand;
@@ -1188,9 +1191,9 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
     } else if (align >= 0.92f && gnorm >= 4.0f && tnorm >= 6.0f && best_sc < 0.52f) {
         float z_dom = clampf(alt_m * (tnorm / gnorm), 1.8f, alt_m + 14.0f);
         float z_est = alt_m - z_dom;
-        if (fabsf(z_est) < 2.0f) {
+        if (sentai_fabsf(z_est) < 2.0f) {
             s_z_surf_cand = 0.0f; s_z_surf_cnt = 0; z_surf = 0.0f;
-        } else if (s_z_surf_cnt > 0 && fabsf(z_est - s_z_surf_cand) < 2.0f) {
+        } else if (s_z_surf_cnt > 0 && sentai_fabsf(z_est - s_z_surf_cand) < 2.0f) {
             z_surf = 0.5f * (z_est + s_z_surf_cand);
             s_z_surf_cand = z_surf;
             if (s_z_surf_cnt < 10) s_z_surf_cnt++;
@@ -1307,7 +1310,7 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
                         float va = static_cast<float>(hpA[(y + offs5[o][1]) * kW + (x + offs5[o][0])]);
                         int ib = (iy + offs5[o][1]) * kW + (ix + offs5[o][0]);
                         float vb = hpB[ib] * w00 + hpB[ib + 1] * w10 + hpB[ib + kW] * w01 + hpB[ib + kW + 1] * w11;
-                        sc += fabsf(va - vb);
+                        sc += sentai_fabsf(va - vb);
                     }
                     if (sc < best_sad) { best_sad = sc; best_h = hcs[hi]; }
                 }
@@ -1344,7 +1347,7 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
     }
 
     // 4. High-altitude open-ground epipolar nadir sweep -> Level 0 (2.0m 3D voxels)
-    float err_gt = sqrtf((gtx - tx) * (gtx - tx) + (gty - ty) * (gty - ty));
+    float err_gt = sentai_sqrtf((gtx - tx) * (gtx - tx) + (gty - ty) * (gty - ty));
     if (err_gt > 6.5f) return 0;
     float h_max = (alt_m - 2.0f < 26.0f) ? (alt_m - 2.0f) : 26.0f;
     float hcs[18], stx[18], sty[18];
@@ -1382,7 +1385,7 @@ int solve_cam0_step(const int8_t* hpA, const int8_t* hpB,
                     float va = static_cast<float>(hpA[(y + offs9[o][1]) * kW + (x + offs9[o][0])]);
                     int ib = (iy + offs9[o][1]) * kW + (ix + offs9[o][0]);
                     float vb = hpB[ib] * w00 + hpB[ib + 1] * w10 + hpB[ib + kW] * w01 + hpB[ib + kW + 1] * w11;
-                    sc += fabsf(va - vb);
+                    sc += sentai_fabsf(va - vb);
                 }
                 if (sc < best_sad) { best_sad = sc; best_h = hcs[hi]; }
             }
@@ -1410,7 +1413,7 @@ int solve_cam0_climb(const int8_t* hpA, const int8_t* hpB,
                      float df, float dr, float dpitch, float droll) {
     float dz = altB - altA;
     if (altA < 2.6f || altA > 11.5f || dz < 1.25f || dz > 3.2f) return 0;
-    if (fabsf(dpitch) > 0.06f || fabsf(droll) > 0.06f) return 0;
+    if (sentai_fabsf(dpitch) > 0.06f || sentai_fabsf(droll) > 0.06f) return 0;
 
     float cy = cosf(yawA), sy = sinf(yawA);
     // Calibrated cam0 principal point (d_fwd=0, d_rgt=0)
@@ -1465,7 +1468,7 @@ int solve_cam0_climb(const int8_t* hpA, const int8_t* hpB,
             for (int o = 0; o < 5; ++o) {
                 float va = static_cast<float>(hpA[(y + offs5[o][1]) * kW + (x + offs5[o][0])]);
                 float vb = bilin_80x60(hpB, xbg + offs5[o][0], ybg + offs5[o][1]);
-                sad_g += fabsf(va - vb);
+                sad_g += sentai_fabsf(va - vb);
             }
             if (sad_g < 0.56f * static_cast<float>(tex + 12)) {
                 // Clean ground match -> verified-flat tile right from takeoff!
@@ -1489,11 +1492,11 @@ int solve_cam0_climb(const int8_t* hpA, const int8_t* hpB,
                 for (int o = 0; o < 5; ++o) {
                     float va = static_cast<float>(hpA[(y + offs5[o][1]) * kW + (x + offs5[o][0])]);
                     float vb = bilin_80x60(hpB, xb + offs5[o][0], yb + offs5[o][1]);
-                    sc += fabsf(va - vb);
+                    sc += sentai_fabsf(va - vb);
                 }
                 if (sc < best_sad) { best_sad = sc; best_h = hcs[hi]; best_xb = xb; best_yb = yb; }
             }
-            float dpix = sqrtf((best_xb - xbg) * (best_xb - xbg) + (best_yb - ybg) * (best_yb - ybg));
+            float dpix = sentai_sqrtf((best_xb - xbg) * (best_xb - xbg) + (best_yb - ybg) * (best_yb - ybg));
             float drop = (sad_g - best_sad) / (sad_g + 1.0f);
             if (best_h >= 0.8f && dpix >= 1.5f && drop >= 0.36f &&
                 best_sad <= 0.58f * static_cast<float>(tex + 10)) {
@@ -1575,7 +1578,7 @@ void land_res_add(int16_t gn, int16_t ge, uint32_t q4, float z_surf_m) {
     c->res_sum += q4;
     const int after = land_class(*c);
     if (after == before) return;
-    c->zsurf_dm = clamp_i16(static_cast<int>(roundf(z_surf_m * 10.0f)), -200, 600);
+    c->zsurf_dm = clamp_i16(static_cast<int>(sentai_roundf(z_surf_m * 10.0f)), -200, 600);
     if (after == 1 && c->z1_dm < -30000) {          // height unknown from the residual alone: nominal 1.5 m column
         c->z0_dm = c->zsurf_dm;
         c->z1_dm = static_cast<int16_t>(c->zsurf_dm + 15);
@@ -1680,22 +1683,22 @@ float res_reg_cost(const int8_t* hpA, const int8_t* hpB, int dx, int dy) {
 // Returns the number of pixels added to the grid (0 = pair not usable).
 int solve_cam0_resid(const ResKf& A, const int8_t* hpB, float lx, float ly, float alt, float yaw,
                      float pitch, float roll) {
-    const float dalt = fabsf(alt - A.alt);
+    const float dalt = sentai_fabsf(alt - A.alt);
     if (A.alt < 4.0f || dalt > 0.02f * A.alt) return 0;
-    if (fabsf(wrap_pi(yaw - A.yaw)) > 0.03f) return 0;
+    if (sentai_fabsf(wrap_pi(yaw - A.yaw)) > 0.03f) return 0;
     const float dpitch = pitch - A.pitch, droll = roll - A.roll;
-    if (fabsf(dpitch) > 0.08f || fabsf(droll) > 0.08f) return 0;
+    if (sentai_fabsf(dpitch) > 0.08f || sentai_fabsf(droll) > 0.08f) return 0;
     const float cy = cosf(A.yaw), sy = sinf(A.yaw);
     const float dn = lx - A.n, de = ly - A.e;
     const float df = dn * cy + de * sy, dr = -dn * sy + de * cy;
     const float tx = (C0_TX_F * df / A.alt) * 40.0f;
     const float ty = (C0_TY_R * dr / A.alt) * 30.0f;
-    const float tnorm = sqrtf(tx * tx + ty * ty);
+    const float tnorm = sentai_sqrtf(tx * tx + ty * ty);
     if (tnorm < kResMinPx || tnorm > kResMaxPx) return 0;
 
     // 1. ground registration: integer search around the pose + tilt guess, then a parabola per axis
-    const int cx0 = static_cast<int>(roundf(tx + C0_PX_RAD * dpitch));
-    const int cy0 = static_cast<int>(roundf(ty - C0_PX_RAD * droll));
+    const int cx0 = static_cast<int>(sentai_roundf(tx + C0_PX_RAD * dpitch));
+    const int cy0 = static_cast<int>(sentai_roundf(ty - C0_PX_RAD * droll));
     float cost[2 * kResSearch + 1][2 * kResSearch + 1];
     float best = 1e9f, sum_all = 0.0f;
     int bi = 0, bj = 0, n_all = 0;
@@ -1721,7 +1724,7 @@ int solve_cam0_resid(const ResKf& A, const int8_t* hpB, float lx, float ly, floa
     }
 
     // 2. dense residual |A - B(registered)|, bilinear in B
-    const int ix0 = static_cast<int>(floorf(gx)), iy0 = static_cast<int>(floorf(gy));
+    const int ix0 = static_cast<int>(sentai_floorf(gx)), iy0 = static_cast<int>(sentai_floorf(gy));
     const float wx = gx - static_cast<float>(ix0), wy = gy - static_cast<float>(iy0);
     const float w00 = (1.0f - wx) * (1.0f - wy), w10 = wx * (1.0f - wy), w01 = (1.0f - wx) * wy, w11 = wx * wy;
     memset(s_res_d, 255, sizeof(s_res_d));
@@ -1733,7 +1736,7 @@ int solve_cam0_resid(const ResKf& A, const int8_t* hpB, float lx, float ly, floa
             if (xb < 2 || xb >= kW - 3) continue;
             const int ib = yb * kW + xb;
             const float vb = hpB[ib] * w00 + hpB[ib + 1] * w10 + hpB[ib + kW] * w01 + hpB[ib + kW + 1] * w11;
-            float d = fabsf(static_cast<float>(A.hp[y * kW + x]) - vb);
+            float d = sentai_fabsf(static_cast<float>(A.hp[y * kW + x]) - vb);
             s_res_d[y * kW + x] = static_cast<uint8_t>((d > 254.0f) ? 254.0f : d);
         }
     }
@@ -1749,14 +1752,14 @@ int solve_cam1_resid(const ResKf& A, const int8_t* hpB, float lx, float ly, floa
                      float pitch, float roll) {
     const float zA = A.alt - s_z_surf;
     const float dz = alt - A.alt;
-    if (zA < 4.0f || fabsf(dz) > 0.02f * A.alt) return 0;
+    if (zA < 4.0f || sentai_fabsf(dz) > 0.02f * A.alt) return 0;
     const float dyaw = wrap_pi(yaw - A.yaw);
-    if (fabsf(dyaw) > 0.03f) return 0;
+    if (sentai_fabsf(dyaw) > 0.03f) return 0;
     const float dpitch = pitch - A.pitch, droll = roll - A.roll;
-    if (fabsf(dpitch) > 0.08f || fabsf(droll) > 0.08f) return 0;
+    if (sentai_fabsf(dpitch) > 0.08f || sentai_fabsf(droll) > 0.08f) return 0;
     const float cy = cosf(A.yaw), sy = sinf(A.yaw);
     const float dn = lx - A.n, de = ly - A.e;
-    const float bh = sqrtf(dn * dn + de * de);
+    const float bh = sentai_sqrtf(dn * dn + de * de);
     if (bh < 0.07f * zA || bh > 0.20f * zA) return 0;
     const float df = dn * cy + de * sy, dr = -dn * sy + de * cy;
     const float ct = cosf(dyaw), st = sinf(dyaw);
@@ -1770,8 +1773,8 @@ int solve_cam1_resid(const ResKf& A, const int8_t* hpB, float lx, float ly, floa
             if (!cam1_proj_rigid(static_cast<float>(x), static_cast<float>(y), zA, df, dr, dz, ct, st,
                                  dpitch, droll, 0.0f, &xg, &yg)) continue;
             if (xg < -100.0f || xg > 180.0f || yg < -100.0f || yg > 160.0f) continue;
-            s_c1_mx[i] = static_cast<int16_t>(roundf(xg * 16.0f));
-            s_c1_my[i] = static_cast<int16_t>(roundf(yg * 16.0f));
+            s_c1_mx[i] = static_cast<int16_t>(sentai_roundf(xg * 16.0f));
+            s_c1_my[i] = static_cast<int16_t>(sentai_roundf(yg * 16.0f));
         }
     }
 
@@ -1820,7 +1823,7 @@ int solve_cam1_resid(const ResKf& A, const int8_t* hpB, float lx, float ly, floa
         if (s_c1_mx[k] == -32768) continue;
         const float fx = static_cast<float>(s_c1_mx[k]) * 0.0625f + gx, fy = static_cast<float>(s_c1_my[k]) * 0.0625f + gy;
         if (fx < 2.0f || fx >= static_cast<float>(kW - 3) || fy < 2.0f || fy >= static_cast<float>(kH - 3)) continue;
-        const float d = fabsf(static_cast<float>(A.hp[k]) - bilin_80x60(hpB, fx, fy));
+        const float d = sentai_fabsf(static_cast<float>(A.hp[k]) - bilin_80x60(hpB, fx, fy));
         s_res_d[k] = static_cast<uint8_t>((d > 254.0f) ? 254.0f : d);
     }
     return res_accumulate(1, A, cy, sy);
@@ -1829,7 +1832,7 @@ int solve_cam1_resid(const ResKf& A, const int8_t* hpB, float lx, float ly, floa
 // Called every step for one camera: takes a frame every kResStepM of travel and pairs it with the ring.
 int resid_layer_step(int cid, float alt, float lx, float ly, float yaw, float pitch, float roll, uint32_t now_ms) {
     if (cid < 0 || cid > 1) return 0;
-    if (alt < 4.0f || alt > 14.5f || fabsf(roll) > 0.14f || fabsf(pitch) > 0.14f) return 0;
+    if (alt < 4.0f || alt > 14.5f || sentai_fabsf(roll) > 0.14f || sentai_fabsf(pitch) > 0.14f) return 0;
     if (s_rk_have_last[cid]) {
         const float dn = lx - s_rk_last_n[cid], de = ly - s_rk_last_e[cid];
         if (dn * dn + de * de < kResStepM * kResStepM) return 0;
@@ -1999,18 +2002,18 @@ int sentai_geom_step(float alt, float lx, float ly, float yaw, float pitch, floa
         if (!(cam_mask & (1 << cid))) continue;
         CamKf& kf = s_kf[cid];
         float max_rp = (cid == 1) ? 0.20f : 0.14f;
-        if (fabsf(roll) > max_rp || fabsf(pitch) > max_rp) {
+        if (sentai_fabsf(roll) > max_rp || sentai_fabsf(pitch) > max_rp) {
             kf.valid = false;
             continue;
         }
         if (kf.valid) {
             float dn = lx - kf.n, de = ly - kf.e;
-            float bh = sqrtf(dn * dn + de * de);
-            float dyaw = fabsf(wrap_pi(yaw - kf.yaw));
+            float bh = sentai_sqrtf(dn * dn + de * de);
+            float dyaw = sentai_fabsf(wrap_pi(yaw - kf.yaw));
             float dz_signed = alt - kf.alt;
-            float dalt = fabsf(dz_signed);
-            float dp = fabsf(pitch - kf.pitch);
-            float drl = fabsf(roll - kf.roll);
+            float dalt = sentai_fabsf(dz_signed);
+            float dp = sentai_fabsf(pitch - kf.pitch);
+            float drl = sentai_fabsf(roll - kf.roll);
             // During clean vertical takeoff climb (alt<=13.5m, dz>=0, bh<=1.0m), allow up to 2.8m climb baseline!
             // During descent or horizontal cruise, keep strict cam0 |dalt| <= 0.55m to prevent dive noise!
             bool allow_vclimb = (alt <= 13.5f && dz_signed >= -0.15f && bh <= 1.0f);
@@ -2036,13 +2039,13 @@ int sentai_geom_step(float alt, float lx, float ly, float yaw, float pitch, floa
         }
 
         float dn = lx - kf.n, de = ly - kf.e;
-        float bh = sqrtf(dn * dn + de * de);
+        float bh = sentai_sqrtf(dn * dn + de * de);
         float dz_cur = alt - kf.alt;
         float min_bh = (cid == 1) ? clampf(0.14f * alt, 0.85f, 1.30f)
                                   : clampf(0.12f * alt, 0.65f, 1.50f);
         bool vclimb_ready = (dz_cur >= 1.35f && alt <= 13.5f && bh <= 1.0f &&
-                             fabsf(pitch - kf.pitch) <= 0.06f && fabsf(roll - kf.roll) <= 0.06f &&
-                             fabsf(wrap_pi(yaw - kf.yaw)) <= 0.07f);
+                             sentai_fabsf(pitch - kf.pitch) <= 0.06f && sentai_fabsf(roll - kf.roll) <= 0.06f &&
+                             sentai_fabsf(wrap_pi(yaw - kf.yaw)) <= 0.07f);
         bool horiz_ready = (alt >= 3.8f && bh >= min_bh);
         if (!horiz_ready && !vclimb_ready) continue;
 
@@ -2076,7 +2079,7 @@ int sentai_geom_step(float alt, float lx, float ly, float yaw, float pitch, floa
                 // Pure-geometry vertical takeoff zoom-out stereo -> people + ground right from 2.6m!
                 hc0 = solve_cam0_climb(kf.hp, s_tmp_hp, kf_alt, alt, kf_yaw, kf_n, kf_e,
                                        df, dr, dpitch, droll);
-            } else if (fabsf(dz) <= 0.35f * bh) {
+            } else if (sentai_fabsf(dz) <= 0.35f * bh) {
                 float alt_m = 0.5f * (kf_alt + alt);
                 hc0 = solve_cam0_step(kf.hp, s_tmp_hp, alt_m, kf_yaw, kf_n, kf_e,
                                       df, dr, dpitch, droll, pid);
@@ -2302,7 +2305,7 @@ int sentai_geom_fwd_hazard(float lx, float ly, float alt, float yaw,
         float be = v.ge * 2.0f + 1.0f - ly;
         float pf = bn * cy + be * sy;
         float pr = -bn * sy + be * cy;
-        if (pf >= 0.8f && pf <= lookahead_m && fabsf(pr) <= half_w_m) {
+        if (pf >= 0.8f && pf <= lookahead_m && sentai_fabsf(pr) <= half_w_m) {
             if (pf < best_d) { best_d = pf; bz0 = z0; bz1 = z1; }
         }
     }
@@ -2317,7 +2320,7 @@ int sentai_geom_fwd_hazard(float lx, float ly, float alt, float yaw,
             float be = (c.ge + 0.5f) * 0.5f - ly;
             float pf = bn * cy + be * sy;
             float pr = -bn * sy + be * cy;
-            if (pf >= 0.6f && pf <= lookahead_m && fabsf(pr) <= half_w_m) {
+            if (pf >= 0.6f && pf <= lookahead_m && sentai_fabsf(pr) <= half_w_m) {
                 if (pf < best_d) { best_d = pf; bz0 = z0; bz1 = z1; }
             }
         }
@@ -2341,14 +2344,14 @@ void sentai_geom_pick_pad(float cx, float cy, float max_r,
         float md = 99.0f;
         for (int i = 0; i < n_extra; ++i) {
             float dn = px - extra_xy[2 * i], de = py - extra_xy[2 * i + 1];
-            float d = sqrtf(dn * dn + de * de);
+            float d = sentai_sqrtf(dn * dn + de * de);
             if (d < md) md = d;
         }
         for (int i = 0; i < kLandCap; ++i) {
             if (!is_land_haz(s_land[i])) continue;
             float dn = px - (s_land[i].gn + 0.5f) * 0.5f;
             float de = py - (s_land[i].ge + 0.5f) * 0.5f;
-            float d = sqrtf(dn * dn + de * de) - 0.25f;
+            float d = sentai_sqrtf(dn * dn + de * de) - 0.25f;
             if (d < 0.0f) d = 0.0f;
             if (d < md) md = d;
         }
@@ -2359,7 +2362,7 @@ void sentai_geom_pick_pad(float cx, float cy, float max_r,
             if (v.gz > 4) continue;
             float dn = px - (v.gn * 2.0f + 1.0f);
             float de = py - (v.ge * 2.0f + 1.0f);
-            float d = sqrtf(dn * dn + de * de) - 1.0f;
+            float d = sentai_sqrtf(dn * dn + de * de) - 1.0f;
             if (d < 0.0f) d = 0.0f;
             if (d < md) md = d;
         }
@@ -2373,7 +2376,7 @@ void sentai_geom_pick_pad(float cx, float cy, float max_r,
         if (!is_land_flat(c)) continue;
         float px = (c.gn + 0.5f) * 0.5f;
         float py = (c.ge + 0.5f) * 0.5f;
-        float r = sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
+        float r = sentai_sqrtf((px - cx) * (px - cx) + (py - cy) * (py - cy));
         if (r > max_r + 1.5f) continue;
         flat_cands++;
         float md = clr_at(px, py);

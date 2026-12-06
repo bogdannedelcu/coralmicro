@@ -41,6 +41,9 @@
 
 #include "examples/sentai_runtime/flow_shared.h"
 #include "examples/sentai_runtime/sentai_fft_shim.h"
+// sentai_sqrtf(): VSQRT inline instead of a libm call per FFT bin (the
+// build uses -fno-builtin; libm lives in SDRAM behind a veneer).
+#include "examples/sentai_runtime/sentai_fastmath.h"
 // sentai_fft_shim.h pulls in CMSIS arm_math.h on ARM and a portable
 // FFTW3-backed shim on SIM (gated by SENTAI_PLATFORM_SIM).  Same call
 // site `sentai_cfft_f32(s_cfft, ...)` works on both targets.
@@ -479,7 +482,7 @@ extern "C" void sentai_flow_phase_corr_compute_at(int pipe_id,
             xr = 0.0f; xi = 0.0f;
             bad_count++;
         }
-        float mag = sqrtf(xr * xr + xi * xi) + 1e-10f;
+        float mag = sentai_sqrtf(xr * xr + xi * xi) + 1e-10f;
         float nr = xr / mag;
         float ni = xi / mag;
         if (!(nr == nr) || !(ni == ni)) {
@@ -835,7 +838,7 @@ static int subblock_phase_corr(const uint8_t* gray, int y0, int x0, int idx,
         float pr = s_sub_prev[idx][i * 2 + 0], pi = s_sub_prev[idx][i * 2 + 1];
         float xr = cr * pr + ci * pi;
         float xi = ci * pr - cr * pi;
-        float mag = sqrtf(xr * xr + xi * xi) + 1e-10f;
+        float mag = sentai_sqrtf(xr * xr + xi * xi) + 1e-10f;
         s_sub_cross[i * 2 + 0] = xr / mag;
         s_sub_cross[i * 2 + 1] = xi / mag;
     }

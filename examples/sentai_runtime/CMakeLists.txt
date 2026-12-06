@@ -270,6 +270,11 @@ add_executable_m7(sentai_runtime
     sentai_fr.cc
     sentai_fr_task.cc
     sentai_log.c
+    # Word-wise memcpy / memset / memmove in ITCM (.ramfunc.*).  Strong
+    # definitions: they replace the byte-per-pass newlib-nano versions for
+    # every caller in the image.  M7 firmware only (not the M4 worker, not
+    # the SIM build).  See the header comment of the file.
+    sentai_memfast.c
     sentai_explore.cc
     modsentai_hal.cc
     sentai_power.cc              # EXP-s279: sentai.sys.power_off (SNVS deep power-down, SRTC wake)
