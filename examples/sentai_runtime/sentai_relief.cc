@@ -564,7 +564,9 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     const float dfk = tn * cyk + te * syk, drk = -tn * syk + te * cyk;
     const float du = (W / 2.0f) * dfk / (g->ku * zs) + (PXR / 2.0f) * (pk.pitch - ps.pitch);
     const float dv = (H / 2.0f) * drk / (g->kv * zs) - (PXR / 2.0f) * (pk.roll - ps.roll);
-    const float c = cosf(-dyaw), sn = sinf(-dyaw), cx = W / 2.0f, cy = H / 2.0f;
+    // A yaw change turns the image about the principal point (the pixel under the camera), which is the image
+    // centre shifted by the offsets; for a ground-rectified forward view it lies far outside the image.
+    const float c = cosf(-dyaw), sn = sinf(-dyaw), cx = W / 2.0f + 0.5f * g->u_off, cy = H / 2.0f + 0.5f * g->v_off;
     const float tx = cx - c * cx + sn * cy + du, ty = cy - sn * cx - c * cy + dv;
 
     const uint32_t t_a = now_us();

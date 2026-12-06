@@ -93,3 +93,13 @@ Console export uses the 85th percentile (false obstacle cells 25.5 -> 19.8 % on 
 (camera restored afterwards) -> `truth_plaza.npz`; `plaza_compare.py <tag>` compares a board map with it
 (`plaza_r6.png`): 81 % of obstacle cells found, 24 % of free cells flagged at 0.4 m; the board maps 3.6 %
 of the scanned plaza (nadir camera only). `truth_cubes.py` draws the flight-snapshot truth as cubes.
+
+## Forward camera, first prototype (2026-12-06)
+
+`cam1_check.py`: AgentNeon's cam-1 ground model is as self-consistent as the nadir model (ground tracks
+13-23 % of the baseline apart on r4 / s2 / s3; nadir 14-19 % in the same test, limited by the pose).
+`relief_run_cam1.py`: cam-1 frames are resampled into a nadir view of the ground ahead and go through the
+unchanged solver with other camera constants. Solver change: the yaw prior turns about the principal
+point. Untuned: r4 AUC 0.731 (769 cells; nadir 0.850, 623 cells), s3 0.744; false obstacle cells away from
+obstacles 20-32 % at 0.4 m. Most frame pairs are still rejected (tracking, plane fit, scale gate). Not on
+the board yet.
