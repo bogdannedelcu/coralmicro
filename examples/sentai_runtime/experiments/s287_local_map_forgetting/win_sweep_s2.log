@@ -1,0 +1,5 @@
+window 5 s == free  gates: 12 of 16 snapshots scored,  1529 cells (20 % occupied) | AUC 0.745, recall at 20 % false-pos 54 % | median refinement shift 1.2 px (80x60 scale)
+window 8 s == free  gates: 12 of 16 snapshots scored,  1835 cells (20 % occupied) | AUC 0.740, recall at 20 % false-pos 53 % | median refinement shift 1.3 px (80x60 scale)
+window 12 s == free  gates: 14 of 16 snapshots scored,  2509 cells (20 % occupied) | AUC 0.727, recall at 20 % false-pos 49 % | median refinement shift 1.4 px (80x60 scale)
+window 20 s == free  gates: 14 of 16 snapshots scored,  2897 cells (20 % occupied) | AUC 0.734, recall at 20 % false-pos 49 % | median refinement shift 1.3 px (80x60 scale)
+window 40 s == free  gates: 14 of 16 snapshots scored,  3112 cells (20 % occupied) | AUC 0.744, recall at 20 % false-pos 56 % | median refinement shift 1.3 px (80x60 scale)

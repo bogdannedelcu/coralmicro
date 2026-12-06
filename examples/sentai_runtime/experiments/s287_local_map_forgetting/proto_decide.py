@@ -5,7 +5,10 @@ For every truth snapshot k the map is built ONLY from cam0 pairs whose two frame
 before the snapshot, and is scored on the cells that snapshot saw (people who moved earlier do not count).
 Scores per cell: residual at ground, multi-view space sweep, both.  Pooled over the snapshots: AUC, and at the
 threshold that marks 20 % of the truly free cells as obstacle: recall on occupied cells.
-Usage: proto_decide.py <tag> [win_s=20]     run with ~/.colosseum_venv/bin/python (OpenCV).  Offline only."""
+Tags without hi_<tag>.npz are SD captures (sd_<tag>/, see sd_load.py): the pose is then taken lag_s before
+each frame (image-to-pose delay compensation) and every 4th frame is used, to keep the pair density of the
+earlier captures.  RES limits the resolutions tried (default 1,2,4 = 80x60, 160x120, 320x240).
+Usage: proto_decide.py <tag> [win_s=20] [lag_s=0]     run with ~/.colosseum_venv/bin/python (OpenCV).  Offline only."""
 import glob, math, os, sys
 import cv2
 import numpy as np
@@ -17,8 +20,15 @@ import eval_occupancy as E   # noqa: E402
 import eval_time as T        # noqa: E402
 CELL = 0.5; KU, KV, PXR80 = 0.5607, 0.4205, 71.34
 HS = np.array([0.0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.6]); H_MIN = 0.8
-z = np.load(os.path.join(HERE, "hi_%s.npz" % TAG), allow_pickle=True)
-P = z["pose0"].astype(float); IMG = z["img0"]; TH = z["t_host0"]; n = len(P); ALT = P[:, 10]
+LAG = float(sys.argv[3]) if len(sys.argv) > 3 else 0.0; STEP = 1
+if os.path.exists(os.path.join(HERE, "hi_%s.npz" % TAG)):
+    z = np.load(os.path.join(HERE, "hi_%s.npz" % TAG), allow_pickle=True)
+    P = z["pose0"].astype(float); IMG = z["img0"]; TH = z["t_host0"]
+else:
+    import sd_load
+    P, IMG, TH, INFO = sd_load.load(TAG, LAG); STEP = 4
+    print("SD capture %s, lag %.2f s: %s" % (TAG, LAG, {k: round(v, 3) for k, v in INFO.items()}))
+n = len(P); ALT = P[:, 10]
 
 def auc(y, s):
     o = np.argsort(s); r = np.empty(len(s)); r[o] = np.arange(1, len(s) + 1)
@@ -27,9 +37,9 @@ def auc(y, s):
 
 def pairs_in(t0, t1):
     out = []
-    for i in range(n):
+    for i in range(0, n, STEP):
         if not (t0 <= TH[i] <= t1): continue
-        for j in range(i + 2, min(i + 14, n)):
+        for j in range(i + 2 * STEP, min(i + 14 * STEP, n), STEP):
             if TH[j] > t1: break
             b = math.hypot(P[j, 1] - P[i, 1], P[j, 2] - P[i, 2])
             if not (0.10 * ALT[i] <= b <= 0.30 * ALT[i]) or abs(ALT[j] - ALT[i]) > 0.02 * ALT[i] or abs(P[j, 9] - P[i, 9]) > 0.03 or ALT[i] < 3.0: continue
@@ -82,7 +92,7 @@ def build(pairs, R):
 views = sorted((T.view_truth(fn, E) for fn in glob.glob(os.path.join(HERE, "dense_%s_gt_[0-9]*.npz" % TAG))), key=lambda v: v[0])
 PAIRS = [pairs_in(t - WIN, t) for t, _, _ in views]
 print("%s: %d snapshots, window %.0f s, pairs per snapshot: %s" % (TAG, len(views), WIN, [len(p) for p in PAIRS]))
-for R in (1, 2, 4):
+for R in [int(x) for x in os.environ.get("RES", "1,2,4").split(",")]:
     Y = []; SR = []; SS = []; nview = 0; cov = []
     for (t, occ, free), pr in zip(views, PAIRS):
         if len(pr) < 4: continue
