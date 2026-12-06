@@ -1,0 +1,4 @@
+{"label": "b1946_before", "steps": 314, "working_steps": 313, "mean_ms": 33.96, "max_ms": 58.28, "geom_stats": [341, 258, 724, 679, 156, 156, 7.5, 0.0], "pipeline": [996, 992, 42.9]}
+{"label": "b1946_before", "steps": 332, "working_steps": 324, "mean_ms": 31.04, "max_ms": 55.46, "geom_stats": [356, 267, 782, 576, 162, 162, 7.5, 0.0], "pipeline": [948, 944, 40.9]}
+{"label": "b1947_last_cell", "steps": 350, "working_steps": 349, "mean_ms": 27.3, "max_ms": 46.08, "geom_stats": [363, 285, 652, 757, 174, 174, 7.5, 0.0], "pipeline": [974, 970, 41.9]}
+{"label": "b1947_last_cell", "steps": 356, "working_steps": 349, "mean_ms": 26.69, "max_ms": 45.16, "geom_stats": [373, 286, 502, 784, 174, 175, 7.5, 0.0], "pipeline": [954, 950, 41.1]}

@@ -1569,8 +1569,10 @@ static uint32_t s_res_pairs_c[2] = {0, 0};
 #endif
 constexpr float kResC1MaxFwdM = SENTAI_RES_C1_FWD;   // cam1 pixels whose ground point is farther ahead are not used
 
-void land_res_add(int16_t gn, int16_t ge, uint32_t q4, float z_surf_m) {
-    LandCell* c = land_get_or_create(gn, ge);
+// EXP-s285: the cell lookup is done by the caller, which keeps the cell of
+// the previous pixel (neighbouring pixels mostly fall into the same 0.5 m
+// cell); the hash probe per pixel was 27 % of the mapper's time (EXP-s282).
+void land_res_add_cell(LandCell* c, uint32_t q4, float z_surf_m) {
     if (!c) return;
     const int before = land_class(*c);
     if (c->res_n >= kResMaxN) { c->res_n = static_cast<uint16_t>(c->res_n / 2); c->res_sum /= 2u; }
@@ -1632,6 +1634,13 @@ int res_accumulate(int cid, const ResKf& A, float cy, float sy) {
 
     const float z = A.alt - s_z_surf;
     int added = 0;
+    // Cell of the previous pixel, valid for this call only (no cell is
+    // created or released by anyone else while the geom lock is held; a
+    // failed lookup, nullptr, is remembered too and stays failed because
+    // cells are never released during accumulation).
+    bool have_last = false;
+    int16_t last_gn = 0, last_ge = 0;
+    LandCell* last_c = nullptr;
     for (int y = 3; y < kH - 3; ++y) {
         const float vn = (static_cast<float>(y) - 29.5f) * 0.0333333f;
         for (int x = 3; x < kW - 3; ++x) {
@@ -1653,8 +1662,13 @@ int res_accumulate(int cid, const ResKf& A, float cy, float sy) {
                 if (!cam1_ground(static_cast<float>(x), static_cast<float>(y), z, &d_fwd, &d_rgt)) continue;
             }
             d_fwd *= k_lay; d_rgt *= k_lay;
-            land_res_add(floor_div_int(A.n + d_fwd * cy - d_rgt * sy, 0.5f),
-                         floor_div_int(A.e + d_fwd * sy + d_rgt * cy, 0.5f), q4, s_z_surf);
+            const int16_t gn = static_cast<int16_t>(floor_div_int(A.n + d_fwd * cy - d_rgt * sy, 0.5f));
+            const int16_t ge = static_cast<int16_t>(floor_div_int(A.e + d_fwd * sy + d_rgt * cy, 0.5f));
+            if (!have_last || gn != last_gn || ge != last_ge) {
+                last_c = land_get_or_create(gn, ge);
+                last_gn = gn; last_ge = ge; have_last = true;
+            }
+            land_res_add_cell(last_c, q4, s_z_surf);
             added++;
         }
     }
