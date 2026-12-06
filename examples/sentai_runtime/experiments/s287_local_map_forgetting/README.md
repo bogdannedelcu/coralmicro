@@ -102,3 +102,24 @@ Sweep with `SENTAI_RES_MINPX` / `SENTAI_RES_MAXPX` / `SENTAI_RES_RING` (d3 / d5 
 The map scores do not move (differences of about one point, no trend).  The pad column changes by one to
 three cases out of 21, which is not enough to conclude anything.  The weak recall is therefore not caused by
 short baselines; the next candidate is the measurement itself (intensity residual vs signed parallax).
+
+## 6. Signed parallax, multi-view space sweep (`proto_space_sweep.py`, host, Python)  -- not a clear win
+
+Already tried on 2026-12-05 as a per-pair plane sweep with votes (s280 section 9): worse than the residual.
+New here: nothing is decided per pair; the matching gain cost(ground) - cost(h) of every pair is summed per
+(cell, height) before the decision.  Same pairs and registration as the s280 prototypes; truth = union of
+snapshots as in s280 (so comparable with section 9 there, not with sections 1-5 here).  Run with
+`~/.colosseum_venv/bin/python` (needs OpenCV).  AUC per distance band from the path:
+
+| flight | residual 0-2 m | sweep 0-2 m | both 0-2 m | residual 2-4 m | sweep 2-4 m | both 2-4 m |
+|---|---|---|---|---|---|---|
+| d2 | 0.881 | 0.790 | 0.961 | 0.670 | 0.734 | 0.749 |
+| d3 | 0.889 | 0.785 | 0.957 | 0.741 | 0.752 | 0.827 |
+| d5 | 0.834 | 0.463 | 0.731 | 0.640 | 0.625 | 0.696 |
+
+The sweep alone is worse than the residual near the path and about equal at 2-4 m.  Adding both scores helps
+on d2 and d3 and hurts near the path on d5 (the flight with climbs and descents; its union truth also mixes
+moving people).  Estimated height is poor: median error 0.58-0.89 m on 9-17 cells.  Not ported.
+Reading: at 80x60 a 1.7 m object gives 1-3 px of parallax and the height steps are 0.7 px apart, so the
+resolution, not the aggregation, looks like the limit.  Not tested: higher resolution (the captures hold
+80x60 only).
