@@ -1550,10 +1550,19 @@ int solve_cam0_climb(const int8_t* hpA, const int8_t* hpB,
 //   3. every pixel adds its residual to the 0.5 m cell it sees; cells are classified from the mean.
 // Whatever does not move like the ground (people, furniture) leaves a residual; flat texture does not.
 // =========================================================================
-constexpr int kResRing = 5;             // recent cam0 frames kept for pairing
+#ifndef SENTAI_RES_RING
+#define SENTAI_RES_RING 5
+#endif
+constexpr int kResRing = SENTAI_RES_RING;             // recent cam0 frames kept for pairing
 constexpr float kResStepM = 0.30f;      // a new frame is taken every 0.30 m of travel
-constexpr float kResMinPx = 5.0f;       // usable baseline, in px of ground motion on the 80x60 frame
-constexpr float kResMaxPx = 16.0f;
+#ifndef SENTAI_RES_MINPX
+#define SENTAI_RES_MINPX 5.0f
+#endif
+constexpr float kResMinPx = SENTAI_RES_MINPX;       // usable baseline, in px of ground motion on the 80x60 frame
+#ifndef SENTAI_RES_MAXPX
+#define SENTAI_RES_MAXPX 16.0f
+#endif
+constexpr float kResMaxPx = SENTAI_RES_MAXPX;
 constexpr int kResSearch = 4;           // +-px search around the pose guess
 #ifndef SENTAI_RES_OBJ_H
 #define SENTAI_RES_OBJ_H 0.6f

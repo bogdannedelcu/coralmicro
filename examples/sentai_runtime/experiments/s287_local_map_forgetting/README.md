@@ -85,3 +85,20 @@ unsafe with hazard dilation and a distance transform, (2) key-frame pairs gated 
 about 0.2-0.3, (3) a signed parallax search instead of an intensity difference.  Forster 2015 runs a 94x60
 depth map at 1 Hz with a 100x100 robot-centric height map.  Nothing was found on an MCU, with a 45 deg
 camera, or evaluated on poles / people.  Next: (2), then a host prototype of (3).
+
+## 5. Baseline gate between paired frames  -- no measurable effect, defaults unchanged
+
+A gate already existed: 5-16 px of ground motion at 80x60, i.e. baseline / height 0.07-0.23 (f = 70.7 px).
+Sweep with `SENTAI_RES_MINPX` / `SENTAI_RES_MAXPX` / `SENTAI_RES_RING` (d3 / d5 / d2):
+
+| pairs accepted | recall % | 'flat' cells that are occupied % | pad (safe picker, >= 0.75 m): UNSAFE / declined of 21 |
+|---|---|---|---|
+| 5-16 px (default) | 17.1 / 19.3 / 14.1 | 5.6 / 9.0 / 6.1 | 3 / 4 |
+| 8-16 px | 17.8 / 19.5 / 15.9 | 5.3 / 8.7 / 5.8 | 2 / 4 |
+| 11-16 px | 17.7 / 19.3 / 15.7 | 5.6 / 9.8 / 6.0 | 2 / 5 |
+| 11-22 px, ring 8 | 17.0 / 19.0 / 15.4 | 5.8 / 10.0 / 6.0 | 3 / 5 |
+| 14-22 px, ring 8 (0.20-0.31) | 17.4 / 17.9 / 15.7 | 5.8 / 9.4 / 5.9 | 0 / 5 |
+
+The map scores do not move (differences of about one point, no trend).  The pad column changes by one to
+three cases out of 21, which is not enough to conclude anything.  The weak recall is therefore not caused by
+short baselines; the next candidate is the measurement itself (intensity residual vs signed parallax).
