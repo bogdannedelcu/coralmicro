@@ -364,3 +364,9 @@ deviation from that alignment 0.5 deg (cam0) and 2.9 deg (cam1).
   `m16` with the in-flight self-calibration (0.893 to 0.897) and his calibration values (cam0 +1.68 / -0.31
   deg, scale +8.3 %; cam1 roll 2.92 deg) are his claims, not rerun by me. The 320x240 hybrid (`m8`) was not
   scored on s4 (my run failed on an output path).
+
+### 10.13 Streaming form and C++ port (2026-12-06)
+
+`m17_stream.py`: `m16` sparse branch with neighbours only from past frames and a per-cell histogram
+(`m17_stream.log`). Ring 55 / 30 frames, 10 neighbours: s2 0.893 / 0.890, s3 0.868 / 0.863, s4 0.873 / 0.876.
+6 neighbours: about 0.03 lower; 4: fails. The C++ port continues in EXP-s289 (`../s289_relief_port/`).
