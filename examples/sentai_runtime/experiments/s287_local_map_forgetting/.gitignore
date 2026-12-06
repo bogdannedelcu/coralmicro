@@ -6,3 +6,4 @@ lo_*.png
 dense_*_px4telem.jsonl
 sd_*/
 sd_*_index.npz
+whole_*.png
