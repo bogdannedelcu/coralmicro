@@ -330,3 +330,12 @@ depth filter at 80x60.  My run: `neon/m15_verify.log`.
   for cam0 and 520 px (63.3 deg) for cam1; the Dec 5 script assumed the reverse (both 569 px, 58.7 deg).
   A free fit of f and distance from the perspective of the tilted pattern cannot tell them apart (rms 0.60 to
   0.63 px for f = 520 to 650).  Map results do not depend on this (they use the image scale on the monitor).
+
+### 10.11 Lens question settled by the module datasheet (2026-12-06)
+
+Both cameras are KLT-C5MA-OV5640-1B V1.2 (operator's datasheet): EFL 3.29 mm, HFOV 58.1 deg, VFOV 45.0 deg,
+i.e. f = 576 px at 640x480.  The test pattern gives f / distance = 1.779 px/mm (cam0) and 1.624 px/mm (cam1),
+so with identical lenses the monitors are at 324 mm (cam0, nadir) and 355 mm (cam1, forward): the Dec 5
+assignment (nadir 32 cm, forward 35 cm; fitted f 569 / 568 px, HFOV 58.7 deg) agrees with the datasheet to
+1 %.  The sensors are mounted portrait, long side along the long side of the portrait monitors: measured
+deviation from that alignment 0.5 deg (cam0) and 2.9 deg (cam1).
