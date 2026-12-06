@@ -1,0 +1,76 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1950 (2026-12-06 12:37:40) board 58eb
+  [58eb pose] (1, -0.0002995003, 0.0004621592, -27.93766, 0.001681787, 0.0004706006, 0.003164947, -0.02594904, 0.01249939, 0.007027382, -0.007, 94.246, 66.76656)
+  [PX4] Arming & taking off to 10.0m...
+  samples=20/20 bad=0 board x=-0.01 y=0.01 agl=74.20 yaw=+4
+  [PX4] Moving to (-2.0, -5.0, alt=10.0m, yaw=0 deg)...
+  samples=40/40 bad=0 board x=-0.01 y=0.02 agl=81.73 yaw=+4
+  samples=60/60 bad=0 board x=0.01 y=-0.01 agl=81.77 yaw=+4
+  [SETTLED] pos=(0.02,-0.01) alt=14.99m yaw=3.9deg R=-1.4 P=0.7
+  [PX4] Moving to (-3.0, -6.0, alt=7.5m, yaw=0 deg)...
+  samples=80/80 bad=0 board x=-2.35 y=-4.68 agl=75.19 yaw=+0
+  [SETTLED] pos=(-2.74,-5.47) alt=7.70m yaw=358.1deg R=-2.6 P=1.0
+  [path] OFFBOARD engaged
+  samples=100/100 bad=0 board x=-4.05 y=-5.55 agl=74.27 yaw=-0
+  samples=120/120 bad=0 board x=-7.47 y=-5.95 agl=74.26 yaw=+0
+  [snap 0 ] GT [-8.02, -6.03, -7.66]
+  samples=140/140 bad=0 board x=-8.76 y=-5.99 agl=74.26 yaw=+0
+  samples=160/160 bad=0 board x=-12.06 y=-6.01 agl=74.25 yaw=-0
+  [snap 1 ] GT [-13.03, -6.0, -7.63]
+  samples=180/180 bad=0 board x=-13.00 y=-5.68 agl=74.25 yaw=+0
+  samples=200/200 bad=0 board x=-13.00 y=-3.55 agl=74.25 yaw=+0
+  samples=220/220 bad=0 board x=-12.98 y=-3.51 agl=74.26 yaw=-0
+  [snap 2 ] GT [-12.97, -3.54, -7.66]
+  samples=240/240 bad=0 board x=-11.32 y=-3.48 agl=74.26 yaw=+0
+  samples=260/260 bad=0 board x=-7.99 y=-3.51 agl=74.26 yaw=-0
+  [snap 3 ] GT [-7.96, -3.53, -7.65]
+  samples=280/280 bad=0 board x=-6.94 y=-3.50 agl=74.26 yaw=+0
+  samples=300/300 bad=0 board x=-3.67 y=-3.51 agl=74.26 yaw=-0
+  samples=320/320 bad=0 board x=-3.02 y=-3.50 agl=74.26 yaw=+0
+  [snap 4 ] GT [-3.03, -3.5, -7.73]
+  samples=340/340 bad=0 board x=-2.99 y=-5.08 agl=74.26 yaw=-0
+  [snap 5 ] GT [-3.02, -6.05, -7.67]
+  samples=360/360 bad=0 board x=-2.44 y=-5.43 agl=74.27 yaw=-0
+  [snap 6 ] GT [-1.97, -5.0, -7.66]
+  samples=380/380 bad=0 board x=-2.19 y=-4.10 agl=74.27 yaw=+0
+  samples=400/400 bad=0 board x=-4.68 y=-2.08 agl=74.26 yaw=-0
+  [snap 7 ] GT [-5.03, -2.01, -7.65]
+  samples=420/420 bad=0 board x=-6.30 y=-2.32 agl=74.26 yaw=-0
+  samples=440/440 bad=0 board x=-7.97 y=-4.98 agl=74.25 yaw=+0
+  [snap 8 ] GT [-7.99, -5.05, -7.65]
+  samples=460/460 bad=0 board x=-7.69 y=-6.29 agl=74.27 yaw=+0
+  samples=480/480 bad=0 board x=-4.98 y=-7.99 agl=74.26 yaw=-0
+  [snap 9 ] GT [-4.96, -8.02, -7.67]
+  samples=500/500 bad=0 board x=-3.42 y=-7.48 agl=74.26 yaw=+0
+  samples=520/520 bad=0 board x=-1.99 y=-4.97 agl=74.27 yaw=-0
+  [snap 10 ] GT [-1.99, -4.98, -7.66]
+  samples=540/540 bad=0 board x=-1.89 y=-5.09 agl=74.26 yaw=-56
+  samples=560/560 bad=0 board x=-2.08 y=-5.10 agl=74.26 yaw=-146
+  [snap 11 ] GT [-2.14, -5.03, -7.66]
+  samples=580/580 bad=0 board x=-1.99 y=-4.98 agl=74.26 yaw=-179
+  samples=600/600 bad=0 board x=-3.66 y=-2.34 agl=74.26 yaw=-113
+  [snap 12 ] GT [-5.08, -1.96, -7.63]
+  samples=620/620 bad=0 board x=-5.07 y=-2.11 agl=74.24 yaw=-90
+  samples=640/640 bad=0 board x=-7.63 y=-3.67 agl=74.26 yaw=-24
+  [snap 13 ] GT [-8.02, -5.04, -7.62]
+  samples=660/660 bad=0 board x=-7.98 y=-5.04 agl=74.26 yaw=+5
+  samples=680/680 bad=0 board x=-6.27 y=-7.74 agl=74.25 yaw=+70
+  [snap 14 ] GT [-5.01, -8.09, -7.65]
+  samples=700/700 bad=0 board x=-5.00 y=-7.99 agl=74.26 yaw=+90
+  samples=720/720 bad=0 board x=-2.41 y=-6.53 agl=74.26 yaw=+154
+  [snap 15 ] GT [-1.96, -5.04, -7.61]
+  samples=740/740 bad=0 board x=-1.99 y=-4.99 agl=74.26 yaw=+174
+  samples=760/760 bad=0 board x=-3.49 y=-4.83 agl=74.26 yaw=+83
+  samples=780/780 bad=0 board x=-4.87 y=-4.94 agl=74.25 yaw=-0
+  [snap 16 ] GT [-4.89, -4.94, -7.6]
+  samples=800/800 bad=0 board x=-4.99 y=-4.99 agl=73.16 yaw=-0
+  samples=820/820 bad=0 board x=-5.02 y=-5.02 agl=70.78 yaw=-0
+  [snap 17 ] GT [-5.03, -5.02, -4.12]
+  [PX4] Moving to (0.0, -6.0, alt=8.0m, yaw=0 deg)...
+  [SETTLED] pos=(0.38,-6.14) alt=8.04m yaw=358.2deg R=-2.9 P=-1.5
+  [PX4] Landing cleanly...
+  samples=840/840 bad=0 board x=1.03 y=-6.21 agl=72.40 yaw=-3
+  samples=860/860 bad=0 board x=1.07 y=-6.27 agl=66.67 yaw=-4
+  [LANDED] alt=-0.04m armed=False
+SAVED hi_h1.npz samples cam0=866 cam1=866

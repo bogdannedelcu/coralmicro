@@ -246,7 +246,34 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_flow_body_read_obj,
 //   1 arg (cam_id = 0 or 1): tear-free per-camera 80x60 pure-Y snapshot from PrepTask
 //   2 args (cam_id, True): returns (bytes, seq) monotonic counter for that camera
 extern int sentai_prep_copy_cam_gray(int cam_id, uint8_t* dst, uint32_t* out_seq);
+extern int sentai_prep_copy_cam_gray_hi(int cam_id, uint8_t* dst, uint32_t* out_seq);
+extern void sentai_prep_gray_hi_enable(int on);
 static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
+    // EXP-s287 debug capture: gray_snap(cam, 1, 2) prints the 320x240 snapshot as "H|cam|seq|320|240" plus
+    // 240 lines of 640 hex characters and returns seq (None until a frame exists); gray_snap(cam, 1, 3)
+    // switches the 320x240 producer off.  The first call switches it on.
+    if (n_args >= 3) {
+        const int cam_id = mp_obj_get_int(args[0]);
+        const int mode = mp_obj_get_int(args[2]);
+        static uint8_t s_tmp_hi[320 * 240] __attribute__((section(".sdram_bss")));
+        static const char kHex[] = "0123456789abcdef";
+        char line[642];
+        uint32_t seq = 0;
+        if (mode == 3) { sentai_prep_gray_hi_enable(0); return mp_const_none; }
+        sentai_prep_gray_hi_enable(1);
+        if (sentai_prep_copy_cam_gray_hi(cam_id, s_tmp_hi, &seq) != 0) return mp_const_none;
+        mp_printf(&mp_plat_print, "H|%d|%u|320|240\n", cam_id, (unsigned)seq);
+        for (int y = 0; y < 240; ++y) {
+            const uint8_t* row = &s_tmp_hi[y * 320];
+            for (int x = 0; x < 320; ++x) {
+                line[2 * x] = kHex[row[x] >> 4];
+                line[2 * x + 1] = kHex[row[x] & 15u];
+            }
+            line[640] = '\n';
+            mp_print_strn(&mp_plat_print, line, 641, 0, 0, 0);
+        }
+        return mp_obj_new_int_from_uint(seq);
+    }
     if (n_args >= 1) {
         const int cam_id = mp_obj_get_int(args[0]);
         static uint8_t s_tmp_cam_gray[FLOW_GRAY_PIXELS];
@@ -264,7 +291,7 @@ static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
     volatile flow_shared_t* sh = &FLOW_SHARED();
     return mp_obj_new_bytes((const uint8_t*)sh->gray, FLOW_GRAY_PIXELS);
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_flow_gray_snap_obj, 0, 2,
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_flow_gray_snap_obj, 0, 3,
                                            mod_sentai_flow_gray_snap);
 
 // sentai.flow.gray_to_cache() -> int  (zero-alloc: copy gray straight

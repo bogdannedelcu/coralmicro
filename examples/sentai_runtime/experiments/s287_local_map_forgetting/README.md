@@ -123,3 +123,21 @@ moving people).  Estimated height is poor: median error 0.58-0.89 m on 9-17 cell
 Reading: at 80x60 a 1.7 m object gives 1-3 px of parallax and the height steps are 0.7 px apart, so the
 resolution, not the aggregation, looks like the limit.  Not tested: higher resolution (the captures hold
 80x60 only).
+
+## 7. Capture at 320x240 (build 1950, flight h1)
+
+Debug-only producer: `sentai.flow.gray_snap(cam, 1, 2)` switches on a second PXP scale per frame (320x240
+luma per camera, same sequence number as the 80x60 snapshot) and prints it as hex from C; `(cam, 1, 3)`
+switches it off.  Bench check (`hi_snap_test.py`): 0.4-0.6 s per camera, same frame number at both
+resolutions, correlation 0.94 between the area-averaged 320x240 and the 80x60 slot image.
+
+`capture_hi.py h1` (USB debug mode, no TPU, pre-flight checks passed, pedestrians present): 866 frames per
+camera in 489 s (one every 0.59 s per camera, no repeated frame, no bad line), 18 truth snapshots.  Path at
+7.5 m and 0.3 m/s: plaza + zebra legs (A), circle r = 3 m with fixed yaw (B), same circle facing the centre
+(C, about 6 deg/s), descent to 4 m (D).  Per frame: the board's pose tuple (position, velocity, attitude,
+altitudes), board tick, frame number; AirSim kinematics at ~30 Hz in `dense_h1_gtpoll.jsonl`.
+
+Caveats: the board's `agl` field (pose[12]) read ~75 m at 7.5 m (the simulated drone fell through the map
+while the level loaded; PX4 was not restarted) -- use rel_alt (pose[10]).  Take-off went to 15 m before
+coming down to 7.5 m.  PX4 telemetry was not logged separately on the host in this flight.
+Data (`hi_h1.npz` 90 MB, `dense_h1_gt_*.npz` 135 MB) is kept locally, not in git.

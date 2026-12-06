@@ -898,6 +898,40 @@ static uint8_t  s_prep_gray_cam[2][80 * 60]
     __attribute__((aligned(8), section(".sdram_bss")));
 static volatile uint32_t s_prep_gray_cam_seq[2] = {0, 0};
 
+// EXP-s287 (debug capture only): per-camera 320x240 pure-Y snapshot of the SAME frame as the 80x60 one,
+// produced only while enabled (one extra PXP scale + 76.8 KB luma extraction per frame).  The sequence
+// number is the 80x60 snapshot's, so both resolutions of one frame can be matched on the host.
+#define SENTAI_GRAY_HI_W 320
+#define SENTAI_GRAY_HI_H 240
+static uint8_t  s_prep_gray_hi[2][SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H]
+    __attribute__((aligned(8), section(".sdram_bss")));
+static uint8_t  s_prep_gray_hi_rgb[SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H * 3]
+    __attribute__((aligned(8), section(".sdram_bss")));
+static volatile uint32_t s_prep_gray_hi_seq[2] = {0, 0};      // odd = being written
+static volatile uint32_t s_prep_gray_hi_frame[2] = {0, 0};    // 80x60 sequence of the frame held
+static volatile uint32_t s_prep_gray_hi_on = 0;
+
+extern "C" void sentai_prep_gray_hi_enable(int on) {
+    __atomic_store_n(&s_prep_gray_hi_on, on ? 1u : 0u, __ATOMIC_RELEASE);
+}
+
+// 0 = copied (dst holds 320x240 bytes), -1 bad argument, -2 no stable snapshot yet.
+extern "C" int sentai_prep_copy_cam_gray_hi(int cam_id, uint8_t* dst, uint32_t* out_seq) {
+    if (cam_id < 0 || cam_id > 1 || !dst) return -1;
+    for (int tries = 0; tries < 6; ++tries) {
+        const uint32_t s1 = __atomic_load_n(&s_prep_gray_hi_seq[cam_id], __ATOMIC_ACQUIRE);
+        if (s1 == 0u || (s1 & 1u)) continue;
+        memcpy(dst, s_prep_gray_hi[cam_id], SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H);
+        const uint32_t fr = __atomic_load_n(&s_prep_gray_hi_frame[cam_id], __ATOMIC_ACQUIRE);
+        const uint32_t s2 = __atomic_load_n(&s_prep_gray_hi_seq[cam_id], __ATOMIC_ACQUIRE);
+        if (s1 == s2) {
+            if (out_seq) *out_seq = fr;
+            return 0;
+        }
+    }
+    return -2;
+}
+
 extern "C" int sentai_prep_copy_cam_gray(int cam_id, uint8_t* dst, uint32_t* out_seq) {
     if (cam_id < 0 || cam_id > 1 || !dst) return -1;
     for (int tries = 0; tries < 6; ++tries) {
@@ -979,6 +1013,18 @@ static uint32_t publish_aux_slots_from_raw(uint8_t* raw, int cam_id) {
                     __atomic_store_n(&s_prep_gray_cam_seq[cam_id], cur + 1u, __ATOMIC_RELEASE);
                     memcpy(s_prep_gray_cam[cam_id], sbuf, (size_t)n);
                     __atomic_store_n(&s_prep_gray_cam_seq[cam_id], cur + 2u, __ATOMIC_RELEASE);
+                }
+                if ((cam_id == 0 || cam_id == 1) && sentai_camera_get_yuv_mode() &&
+                    __atomic_load_n(&s_prep_gray_hi_on, __ATOMIC_ACQUIRE) != 0u &&
+                    sentai_pxp_scale(raw, cw, chh, s_prep_gray_hi_rgb, SENTAI_GRAY_HI_W, SENTAI_GRAY_HI_H) == 0) {
+                    const uint32_t hs = __atomic_load_n(&s_prep_gray_hi_seq[cam_id], __ATOMIC_RELAXED);
+                    __atomic_store_n(&s_prep_gray_hi_seq[cam_id], hs + 1u, __ATOMIC_RELEASE);
+                    const uint8_t* q = s_prep_gray_hi_rgb;
+                    uint8_t* d = s_prep_gray_hi[cam_id];
+                    for (int i = 0; i < SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H; ++i) d[i] = q[3 * i + 2];
+                    __atomic_store_n(&s_prep_gray_hi_frame[cam_id],
+                                     __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_RELAXED) >> 1, __ATOMIC_RELEASE);
+                    __atomic_store_n(&s_prep_gray_hi_seq[cam_id], hs + 2u, __ATOMIC_RELEASE);
                 }
                 sentai_prep_slot_commit(SENTAI_PREP_SLOT_FLOW_GRAY_80x60);
             }
