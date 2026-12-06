@@ -251,6 +251,10 @@ extern void sentai_prep_gray_hi_enable(int on);
 extern int sentai_hirec_start(const char* dir, int div) __attribute__((weak));
 extern int sentai_hirec_stop(void) __attribute__((weak));
 extern void sentai_hirec_stats(uint32_t* out7) __attribute__((weak));
+extern int sentai_relief_task_start(int div) __attribute__((weak));
+extern int sentai_relief_task_stop(void) __attribute__((weak));
+extern void sentai_relief_task_stats(uint32_t* out20) __attribute__((weak));
+extern int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) __attribute__((weak));
 static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
     // EXP-s287 debug capture: gray_snap(cam, 1, 2) prints the 320x240 snapshot as "H|cam|seq|320|240" plus
     // 240 lines of 640 hex characters and returns seq (None until a frame exists); gray_snap(cam, 1, 3)
@@ -282,6 +286,33 @@ static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
             mp_obj_t tup[7];
             for (int i = 0; i < 7; ++i) tup[i] = mp_obj_new_int_from_uint(st[i]);
             return mp_obj_new_tuple(7, tup);
+        }
+        // EXP-s289 height map (sentai_relief_task.cc), same debug entry: (div, 1, 7) start with every div-th
+        // frame of camera 0, (0, 1, 8) stop, (0, 1, 9) -> 20 counters (see sentai_relief_task_stats),
+        // (cell, 1, 10) with cell = north_index * 128 + east_index -> height in cm at the 90th percentile,
+        // or None when the cell has fewer than 2 points.
+        if (mode >= 7 && mode <= 10) {
+            if (!sentai_relief_task_start || !sentai_relief_task_stop || !sentai_relief_task_stats || !sentai_relief_cell) return mp_const_none;
+            if (mode == 7) {
+                sentai_prep_gray_hi_enable(1);
+                return mp_obj_new_int(sentai_relief_task_start(cam_id));
+            }
+            if (mode == 8) {
+                const int rc = sentai_relief_task_stop();
+                sentai_prep_gray_hi_enable(0);
+                return mp_obj_new_int(rc);
+            }
+            if (mode == 9) {
+                uint32_t st[20];
+                memset(st, 0, sizeof(st));
+                sentai_relief_task_stats(st);
+                mp_obj_t tup[20];
+                for (int i = 0; i < 20; ++i) tup[i] = mp_obj_new_int_from_uint(st[i]);
+                return mp_obj_new_tuple(20, tup);
+            }
+            float h_m = 0.0f;
+            if (cam_id < 0 || sentai_relief_cell(cam_id / 128, cam_id % 128, 90, 2, &h_m) != 1) return mp_const_none;
+            return mp_obj_new_int((int)(h_m * 100.0f + (h_m >= 0.0f ? 0.5f : -0.5f)));
         }
         sentai_prep_gray_hi_enable(1);
         if (sentai_prep_copy_cam_gray_hi(cam_id, s_tmp_hi, &seq) != 0) return mp_const_none;

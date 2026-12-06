@@ -54,10 +54,10 @@ def path_points():
     return P
 
 
-def fly_path(px4, pts, stop_evt, log):
+def fly_path(px4, pts, stop_evt, log, yaw0=0.0):
     RS = CD.RS
     st = RS.get_state()["telem"]; zg = st["z"] + st["alt_rel"]
-    x, y, z, yaw = st["x"], st["y"], zg - ALT, 0.0
+    x, y, z, yaw = st["x"], st["y"], zg - ALT, yaw0      # yaw0: the heading the drone has now (no turn in place)
     for _ in range(12): px4.sp_ned(x, y, z, yaw); time.sleep(0.05)
     ok = False
     for _ in range(6):                           # the mode command travels over the radio and can be lost

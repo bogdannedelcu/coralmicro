@@ -226,6 +226,22 @@ SECTIONS
      . = ALIGN(4);
   } > m_ocram
 
+  /* .relief — EXP-s289 height map solver (sentai_relief.cc) and its task.  The solver is a tight
+     per-pixel loop (corner response, warp, Lucas-Kanade) that runs for hundreds of milliseconds per
+     keyframe; ITCM (m_text) is full, so the code goes to OCRAM (on-chip, not behind SEMC) rather than to
+     SDRAM where fetches compete with the camera / PXP traffic. */
+  .relief :
+  {
+     . = ALIGN(4);
+     __relief_start = .;
+     *sentai_relief.cc.obj(.text .text*)
+     *sentai_relief.cc.obj(.rodata .rodata*)
+     *sentai_relief_task.cc.obj(.text .text*)
+     *sentai_relief_task.cc.obj(.rodata .rodata*)
+     __relief_end = .;
+     . = ALIGN(4);
+  } > m_ocram
+
   /* .libjpeg: moved OCRAM → SDRAM 2026-04-22 (TPU pipeline sprint).
      Frees ~103 KB OCRAM for future tensor ping-pong relocation.
      JPEG encode/decode is a non-hot path (camera snapshot, web UI)

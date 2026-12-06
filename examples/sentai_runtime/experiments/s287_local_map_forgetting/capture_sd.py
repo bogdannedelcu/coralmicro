@@ -83,7 +83,7 @@ def shark_points(x0, y0, yaw0):
     return t.P
 
 
-def goto_checked(px4, x, y, alt, yaw, show, tries=4):
+def goto_checked(px4, x, y, alt, yaw, show, tries=4, tol=0.5):
     """Set-point stream to a point with OFFBOARD re-requested until PX4 really is in it; True when reached."""
     RS = CD.RS
     for k in range(tries):
@@ -94,7 +94,7 @@ def goto_checked(px4, x, y, alt, yaw, show, tries=4):
             st = RS.get_state()["telem"]; d = math.hypot(x - st["x"], y - st["y"]); f = min(1.0, 0.4 / max(d, 1e-3))
             px4.sp_ned(st["x"] + (x - st["x"]) * f, st["y"] + (y - st["y"]) * f, z, yaw); time.sleep(0.08)
             if st.get("mode") != "OFFBOARD" and time.time() - t0 > 2.0: break
-            if d < 0.5 and abs(st["alt_rel"] - alt) < 0.6: show("  [goto] reached (%.2f, %.2f) alt %.2f" % (st["x"], st["y"], st["alt_rel"])); return True
+            if d < tol and abs(st["alt_rel"] - alt) < 0.6: show("  [goto] reached (%.2f, %.2f) alt %.2f" % (st["x"], st["y"], st["alt_rel"])); return True
         show("  [goto] try %d: at (%.2f, %.2f), mode %s" % (k + 1, st["x"], st["y"], st.get("mode")))
     return False
 
@@ -102,12 +102,15 @@ def goto_checked(px4, x, y, alt, yaw, show, tries=4):
 def land_checked(px4, show):
     """Land; PX4's height is not trusted (EXP-s287 s3): if it goes below -1 m the drone is resting on something
     and PX4 is dead-reckoning, so disarm."""
-    RS = CD.RS; px4.cmd_long(21); t0 = time.time(); st = RS.get_state()["telem"]
+    RS = CD.RS; px4.cmd_long(21); t0 = time.time(); st = RS.get_state()["telem"]; still = 0; t_cmd = t0; a_cmd = st["alt_rel"]
     while time.time() - t0 < 60.0:
         st = RS.get_state()["telem"]
         if not st["armed"]: break
-        if st["alt_rel"] < -1.0:
-            show("  [land] PX4 height %.1f m below ground level: forced disarm" % st["alt_rel"])
+        if time.time() - t_cmd > 6.0 and st["alt_rel"] > a_cmd - 0.5 and st.get("mode") != "AUTO.LAND":   # command lost on the radio (r2)
+            show("  [land] not descending, mode %s: land command sent again" % st.get("mode")); px4.cmd_long(21); t_cmd = time.time(); a_cmd = st["alt_rel"]
+        still = still + 1 if (st["alt_rel"] < 0.6 and abs(st["vz"]) < 0.25) else 0
+        if st["alt_rel"] < -1.0 or still >= 20:          # 20 x 0.3 s at rest near the ground: PX4 did not disarm by itself (s4)
+            show("  [land] PX4 height %.1f m, at rest %d polls: forced disarm" % (st["alt_rel"], still))
             for _ in range(3): px4.cmd_long(400, 0, 21196); time.sleep(0.4)
             break
         time.sleep(0.3)

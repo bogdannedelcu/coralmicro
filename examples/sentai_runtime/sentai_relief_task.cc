@@ -1,0 +1,228 @@
+// sentai_relief_task.cc -- EXP-s289: runs sentai_relief (plane + parallax height map, nadir camera) on the
+// board, in its own low-priority task.  Bring-up / measurement stage: off by default, started from the
+// debug entry sentai.flow.gray_snap(div, 1, 7); it is not part of any flight function yet.
+//
+// Data flow (event first, no polling):
+//   PrepTask (producer)  sentai_relief_offer(): for every 320x240 luma frame of camera 0 the pose is noted
+//                        in a short history; every div-th frame is reduced to 160x120 into the hand-over
+//                        queue (8 frames) together with the pose held kPoseLagMs before the frame, and the
+//                        semaphore is given.  Never blocks; when the queue is full the frame is dropped and
+//                        counted.
+//   sentai_relief task   blocks on the semaphore, calls sentai_relief_push() (the expensive call, timed with
+//                        the microsecond timer) and releases the buffer.  Priority just above idle: the map
+//                        is the first work to be shed under load.
+//
+// Fault model:
+//   F1 start while running                 -> 0, nothing changes
+//   F2 task / semaphore cannot be created  -> -2, stays off
+//   F3 no heap for the arena + queue (1.7 MB) -> -4, stays off
+//   F4 module init / camera rejected       -> -5, stays off
+//   F5 no valid PX4 pose for a frame       -> frame not used, no_pose++
+//   F6 queue full when a frame arrives     -> frame dropped, drops++
+//   F7 module returns an error for a frame -> errors++, map unchanged for that frame
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+
+#include "libs/base/timer.h"
+#include "third_party/freertos_kernel/include/FreeRTOS.h"
+#include "third_party/freertos_kernel/include/semphr.h"
+#include "third_party/freertos_kernel/include/task.h"
+
+#include "sentai_link.h"
+#include "sentai_relief.h"
+
+namespace {
+
+constexpr uint32_t kStackWords = 8192;             // 32 kB: the solver keeps about 16 kB of corner arrays on the stack
+constexpr int kPoseHist = 16;                      // poses kept (one per camera-0 frame, about 22 per second)
+constexpr uint32_t kPoseLagMs = 250;               // the image is this much older than the pose with the same tick (EXP-s287)
+constexpr uint32_t kPoseMaxAgeMs = 300;            // a PX4 pose older than this is not used
+
+struct pose_rec_t {
+    uint32_t tick_ms;
+    sentai_relief_pose_t p;
+};
+
+void* s_arena = nullptr;
+StackType_t s_stack[kStackWords] __attribute__((section(".sdram_bss")));
+StaticTask_t s_tcb;
+StaticSemaphore_t s_sem_buf;
+SemaphoreHandle_t s_sem = nullptr;
+TaskHandle_t s_task = nullptr;
+
+// Hand-over queue, one producer (PrepTask) and one consumer (this task): a solve takes several frame
+// periods, the frames that arrive meanwhile wait here instead of being dropped.
+constexpr uint32_t kQueue = 8;                     // frames (8 x 19.2 kB)
+constexpr size_t kFrame = SENTAI_RELIEF_W * SENTAI_RELIEF_H;
+uint8_t* s_in = nullptr;                           // kQueue frames, from the heap with the arena (static SDRAM is full)
+sentai_relief_pose_t s_in_pose[kQueue];
+volatile uint32_t s_active = 0;
+volatile uint32_t s_put = 0, s_get = 0;            // frames written by the producer / taken by the task
+volatile uint32_t s_solving = 0;                   // 1 while the task is inside the solver (for stop)
+
+pose_rec_t s_hist[kPoseHist];
+uint32_t s_hist_n = 0;                             // poses written (PrepTask only)
+uint32_t s_frame_no = 0, s_div = 3;
+
+volatile uint32_t s_pushed = 0, s_drops = 0, s_no_pose = 0, s_errors = 0;
+volatile uint32_t s_solves = 0, s_solve_us_sum = 0, s_solve_us_max = 0, s_solve_us_last = 0, s_queue_max = 0;
+volatile uint32_t s_cpu_us_sum = 0;                // CPU time of this task inside the keyframe solves (run-time counter)
+
+uint32_t clock_us() { return static_cast<uint32_t>(coralmicro::TimerMicros()); }
+
+// CPU time this task has used so far (us), from the FreeRTOS run-time counter.  The counter is brought up to
+// date when the task is switched out, so a difference of two readings is the CPU time between them, short of
+// the difference of the two partly run time slices (at most one tick).
+uint32_t own_cpu_us() {
+    TaskStatus_t ts;
+    memset(&ts, 0, sizeof(ts));
+    vTaskGetInfo(nullptr, &ts, pdFALSE, eRunning);
+    return static_cast<uint32_t>(ts.ulRunTimeCounter);
+}
+
+void process_one(uint32_t slot) {
+    sentai_relief_stats_t before, after;
+    memset(&before, 0, sizeof(before));
+    memset(&after, 0, sizeof(after));
+    (void)sentai_relief_get_stats(&before);          // fails only before init; the push below reports that
+    const uint32_t c0 = own_cpu_us();
+    const uint64_t t0 = coralmicro::TimerMicros();
+    const int rc = sentai_relief_push(s_in + slot * kFrame, &s_in_pose[slot]);
+    const uint32_t us = static_cast<uint32_t>(coralmicro::TimerMicros() - t0);
+    (void)sentai_relief_get_stats(&after);
+    if (rc < 0) {
+        s_errors = s_errors + 1u;
+    } else if (after.pairs_tried != before.pairs_tried) {   // a keyframe was solved
+        s_solves = s_solves + 1u;
+        s_solve_us_sum = s_solve_us_sum + us;
+        s_cpu_us_sum = s_cpu_us_sum + (own_cpu_us() - c0);
+        s_solve_us_last = us;
+        if (us > s_solve_us_max) s_solve_us_max = us;
+    }
+    s_pushed = s_pushed + 1u;
+}
+
+void relief_task(void*) {
+    for (;;) {
+        (void)xSemaphoreTake(s_sem, pdMS_TO_TICKS(1000));
+        for (uint32_t n = 0; n < kQueue; ++n) {      // at most one queue length per wake-up
+            const uint32_t get = __atomic_load_n(&s_get, __ATOMIC_ACQUIRE);
+            if (get == __atomic_load_n(&s_put, __ATOMIC_ACQUIRE)) break;
+            __atomic_store_n(&s_solving, 1u, __ATOMIC_RELEASE);
+            process_one(get % kQueue);
+            __atomic_store_n(&s_get, get + 1u, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_solving, 0u, __ATOMIC_RELEASE);
+        }
+    }
+}
+
+// Pose held kPoseLagMs before `now_ms`: the history entry nearest to that time.  False when there is none
+// within one frame period.
+bool pose_at_lag(uint32_t now_ms, sentai_relief_pose_t* out) {
+    const uint32_t want = now_ms - kPoseLagMs;
+    const uint32_t n = s_hist_n < static_cast<uint32_t>(kPoseHist) ? s_hist_n : static_cast<uint32_t>(kPoseHist);
+    uint32_t best = 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t d = s_hist[i].tick_ms > want ? s_hist[i].tick_ms - want : want - s_hist[i].tick_ms;
+        if (d < best) { best = d; *out = s_hist[i].p; }
+    }
+    return best <= 60u;
+}
+
+}  // namespace
+
+extern "C" {
+
+// Start (or restart the map): every `div`-th frame of camera 0 goes to the solver.  The grid is centred on
+// the current PX4 position.
+int sentai_relief_task_start(int div) {
+    if (__atomic_load_n(&s_active, __ATOMIC_ACQUIRE) != 0u) return 0;
+    if (!s_sem) s_sem = xSemaphoreCreateBinaryStatic(&s_sem_buf);
+    if (!s_task && s_sem) {
+        s_task = xTaskCreateStatic(relief_task, "sentai_relief", kStackWords, nullptr,
+                                   tskIDLE_PRIORITY + 1, s_stack, &s_tcb);
+    }
+    if (!s_task || !s_sem) return -2;
+    // The arena (1.5 MB) does not fit the static SDRAM budget; taken from the newlib heap once and kept.
+    if (!s_arena) s_arena = malloc(sentai_relief_arena_bytes());
+    if (!s_in) s_in = static_cast<uint8_t*>(malloc(kQueue * kFrame));
+    if (!s_arena || !s_in) return -4;
+    sentai_link_pose_t p;
+    memset(&p, 0, sizeof(p));
+    const bool have = sentai_link_get_pose(&p) == 1 && p.have_lpos;
+    const float half = 0.5f * SENTAI_RELIEF_GRID * SENTAI_RELIEF_CELL_M;
+    if (sentai_relief_init(s_arena, sentai_relief_arena_bytes(), (have ? p.x : 0.0f) - half, (have ? p.y : 0.0f) - half) != SENTAI_RELIEF_OK) return -5;
+    sentai_relief_set_clock(clock_us);
+    s_div = (div < 1) ? 1u : static_cast<uint32_t>(div);
+    s_frame_no = 0; s_hist_n = 0;
+    s_pushed = 0; s_drops = 0; s_no_pose = 0; s_errors = 0;
+    s_solves = 0; s_solve_us_sum = 0; s_solve_us_max = 0; s_solve_us_last = 0; s_cpu_us_sum = 0; s_queue_max = 0;
+    __atomic_store_n(&s_put, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_get, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_active, 1u, __ATOMIC_RELEASE);
+    return 0;
+}
+
+// Stop feeding the solver.  The map stays readable.  Waits (bounded) for a solve in progress; -3 if it is
+// still running after 3 s.
+int sentai_relief_task_stop(void) {
+    __atomic_store_n(&s_active, 0u, __ATOMIC_RELEASE);
+    for (uint32_t waited = 0; waited < 3000u; waited += 20u) {
+        if (__atomic_load_n(&s_solving, __ATOMIC_ACQUIRE) == 0u) return 0;
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return -3;
+}
+
+// Called by PrepTask for every 320x240 luma frame it produced.  Never blocks.
+void sentai_relief_offer(int cam, uint32_t seq, const uint8_t* luma) {
+    (void)seq;
+    if (cam != 0 || !luma) return;
+    if (__atomic_load_n(&s_active, __ATOMIC_ACQUIRE) == 0u) return;
+    const uint32_t now_ms = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    sentai_link_pose_t p;
+    memset(&p, 0, sizeof(p));
+    if (sentai_link_get_pose(&p) == 1 && p.have_lpos && p.have_att && (now_ms - p.t_ms) <= kPoseMaxAgeMs) {
+        pose_rec_t& r = s_hist[s_hist_n % static_cast<uint32_t>(kPoseHist)];
+        r.tick_ms = now_ms;
+        r.p.n = p.x; r.p.e = p.y;
+        r.p.alt = p.home_set ? -(p.z - p.home_z) : p.rel_alt;   // same rule as the nav task
+        r.p.roll = p.roll; r.p.pitch = p.pitch; r.p.yaw = p.yaw;
+        s_hist_n = s_hist_n + 1u;
+    }
+    const uint32_t fn = s_frame_no++;
+    if ((fn % s_div) != 0u) return;
+    const uint32_t put = __atomic_load_n(&s_put, __ATOMIC_ACQUIRE);
+    const uint32_t fill = put - __atomic_load_n(&s_get, __ATOMIC_ACQUIRE);
+    if (fill >= kQueue) { s_drops = s_drops + 1u; return; }
+    sentai_relief_pose_t pose;
+    if (!pose_at_lag(now_ms, &pose)) { s_no_pose = s_no_pose + 1u; return; }
+    sentai_relief_downsample2(luma, s_in + (put % kQueue) * kFrame);
+    s_in_pose[put % kQueue] = pose;
+    if (fill + 1u > s_queue_max) s_queue_max = fill + 1u;
+    __atomic_store_n(&s_put, put + 1u, __ATOMIC_RELEASE);
+    (void)xSemaphoreGive(s_sem);                     // fails only when already given: the task is about to run
+}
+
+// out[0..19] = active, frames pushed, drops, no_pose, errors | largest queue fill << 16, keyframe solves, mean solve us, max solve us,
+//              last solve us, mean CPU us of this task per solve, keyframes with points, pairs used, pairs tried,
+//              points, corners of the last keyframe, neighbours of the last keyframe,
+//              last keyframe stage times in us: corners, warp + pyramid, tracking, plane fit
+void sentai_relief_task_stats(uint32_t* out20) {
+    uint32_t* out16 = out20;
+    if (!out16) return;
+    sentai_relief_stats_t st;
+    memset(&st, 0, sizeof(st));
+    (void)sentai_relief_get_stats(&st);              // all zero before the first start
+    out16[0] = __atomic_load_n(&s_active, __ATOMIC_ACQUIRE);
+    out16[1] = s_pushed; out16[2] = s_drops; out16[3] = s_no_pose; out16[4] = s_errors | (s_queue_max << 16);
+    out16[5] = s_solves; out16[6] = (s_solves > 0u) ? (s_solve_us_sum / s_solves) : 0u;
+    out16[7] = s_solve_us_max; out16[8] = s_solve_us_last;
+    out16[9] = (s_solves > 0u) ? (s_cpu_us_sum / s_solves) : 0u;
+    out16[10] = st.keyframes;                        // (the largest queue fill is out[4] >> 16) out16[11] = st.pairs_used; out16[12] = st.pairs_tried; out16[13] = st.points;
+    out16[14] = st.last_corners; out16[15] = st.last_nb;
+    out20[16] = st.us_corners; out20[17] = st.us_warp; out20[18] = st.us_track; out20[19] = st.us_plane;
+}
+
+}  // extern "C"

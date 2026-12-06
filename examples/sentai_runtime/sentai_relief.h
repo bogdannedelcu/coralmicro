@@ -56,6 +56,7 @@ typedef struct {
     uint32_t cand_overflow;            // corner candidate list was full
     uint32_t last_corners;             // corners of the last keyframe
     uint32_t last_nb;                  // neighbours used by the last keyframe
+    uint32_t us_corners, us_warp, us_track, us_plane;   // stage times of the last keyframe (needs set_clock)
 } sentai_relief_stats_t;
 
 // Bytes the arena must have.
@@ -81,6 +82,9 @@ int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m);
 const uint8_t* sentai_relief_hist(void);
 
 int sentai_relief_get_stats(sentai_relief_stats_t* out);
+
+// Optional microsecond clock (wrapping uint32) for the per-stage times in the stats.  Null = no timing.
+void sentai_relief_set_clock(uint32_t (*now_us_fn)(void));
 
 // 2x2 box average, 320x240 -> 160x120.
 void sentai_relief_downsample2(const uint8_t* src320, uint8_t* dst160);

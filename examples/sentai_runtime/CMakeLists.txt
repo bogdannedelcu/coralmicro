@@ -276,6 +276,8 @@ add_executable_m7(sentai_runtime
     # the SIM build).  See the header comment of the file.
     sentai_memfast.c
     sentai_hirec.cc  # EXP-s287 debug recorder (320x240 frames + pose to SD)
+    sentai_relief.cc       # EXP-s289 plane + parallax height map (nadir camera)
+    sentai_relief_task.cc  # EXP-s289 its task (debug entry, off by default)
     sentai_explore.cc
     modsentai_hal.cc
     sentai_power.cc              # EXP-s279: sentai.sys.power_off (SNVS deep power-down, SRTC wake)
@@ -370,6 +372,10 @@ target_compile_definitions(sentai_runtime PRIVATE
     SENTAI_HAVE_FXUSER=1
     SENTAI_HW_WDOG=$<BOOL:${SENTAI_HW_WDOG}>
 )
+
+# EXP-s289: the height-map solver is one tight numeric loop (corner response, warp, Lucas-Kanade); with the
+# default -Os it took about 1 s per keyframe on the M7.  Speed matters more than the few kB (it lives in OCRAM).
+set_source_files_properties(sentai_relief.cc PROPERTIES COMPILE_OPTIONS "-O3;-fno-math-errno")
 
 target_link_libraries(sentai_runtime
     libs_base-m7_freertos
