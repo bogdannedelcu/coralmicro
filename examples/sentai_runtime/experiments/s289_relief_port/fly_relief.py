@@ -74,6 +74,8 @@ def main():
         rates = q("sentai.link.pose(1)"); show("  [58eb pose stream] " + str(rates))
         if not rates or not rates[0].startswith("RLF (1,"): raise RuntimeError("pose stream too slow or stale: not arming")
         st = CD.RS.get_state()["telem"]; x0, y0, yaw0 = st["x"], st["y"], math.radians(st["yaw_deg"])
+        ZG = st["z"] + st["alt_rel"]                       # ground level in PX4's local frame, read at rest (see capture_hi.fly_path)
+        show("  [ground] local z of the ground %.2f m (z %.2f, alt_rel %.2f)" % (ZG, st["z"], st["alt_rel"]))
         # The path is checked for a start heading near north.  From any other heading (the lamp post is 2.5 m
         # south of the pad) the drone first climbs to 10 m, turns to north over the pad and comes down to 5 m:
         # a lead-in outside the mapped path, the one place where it turns on the spot.
@@ -88,17 +90,17 @@ def main():
             else:
                 show("  [takeoff] did not happen: path not flown"); return
             if lead_in:
-                ok = CS.goto_checked(px4, x0, y0, 10.0, 0.0, show, tol=0.3); t1 = time.time(); z10 = None
+                ok = CS.goto_checked(px4, x0, y0, 10.0, 0.0, show, tol=0.3, zg=ZG); t1 = time.time(); z10 = ZG - 10.0
                 while ok and time.time() - t1 < 40.0:              # hold over the pad until the nose is on north
-                    s1 = CD.RS.get_state()["telem"]; z10 = s1["z"] + s1["alt_rel"] - 10.0
+                    s1 = CD.RS.get_state()["telem"]
                     px4.sp_ned(x0, y0, z10, 0.0); time.sleep(0.08)
                     if abs((s1["yaw_deg"] + 180.0) % 360.0 - 180.0) < 6.0: break
                 else: ok = False
                 show("  [lead-in] heading %.0f deg at 10 m" % CD.RS.get_state()["telem"]["yaw_deg"])
-                if not (ok and (high or CS.goto_checked(px4, x0, y0, 5.0, 0.0, show, tol=0.3))):
+                if not (ok and (high or CS.goto_checked(px4, x0, y0, 5.0, 0.0, show, tol=0.3, zg=ZG))):
                     show("  [lead-in] not completed: path not flown"); return
-            CH.fly_path(px4, pts, stop_evt, log, yaw0=yaw0)
-            ok = (not high or CS.goto_checked(px4, HOME[0], HOME[1], 10.0, pts[-1][3], show, tol=0.4)) and CS.goto_checked(px4, HOME[0], HOME[1], 4.0, pts[-1][3], show, tol=0.2)   # fixed clear spot: landings were creeping 0.35 m each towards a post
+            CH.fly_path(px4, pts, stop_evt, log, yaw0=yaw0, zg=ZG)
+            ok = (not high or CS.goto_checked(px4, HOME[0], HOME[1], 10.0, pts[-1][3], show, tol=0.4, zg=ZG)) and CS.goto_checked(px4, HOME[0], HOME[1], 4.0, pts[-1][3], show, tol=0.2, zg=ZG)   # fixed clear spot: landings were creeping 0.35 m each towards a post
             if not ok: show("  [land] take-off point NOT reached; landing where the drone is")
             CS.land_checked(px4, show)
         pose = q("sentai.link.pose()[:4]"); show("  [58eb pose at start] " + str(pose))
@@ -111,7 +113,7 @@ def main():
             if ncpu == 8: show("  cpu in flight: " + str(q("sentai.rtos.cpu_usage()", 6.0))[:900])
             if ncpu in (8, 16): show("  dense evidence, last keyframe (us): " + str(q("sentai.flow.gray_snap(16395, 1, 10)", 6.0))[:60])
             show("  t=%3.0f s %s | x=%.1f y=%.1f alt=%.1f yaw=%.0f %s" % (time.time() - t0, q("sentai.flow.gray_snap(0, 1, 9)"), s["x"], s["y"], s["alt_rel"], s["yaw_deg"], s["mode"]))
-            show("      58eb pose %s | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1: %s" % (str(q("sentai.link.pose()[:4]"))[:70], str(q("[sentai.flow.gray_snap(16390 + k, 1, 10) for k in range(9, 27)]"))[:170] + " | host load " + open("/proc/loadavg").read()[:14]))
+            show("      58eb pose %s | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: %s" % (str(q("sentai.link.pose()[:4]"))[:70], str(q("[sentai.flow.gray_snap(16390 + k, 1, 10) for k in range(9, 28)]"))[:170] + " | host load " + open("/proc/loadavg").read()[:14]))
             show("      camera " + str(q("(lambda d: [(k, d[k]) for k in ('phase_us', 'stale_skips', 'phase_drift', 'csi_queue_faults', 'flips_deferred', 'flips_executed', 'switch_fallback', 'grab_retry', 'stall_count', 'autotrims', 'genlock_ok', 'pretrim_lines')])(sentai.camera.stats())"))[:420])
         show("  cpu: " + str(q("sentai.rtos.cpu_usage()", 6.0))[:900])
         if FWD: show("  forward camera: " + str(q("sentai.flow.gray_snap(1, 1, 9)")))

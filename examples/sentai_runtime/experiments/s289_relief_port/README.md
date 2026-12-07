@@ -171,7 +171,7 @@ and repeats it). The second flight's recording was lost: the USB network link of
 first dead file and re-raises the link; the card is cleaned only after a complete download; `recover_sd.py`
 fetches a recording without touching the card. The USB network drop itself is not explained.
 
-## Landing map on the board: night of 2026-12-06/07 (builds 1969-1982)
+## Landing map on the board: night of 2026-12-06/07 (builds 1969-1987)
 
 Goal of the night: a map made on the board that is good enough to choose a landing place, on at least three
 different flights. Both cameras, recorder off, the board scored against the simulator (truth for scoring
@@ -238,6 +238,94 @@ free cells that touch an obstacle)
 | n1 | 1981 | figure-eight | 782 | 0.901 (0.938) | 94 % | 1.5 m, clear, 1.1 m; 21 safe 1 m squares, 0 wrong |
 | n2 | 1981 | spirals | 805 | 0.888 (0.954) | 96 % | 1.0 m, clear, 0.8 m; 8 safe squares, 0 wrong |
 | n4 | 1981 | rings 7 m | 196 | 0.793 (0.875) | 83 % | 1.0 m, clear, 1.1 m (camera labels exchanged from 110 s on) |
+| p4 | 1982 | rings 7 m | 515 | 0.867 (0.952) | 96 % | 1.0 m, clear, 1.3 m |
+| p1 | 1982 | figure-eight | 0 | no map: camera labels exchanged for the whole flight | - | none |
+| h1 | 1983 | figure-eight | 794 | 0.906 (0.957) | 97 % | 1.5 m, clear, 1.1 m; 14 safe squares, 0 wrong |
+| h2 | 1983 | spirals | 512 | 0.908 (0.965) | 95 % | 1.0 m, clear, 1.1 m (labels exchanged before 100 s and after 320 s) |
+| g1 | 1984 | figure-eight, recorded | 822 | 0.866 | 94 % | 1.0 m, clear, 0.8 m; 7 safe squares, 0 wrong |
+| h3 | 1985 | figure-eight | 791 | 0.883 | 96 % | 1.0 m, clear, 1.1 m; 15 safe squares, 0 wrong |
+| r4b | 1985 | spirals | 640 | 0.854 | 93 % | **0.5 m, NOT clear** (labels exchanged 50-280 s; no 1 m square found) |
+| g2 | 1985 | spirals, recorded | 627 | 0.901 | 94 % | 1.0 m, clear; labels exchanged 30-75 s and 450-495 s: the evidence flight |
+| h5 | 1985 | spirals | 813 | 0.909 | 95 % | 1.5 m, clear, 1.1 m; 17 safe squares, 0 wrong |
+| h6 | 1986 | spirals | - | not flown: OFFBOARD did not engage, script landed | - | - |
+| h7 | 1986 | spirals, label guard | 801 | 0.914 (0.950) | 95 % | 1.5 m, clear, 1.4 m; 23 safe squares, 0 wrong; 3 exchanges handled |
+| u1 | 1986 | rings 7 m, label guard | 624 | 0.846 (0.922) | 93 % | 1.5 m, clear, 1.5 m; 18 safe squares, 2 wrong; 2 exchanges at the start (false: turn on the spot) |
+| u2 | 1987 | figure-eight | - | not flown: OFFBOARD did not engage, script landed | - | - |
+| u3 | 1987 | figure-eight, label guard | 781 | 0.897 (0.956) | 96 % | 1.5 m, clear, 1.4 m; 14 safe squares, 2 wrong; 1 exchange handled |
+| u4 | 1987 | wide 11 m, label guard | 1235 | 0.788 (0.896) | 86 % | 1.0 m, clear, 1.1 m; 1 exchange handled |
+| t1 | 1988 | spirals | 852 | 0.874 (0.938) | 94 % | 1.0 m, clear, 0.8 m; 5 safe squares, 0 wrong; no exchange in this flight |
+| t2 | 1988 | figure-eight, flown with its top at 12.2 m (script defect below) | 888 | 0.812 (0.944) | 96 % | **1.0 m, NOT clear** (0.87 m obstacle inside); 1 exchange caught on its frame |
+| t3 | 1988 | figure-eight | - | not flown: OFFBOARD did not engage, script landed | - | - |
+| t4 | 1988 | figure-eight, both script defects repaired | 792 | 0.900 (0.936) | 96 % | 1.5 m, clear, 1.4 m; 25 safe squares, 0 wrong; 2 exchanges caught on their frame |
+| t5 | 1988 | spirals, top 9.0 m | 775 | 0.915 (0.957) | 97 % | 1.5 m, clear, 1.4 m; 18 safe squares, 0 wrong; 2 exchanges caught on their frame |
+| t6 | 1988 | rings 7 m | 626 | 0.882 (0.943) | 90 % | 1.0 m, clear, 0.8 m; 22 safe squares, 1 wrong against the plaza scan (0 against the flight's own truth); 2 exchanges caught |
+
+**Final state (build 1988), three different paths in a row: t4 0.900, t5 0.915, t6 0.882, every pad clear.**
+Open on these flights: 225, 218 and 52 frames were dropped at the solver's input (0-7 in earlier flights);
+at the repaired, lower height more frames pass the motion test and the solver does not keep up. Not
+looked into.
+
+(h1 .. h7 were flown under the tags r1 .. r7, see the incident below.)
+
+### Camera labels exchanged in flight (found 2026-12-07, builds 1980-1985)
+
+Six of fourteen flights lost all pairs of both cameras for minutes (m3 from 196 s, n4 from 110 s, p1 the
+whole flight, h2, r4b, g2). First blamed on the pair gate (wrong), then on the host load (not it). The
+recorded flight g2 shows the cause: **the frames of the forward camera arrive labelled camera 0 and the nadir
+frames labelled camera 1**, for minutes, then back.
+
+- Pose is right in those windows: PX4 and the simulator agree on height, speed and attitude
+  (`dense_g2_gtpoll.jsonl` against `dense_g2_px4telem.jsonl`).
+- Under label 0 the picture turns 0.63-0.72 deg per frame where the pose turns 1.02-1.13 (ratio cos 45 deg)
+  and slides sideways 3.6 px instead of forward 1.5 px; outside the windows picture and pose agree
+  (`../s287_local_map_forgetting/g2_frame_motion.npz`, `g2_frame_sim.npz`).
+- `g2_label_swap_views.png`: both streams at 50, 70, 80, 200 and 470 s. The vignette of each lens moves with
+  the picture, so it is the label on the board, not the monitors.
+- The camera health counters stay clean during it (`sentai.camera.stats()`: phase 32 us, no drift, no stale
+  skips, flips deferred = executed). Same family as EXP-s246 / EXP-s251 (label and content at the
+  multiplexer), but whole minutes, not single frames. **Not repaired**: it belongs to the camera driver and
+  every consumer of the two streams is exposed to it.
+
+Second agent's audit of g2 (`../s287_local_map_forgetting/agent2/g2_mux_audit/SUMMARY.md`, his work, times
+confirmed by my detector below): five changes (1.3, 4.3, 25.2, 77.3, 432.3 s), 27 % of the records under the
+wrong label, no record missing and no frame repeated at a change; one camera is exposed twice 65-69 ms apart
+and the other has a 1.5x gap, i.e. the multiplexer made one flip that the label did not follow. Yesterday's
+recording s2 has the same (8.4 to 75.3 s), so the defect is older than tonight.
+
+Two guards in `sentai_relief_task.cc`:
+- `label_guard_frame` (build 1988, idea of the second agent, own implementation): every frame is cut to
+  20 x 15 samples and compared with the last frame of its own label and of the other label; just after a
+  change it looks like the other camera's last frame; when both cameras say so in turn the labels are
+  exchanged from that frame on. `label_swap_check.py <tag>` runs the same rule on a recording: all 5 changes
+  of g2 and both of s2 found on their frame, none in six clean recordings (38 000 frames; largest ratio 1.5
+  against 3.0 for the weakest real change, threshold 2).
+- `swap_guard` (builds 1986-1987, kept as the slow path for labels that are wrong from the start, as in
+  flight p1): 10 keyframes of camera 0 in a row whose pairs all fail in the tracking, and 3 of the forward
+  camera, exchange the labels. With 6 and 2 keyframes it reacted in about 15 s but also fired falsely in a
+  turn on the spot (u1) and, by the second agent's replay, on two clean recordings. Counted (`sentai_relief_task_info(23)`), printed every 15 s by `fly_relief.py` together with the
+reasons pairs were dropped, the pose given to the solver, the picture change between frames, the camera
+counters and the host load. With it: h7 0.914 through three exchanges, u3 0.897 through one.
+
+### Incidents of 2026-12-07
+
+- **Tags flown twice.** r1, r2, r3, r5, r6, r7 were used again; the truth snapshots
+  `dense_<tag>_gt_*.npz` and the board maps of yesterday's flights under those tags were overwritten (not in
+  git), among them the truth of the recorded flight r7. Tonight's files were moved to h1 .. h7, yesterday's
+  logs restored from git. `fly_relief.py` now refuses a tag that has a log.
+- **OFFBOARD not engaged** twice (h6, u2): PX4 stayed in AUTO.LOITER after take-off, the lead-in timed out
+  and the script landed. No path flown, no damage.
+- **Path flown at the wrong height (flight script, found after t2).** `fly_path` and `goto_checked` took the
+  ground level as `z + alt_rel` at the moment they started; the two values come from different telemetry
+  messages and, read while the drone still climbs or sinks, are not of the same age. The same figure-eight
+  was flown with its top at 7.4 m (n1), 8.2-8.7 m (h1, h3, u3), 9.4-9.6 m (k1, g1) and 12.2 m (t2); spirals
+  9.1-11.1 m. So the flights of one path in the table above are not at one height, and t2 at 12.2 m is the
+  high-flight weakness, not a new defect of build 1988. Repaired: the ground level is read once on the
+  ground and passed down (`zg`); `[ground]` line in the log.
+- **"OFFBOARD not engaged" explained (h6, u2, t3).** After take-off the drone already is on the spot at
+  10 m, so `goto_checked` said "reached" before PX4 had accepted OFFBOARD; when the request was lost the
+  heading turn then timed out. Repaired: reached only counts in OFFBOARD (the request is repeated).
+- Two wrong readings on the way, kept here because they cost flights: "the pair gate threw away the pairs"
+  (n4) and "the host load makes the simulator stutter" (r4b, g2).
 
 ### Findings
 
@@ -255,6 +343,6 @@ free cells that touch an obstacle)
 ### Files added
 
 `board_eval.py` (score of a board map for landing, incl. plaza scan), `err_breakdown.py`, `landing_rules.py`,
-`pad_pick.py`, `dense_check/fuse.py` (independent check of the dense evidence and of solver variants on the
+`pad_pick.py`, `label_swap_check.py`, `cam_health.py`, `dense_check/fuse.py` (independent check of the dense evidence and of solver variants on the
 recordings), `fly_relief.py` paths `eight / shark / wide / loop / rings` (each checked against the plaza scan
 before arming), logs `fly_*.log`.

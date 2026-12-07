@@ -54,9 +54,13 @@ def path_points():
     return P
 
 
-def fly_path(px4, pts, stop_evt, log, yaw0=0.0):
+def fly_path(px4, pts, stop_evt, log, yaw0=0.0, zg=None):
     RS = CD.RS
-    st = RS.get_state()["telem"]; zg = st["z"] + st["alt_rel"]
+    st = RS.get_state()["telem"]
+    # Ground level in PX4's local frame.  "z" and "alt_rel" come from different telemetry messages; read while
+    # the drone still moves vertically they are not of the same age and their sum is off by metres (flights of
+    # 2026-12-06/07 flew the same path with its top anywhere between 7.4 and 12.2 m).  Pass zg, taken at rest.
+    if zg is None: zg = st["z"] + st["alt_rel"]
     x, y, z, yaw = st["x"], st["y"], zg - ALT, yaw0      # yaw0: the heading the drone has now (no turn in place)
     for _ in range(12): px4.sp_ned(x, y, z, yaw); time.sleep(0.05)
     ok = False

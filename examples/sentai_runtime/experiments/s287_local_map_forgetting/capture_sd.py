@@ -83,18 +83,18 @@ def shark_points(x0, y0, yaw0):
     return t.P
 
 
-def goto_checked(px4, x, y, alt, yaw, show, tries=4, tol=0.5):
+def goto_checked(px4, x, y, alt, yaw, show, tries=4, tol=0.5, zg=None):
     """Set-point stream to a point with OFFBOARD re-requested until PX4 really is in it; True when reached."""
     RS = CD.RS
     for k in range(tries):
-        st = RS.get_state()["telem"]; z = st["z"] + st["alt_rel"] - alt
+        st = RS.get_state()["telem"]; z = (st["z"] + st["alt_rel"] if zg is None else zg) - alt   # zg: ground level taken at rest
         for _ in range(12): px4.sp_ned(st["x"], st["y"], st["z"], yaw); time.sleep(0.05)
         px4.cmd_long(176, 1, 6, 0); t0 = time.time()
         while time.time() - t0 < 25.0:
             st = RS.get_state()["telem"]; d = math.hypot(x - st["x"], y - st["y"]); f = min(1.0, 0.4 / max(d, 1e-3))
             px4.sp_ned(st["x"] + (x - st["x"]) * f, st["y"] + (y - st["y"]) * f, z, yaw); time.sleep(0.08)
             if st.get("mode") != "OFFBOARD" and time.time() - t0 > 2.0: break
-            if d < tol and abs(st["alt_rel"] - alt) < 0.6: show("  [goto] reached (%.2f, %.2f) alt %.2f" % (st["x"], st["y"], st["alt_rel"])); return True
+            if d < tol and abs(st["alt_rel"] - alt) < 0.6 and st.get("mode") == "OFFBOARD": show("  [goto] reached (%.2f, %.2f) alt %.2f" % (st["x"], st["y"], st["alt_rel"])); return True
         show("  [goto] try %d: at (%.2f, %.2f), mode %s" % (k + 1, st["x"], st["y"], st.get("mode")))
     return False
 

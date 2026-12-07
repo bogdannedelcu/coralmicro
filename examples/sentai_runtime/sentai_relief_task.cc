@@ -86,9 +86,15 @@ volatile uint32_t s_pushed1 = 0, s_drops1 = 0, s_no_pose1 = 0, s_solves1 = 0, s_
 pose_rec_t s_hist[kPoseHist];
 uint32_t s_hist_n = 0;                             // poses written (PrepTask only)
 uint32_t s_frame_no = 0, s_div = 3;
-constexpr uint32_t kSwapMinTried = 4, kSwapKeys0 = 6, kSwapKeys1 = 2;   // camera label guard (see swap_guard)
+constexpr uint32_t kSwapMinTried = 4, kSwapKeys0 = 10, kSwapKeys1 = 3;   // camera label guard (see swap_guard): pairs lost to tracking per keyframe, keyframes in a row
 volatile uint32_t s_swap = 0;                      // 1: labels of the two cameras exchanged on the way in
 uint32_t s_swaps = 0, s_fail0 = 0, s_fail1 = 0;    // times exchanged; keyframes in a row without a usable pair
+// Label change seen in the pictures (label_guard_frame): 20 x 15 samples per frame, the last accepted frame of
+// each label, and the frame held back while it looks like the other camera's.
+constexpr int kThN = 300;
+uint8_t s_th_prev[2][kThN], s_th_cand[2][kThN];
+bool s_th_have[2] = {false, false}, s_th_susp[2] = {false, false};
+uint32_t s_swaps_seen = 0;                         // exchanges found by the pictures (the rest: by failed tracking)
 constexpr int kChgN = 300;                         // 20 x 15 samples of the 160 x 120 frame
 uint8_t s_chg_prev[kChgN];
 uint32_t s_chg_last = 0, s_chg_frames = 0, s_chg_lt[3] = {0, 0, 0};   // mean change x 100; frames below 1.5 / 2.5 / 4 grey levels
@@ -118,7 +124,9 @@ uint32_t own_cpu_us() {
 // pair of either camera can be tracked, which is how it is recognised here: after kSwapKeys0 keyframes of
 // camera 0 in a row without a single usable pair (and kSwapKeys1 of the forward camera, when it is on) the
 // two labels are exchanged for the frames that follow.  A wrong guess corrects itself the same way.  This is
-// a guard in the consumer, not a repair of the labels: the count is reported so that it is seen.
+// a guard in the consumer, not a repair of the labels: the count is reported so that it is seen.  It is the
+// slow path (about 25 s) for labels that are wrong from the start; a change in flight is caught on its frame
+// by label_guard_frame.
 void swap_guard() {
     if (s_fail0 < kSwapKeys0 || (s_div1 != 0u && s_fail1 < kSwapKeys1)) return;
     __atomic_store_n(&s_swap, s_swap ^ 1u, __ATOMIC_RELEASE);
@@ -145,8 +153,12 @@ void process_one(uint32_t slot) {
         s_solve_us_last = us;
         if (us > s_solve_us_max) s_solve_us_max = us;
     }
-    if (rc >= 0 && after.pairs_tried >= before.pairs_tried + kSwapMinTried) {
-        s_fail0 = (after.pairs_used == before.pairs_used) ? s_fail0 + 1u : 0u;
+    // A keyframe counts against the labels only when the tracking itself failed on its pairs (a turn on the
+    // spot or a hover fails them for want of a baseline and says nothing about the labels).
+    if (rc >= 0 && after.pairs_used != before.pairs_used) {
+        s_fail0 = 0;
+    } else if (rc >= 0 && after.pairs_lk_fail >= before.pairs_lk_fail + kSwapMinTried) {
+        s_fail0 = s_fail0 + 1u;
         swap_guard();
     }
     s_pushed = s_pushed + 1u;
@@ -175,8 +187,10 @@ void process_fwd(uint32_t slot) {
         s_solve_us_sum1 = s_solve_us_sum1 + us;
         s_cpu_us_sum1 = s_cpu_us_sum1 + (own_cpu_us() - c0);
     }
-    if (rc >= 0 && after.pairs_tried >= before.pairs_tried + kSwapMinTried) {
-        s_fail1 = (after.pairs_used == before.pairs_used) ? s_fail1 + 1u : 0u;
+    if (rc >= 0 && after.pairs_used != before.pairs_used) {
+        s_fail1 = 0;
+    } else if (rc >= 0 && after.pairs_lk_fail >= before.pairs_lk_fail + kSwapMinTried) {
+        s_fail1 = s_fail1 + 1u;
     }
     s_pushed1 = s_pushed1 + 1u;
     (void)sentai_relief_select(0);
@@ -203,6 +217,49 @@ void relief_task(void*) {
             __atomic_store_n(&s_solving, 0u, __ATOMIC_RELEASE);
         }
     }
+}
+
+// Camera label guard, fast path (idea: AgentNeon, agent2/g2_swap_detector; own implementation, checked with
+// label_swap_check.py on eight recorded flights: all 5 changes of g2 and both of s2 found on the frame they
+// happen, none in 38 000 frames of six clean flights, largest ratio there 1.5 against 3.0 for the weakest
+// real change).  A frame is compared with the last frame of its own label and with the last frame of the
+// other label.  Just after the labels were exchanged it looks like the other camera's last frame (the two
+// cameras see different things, each changes little in one frame time).  When both cameras say so in turn,
+// the labels are exchanged from this frame on.  Returns the label to use.  Called for every frame of both
+// cameras, PrepTask only.  Cost: 1200 byte reads and two sums of 300 differences.
+int label_guard_frame(int cam, const uint8_t* luma) {
+    uint8_t t[kThN];
+    for (int i = 0; i < kThN; ++i) {
+        const uint8_t* p = luma + (6 + 16 * (i / 20)) * 320 + 6 + 16 * (i % 20);
+        t[i] = static_cast<uint8_t>((static_cast<uint32_t>(p[0]) + p[1] + p[320] + p[321] + 2u) >> 2);
+    }
+    if (!s_th_have[0] || !s_th_have[1]) {
+        memcpy(s_th_prev[cam], t, kThN); s_th_have[cam] = true;
+        return cam;
+    }
+    uint32_t own = 0, other = 0;
+    for (int i = 0; i < kThN; ++i) {
+        const int a = static_cast<int>(t[i]) - static_cast<int>(s_th_prev[cam][i]);
+        const int b = static_cast<int>(t[i]) - static_cast<int>(s_th_prev[1 - cam][i]);
+        own += static_cast<uint32_t>(a < 0 ? -a : a); other += static_cast<uint32_t>(b < 0 ? -b : b);
+    }
+    if (own > 2u * other && own > static_cast<uint32_t>(kThN)) {   // more than twice as far from its own label, and more than noise
+        if (s_th_susp[1 - cam]) {                                  // the other camera said the same on its last frame
+            __atomic_store_n(&s_swap, s_swap ^ 1u, __ATOMIC_RELEASE);
+            s_swaps = s_swaps + 1u; s_swaps_seen = s_swaps_seen + 1u;
+            s_fail0 = 0; s_fail1 = 0;
+            memcpy(s_th_prev[cam], s_th_cand[1 - cam], kThN);      // the frame held back belongs to this label
+            memcpy(s_th_prev[1 - cam], t, kThN);                   // and this frame to the other one
+            s_th_susp[0] = false; s_th_susp[1] = false;
+            return 1 - cam;
+        }
+        memcpy(s_th_cand[cam], t, kThN); s_th_susp[cam] = true;    // held back until the other camera has spoken
+        return cam;
+    }
+    if (s_th_susp[1 - cam]) { memcpy(s_th_prev[1 - cam], s_th_cand[1 - cam], kThN); s_th_susp[1 - cam] = false; }   // it was alone: no change
+    s_th_susp[cam] = false;
+    memcpy(s_th_prev[cam], t, kThN);
+    return cam;
 }
 
 // Pose held kPoseLagMs before `now_ms`, interpolated between the two history entries around that time
@@ -297,7 +354,8 @@ int sentai_relief_task_start(int div_arg) {
     s_frame_no = 0; s_hist_n = 0;
     s_pushed = 0; s_drops = 0; s_no_pose = 0; s_errors = 0;
     s_chg_frames = 0; s_chg_lt[0] = 0; s_chg_lt[1] = 0; s_chg_lt[2] = 0;
-    s_swaps = 0; s_fail0 = 0; s_fail1 = 0;      // (s_swap is kept: the labels stay as they were found)
+    s_swaps = 0; s_swaps_seen = 0; s_fail0 = 0; s_fail1 = 0;
+    s_th_have[0] = false; s_th_have[1] = false; s_th_susp[0] = false; s_th_susp[1] = false;      // (s_swap is kept: the labels stay as they were found)
     s_solves = 0; s_solve_us_sum = 0; s_solve_us_max = 0; s_solve_us_last = 0; s_cpu_us_sum = 0; s_queue_max = 0;
     __atomic_store_n(&s_put, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&s_get, 0u, __ATOMIC_RELEASE);
@@ -342,6 +400,7 @@ __attribute__((section(".sdram_text"), noinline)) int sentai_relief_task_info(in
         const uint32_t v[5] = {st.pairs_lk_fail, st.pairs_h_fail, st.pairs_scale_fail, st.pairs_neg_fail, st.frames_skipped};
         return static_cast<int>(v[what - 9]);
     }
+    if (what == 27) return static_cast<int>(s_swaps_seen);   // exchanges found by the pictures
     if (what >= 23 && what <= 26) {                 // camera label guard: times exchanged, exchanged now, failed keyframes in a row (0, 1)
         const uint32_t v[4] = {s_swaps, __atomic_load_n(&s_swap, __ATOMIC_ACQUIRE), s_fail0, s_fail1};
         return static_cast<int>(v[what - 23]);
@@ -386,6 +445,7 @@ void sentai_relief_offer(int cam, uint32_t seq, const uint8_t* luma) {
     if ((cam != 0 && cam != 1) || !luma) return;
     if (__atomic_load_n(&s_active, __ATOMIC_ACQUIRE) == 0u) return;
     if (__atomic_load_n(&s_swap, __ATOMIC_ACQUIRE) != 0u) cam = 1 - cam;   // camera label guard (swap_guard)
+    cam = label_guard_frame(cam, luma);
     const uint32_t now_ms = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     if (cam == 1) {                                  // forward camera: raw frame into its queue (pose history is fed by camera 0)
         if (s_div1 == 0u) return;

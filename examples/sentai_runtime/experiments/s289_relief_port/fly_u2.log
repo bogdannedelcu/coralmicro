@@ -1,0 +1,37 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1987 (2026-12-07 04:01:17) board 58eb
+  [58eb pose stream] ['RLF (1, 56.1, 56.1, 10.8, 2, 2, 33, 458752)']
+  [path] low start, to north the short way, home leg 3.0 m: worst margin +0.8 m (descent_36 at (0.1, -0.1) alt 4.0: 2.3 m over what stands within 1.0 m, tall structure 16.9 m away)
+  [58eb pose at start] ['RLF (1, -0.3781252, -0.06417146, -4.041949)']
+  start: ['RLF 0']
+  [PX4] Arming & taking off to 10.0m...
+  [PX4] Moving to (-0.4, -0.1, alt=10.0m, yaw=270 deg)...
+  t= 15 s ['RLF (1, 97, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=-0.4 y=-0.1 alt=14.2 yaw=270 AUTO.TAKEOFF
+      58eb pose ['RLF (1, -0.3693345, -0.07534086, -18.33771)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1: ['RLF [0, 0, 0, 0, 83, -37, -8, 1425, -9001, 116, 25, 33, 44, 98, 0, 0, 0, 0]'] | host load 17.33 14.58 14
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 628), ('flips_executed', 628), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [SETTLED] pos=(-0.39,-0.04) alt=10.05m yaw=270.4deg R=-0.0 P=0.2
+  [goto] reached (-0.40, -0.07) alt 10.19
+  t= 30 s ['RLF (1, 212, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=-0.4 y=-0.1 alt=9.9 yaw=270 AUTO.LOITER
+      58eb pose ['RLF (1, -0.3754201, -0.06886551, -13.92981)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1: ['RLF [0, 0, 0, 0, 198, -38, -7, 992, -8968, 96, 107, 134, 156, 213, 0, 0, 0, 0]'] | host load 16.31 14.49 14
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 1313), ('flips_executed', 1313), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t= 45 s ['RLF (1, 326, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=-0.4 y=-0.1 alt=9.9 yaw=270 AUTO.LOITER
+      58eb pose ['RLF (1, -0.3971688, -0.04658808, -13.9335)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1: ['RLF [0, 0, 0, 0, 312, -39, -5, 993, -8968, 142, 211, 248, 270, 327, 0, 0, 0, 0]'] | host load 19.06 15.18 14
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 1999), ('flips_executed', 1999), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t= 61 s ['RLF (1, 440, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=-0.4 y=-0.1 alt=9.9 yaw=270 AUTO.LOITER
+      58eb pose ['RLF (1, -0.4218159, -0.06119541, -13.93609)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1: ['RLF [0, 0, 0, 0, 426, -42, -6, 993, -8968, 102, 315, 362, 384, 441, 0, 0, 0, 0]'] | host load 17.48 15.04 14
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 2684), ('flips_executed', 2684), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [lead-in] heading 270 deg at 10 m
+  [lead-in] not completed: path not flown
+  t= 61 s ['RLF (1, 442, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=-0.4 y=-0.1 alt=9.9 yaw=270 AUTO.LOITER
+      58eb pose ['RLF (1, -0.4212801, -0.06539516, -13.93414)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1: ['RLF [0, 0, 0, 0, 428, -42, -6, 993, -8969, 115, 317, 364, 386, 443, 0, 0, 0, 0]'] | host load 17.48 15.04 14
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 2697), ('flips_executed', 2697), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  cpu: ["RLF [('mp_repl', 0), ('IDLE', 55), ('ctrlc', 0), ('health_led', 0), ('nav', 0), ('link_rx', 0), ('det_prep', 15), ('flow_pub', 22), ('DHCP thread', 0), ('tcpip_thread', 0), ('sentai_relief', 3), ('hw_wdog', 0), ('link_tx', 0), ('ipc_rx_task', 0), ('pmic_task', 0), ('m4_console_task', 0), ('btn_usb', 0), ('edgetpu_dfu_task', 0), ('cdc_ncm_task', 0), ('edgetpu_task', 0), ('app_main', 0), ('cam_tune', 0), ('Tmr Svc', 0), ('UsbHostTask', 0), ('m7_console_task_rx', 1), ('camera_task', 0), ('usb_device_task', 0), ('m7_console_task_tx', 0), ('ipc_tx_task', 0)]"]
+  forward camera: ['RLF (445, 0, 1, 0, 0, 0, 6094, 0, 0, 0)']
+  stop: ['RLF 0'] final ['RLF (0, 445, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)']
+  heading correction 0.00 deg (error left 0.00 deg) | landing pad: side 0.0 m at north 0.00 east 0.00
+  board map: 0 cells (0 safe), grid corner (-32.50, -32.50)
+  [land] PX4 height -0.0 m, at rest 20 polls: forced disarm
+  [land] armed=False PX4 height -0.03 m at (-0.40, -0.10)
+DONE, board reset to its mission script, USB closed
+board u2: heading correction 0.00 deg, error left 0.00 deg | 0 cells, 0 safe
