@@ -84,6 +84,29 @@ the second hook (the upstream driver passes
 it to the hook).  No control-flow changes, no new error paths, no
 new branching — minimal surface for upstream merges to drift over.
 
+### `0004-lwip-httpd-nagle-and-empty-post` (commit `c1e4aa59`)
+
+**Why:** Two lwIP `httpd.c` (`middleware/lwip/src/apps/http/httpd.c`) fixes
+carried from the `sentai-patches` fork commit `c1e45c83`:
+1. `http_send()` disables Nagle (`altcp_nagle_disable(pcb)`) while transmitting
+   a response.  With Nagle enabled, TCP segment pacing interacted with Linux
+   delayed-ACK (200 ms) and throttled 64 KB GET responses to ~3 KB/s.
+2. `http_post_request()` accepts POST requests without an explicit
+   `Content-Length` header as zero-body requests (common with `curl -X POST`
+   and `fetch()` against `/api/rm` and `/api/mkdir`).  Truncated/malformed
+   `Content-Length` headers still follow the original rejection path.
+
+### `0005-fsl-csi-empty-list-side-array-f15` (commit `baeda1bd`)
+
+**Why (audit F15):** Upstream `fsl_csi.c` threaded its free empty-buffer list
+intrusively through the first 4 bytes of each DMA frame buffer.  With DCache
+enabled on Cortex-M7, writing linked-list pointers into DMA buffers aliases
+with cached/uncached CSI writes and risks corrupting frame headers.
+
+**What:** Stores the empty-buffer queue in a dedicated side array inside
+`csi_handle_t` (`devices/MIMXRT1176/drivers/fsl_csi.{c,h}`), keeping DMA
+frame buffers completely untouched by the driver's queue bookkeeping.
+
 ### `0006-ehci-transfer-error-hook.patch`
 
 **Why (OP-S10-W24-T9, 2026-10-31):** the natural Edge TPU wedge starts with
@@ -129,18 +152,19 @@ History: between builds 1742 and 1755 the true rows were keyed 36 and 18
 (files 0007-ov5640-sxga-true30-row / 0008-ov5640-sxga-true15-row); the s260,
 s261, s263 and s264 logs of those builds use the old keys.
 
-## Adding a new patch
+## Modifying vendored SDK files
 
-1. Edit the submodule tree under `third_party/nxp/rt1176-sdk/` directly.
-2. Validate the fix (build + empirical test).
-3. Generate the patch:
-   ```bash
-   cd third_party/nxp/rt1176-sdk
-   git diff -- <path/to/file> > ../../../patches/coralmicro-rt1176-sdk/NNNN-short-name.patch
-   ```
-4. Add a section in this README explaining the patch.
-5. Re-run `scripts/apply_sdk_patches.sh` to confirm it applies cleanly
-   on a fresh submodule checkout.
+The SDK tree under `third_party/nxp/rt1176-sdk/` is vendored directly in this
+repository (the legacy external submodule and patch-apply script were retired
+in `7323717a`).  To make a new SDK change:
+
+1. Edit the file directly under `third_party/nxp/rt1176-sdk/` and mark the
+   change with a `sentai` comment explaining why it is needed.
+2. Do not reformat untouched upstream code, and do not import new upstream
+   files without documenting the reason in the commit message.
+3. Validate the fix (clean ARM build + empirical / hardware verification).
+4. Commit with a `WBS-<id>: SDK: <summary>` subject and add a section below
+   recording the rationale, commit hash, and measured effect.
 
 ### `0010-flexspi-nand-quad-read.patch`
 
@@ -192,3 +216,16 @@ unbounded `do { ... } while (isBusy);` loop.  A stuck status bit or bus glitch d
 **What:** adds a bounded poll ceiling (`FLEXSPI_NAND_WAIT_BUSY_MAX_POLLS = 100000U`, ~100-250 ms at
 24-50 MHz SPI, >10x worst-case `tBERS` block erase) and returns `kStatus_Timeout` if the NAND stays
 busy past the bound.  Touches lines 47-85 only, cleanly disjoint from patch `0010`.
+
+### `0014-fsl-csi-label-with-buffer` (commit `80d684e7`)
+
+**Why (EXP-s289):** Two cameras share one CSI interface behind a hardware MUX.
+Passing the popped camera id through a separate global raced when frames
+arrived back-to-back across a MUX switch.
+
+**What:** Records the label returned by `coralmicro_csi_capture_cam_id()` in a
+parallel `frameCamQueue[]` array indexed alongside `frameBufferQueue[]` in
+`devices/MIMXRT1176/drivers/fsl_csi.{c,h}`, and adds
+`CSI_TransferGetFullBufferCam()` to pop both the buffer address and its camera
+id atomically under the same interrupt mask.  The stock
+`CSI_TransferGetFullBuffer()` API is preserved (dropping the label).
