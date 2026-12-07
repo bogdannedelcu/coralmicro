@@ -47,6 +47,7 @@ extern "C" int sentai_pxp_xrgb_to_y8(const uint8_t* src, int src_w, int src_h,
 #else
 #include "libs/camera/camera.h"
 #include "libs/camera/camera_support.h"
+#include "libs/base/timer.h"
 #endif
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
 #include "third_party/freertos_kernel/include/task.h"
@@ -778,7 +779,17 @@ static int read_latest_result_after(DetectionFrame* frame,
 // Statistics (P3 FIX: use atomic operations for thread safety)
 static uint32_t s_frames_processed = 0;  // accessed via __atomic
 static uint32_t s_frames_dropped   = 0;  // accessed via __atomic
-static TickType_t s_start_tick      = 0;
+// GPT1 wall-clock start timestamp (µs).  xTaskGetTickCount() under-counts by
+// ~6-8% during USB-heavy TPU invokes, which falsely inflated reported FPS.
+static uint64_t s_start_us         = 0;
+
+static inline uint64_t det_now_us() {
+#if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
+    return static_cast<uint64_t>(vPortGetRunTimeCounterValue());
+#else
+    return coralmicro::TimerMicros();
+#endif
+}
 
 // Per-task liveness timestamps — tick when each stage last completed a frame.
 // PrepTask updates after xSemaphoreGive(s_sem_prep_done).
@@ -2508,7 +2519,7 @@ extern "C" int sentai_detection_start(int conf_permil, int iou_permil, int max_d
 
     s_frames_processed = 0;
     s_frames_dropped   = 0;
-    s_start_tick       = xTaskGetTickCount();
+    s_start_us         = det_now_us();
     // force_parity bookkeeping: clear "last accepted cam_id" so the first
     // grab of the new run can never trigger a same-id skip.  Counters are
     // left intact (REPL can call force_parity_reset to clear them).
@@ -2613,7 +2624,7 @@ extern "C" int sentai_prep_task_start_only(void) {
 
     s_frames_processed = 0;
     s_frames_dropped = 0;
-    s_start_tick = xTaskGetTickCount();
+    s_start_us = det_now_us();
     s_last_grabbed_cam_id = -1;
     s_stop_after_one_result = false;
     s_start_one_shot_request = false;
@@ -2852,10 +2863,11 @@ extern "C" void sentai_detection_stats(uint32_t* frames_processed,
     if (frames_processed) *frames_processed = processed;
     if (frames_dropped)   *frames_dropped   = dropped;
     if (avg_fps_x10) {
-        uint32_t elapsed_ms = (xTaskGetTickCount() - s_start_tick) * portTICK_PERIOD_MS;
-        if (elapsed_ms > 0 && processed > 0)
+        uint64_t now_us = det_now_us();
+        uint64_t elapsed_us = (now_us > s_start_us) ? (now_us - s_start_us) : 0ULL;
+        if (elapsed_us >= 1000ULL && processed > 0)
             *avg_fps_x10 = static_cast<uint32_t>(
-                static_cast<uint64_t>(processed) * 10000 / elapsed_ms);
+                (static_cast<uint64_t>(processed) * 10000000ULL) / elapsed_us);
         else
             *avg_fps_x10 = 0;
     }

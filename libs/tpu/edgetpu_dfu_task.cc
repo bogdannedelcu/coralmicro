@@ -79,9 +79,30 @@ usb_status_t EdgeTpuDfuTask::USB_DFUHostEvent(
       // TODO: check if we're already dfuing, if handles are valid.
       SetNextState(DfuState::kAttached);
       return kStatus_USB_Success;
-    case kUSB_HostEventDetach:
+    case kUSB_HostEventDetach: {
+      // Capture and clear handles atomically before teardown.
+      taskENTER_CRITICAL();
+      usb_device_handle tracked_dev = this->device_handle();
+      usb_host_class_handle cls = this->class_handle();
+      SetDeviceHandle(nullptr);
+      SetInterfaceHandle(nullptr);
+      SetClassHandle(nullptr);
+      taskEXIT_CRITICAL();
       SetNextState(DfuState::kUnattached);
+      // When the EdgeTPU soft-disconnects with state == kStatus_DEV_AppUsed,
+      // USB_HostDetachDeviceInternal() disables EHCI USBINTR.PCE and relies on
+      // this callback to close the device interface so
+      // USB_HostReleaseDeviceResource() re-enables USBINTR.PCE.
+      // USB_HostDfuDeinit() handles both cls != nullptr and cls == nullptr
+      // (calling USB_HostCloseDeviceInterface(target_dev, NULL)) and validates
+      // target_dev under USB_HostLock().
+      usb_device_handle target_dev =
+          (tracked_dev != nullptr) ? tracked_dev : device_handle;
+      if (target_dev != nullptr) {
+        (void)USB_HostDfuDeinit(target_dev, cls);
+      }
       return kStatus_USB_Success;
+    }
     default:
       if (uint8_t usb_status = event_code >> 16;
           usb_status == kStatus_USB_TransferFailed) {
@@ -345,19 +366,32 @@ void EdgeTpuDfuTask::HandleNextState(NextStateRequest &req) {
         SetNextState(DfuState::kError);
       }
       break;
-    case DfuState::kComplete:
+    case DfuState::kComplete: {
       if (uint8_t *rb = TakeReadBackData(); rb != nullptr) {
         free(rb);
       }
-      USB_HostEhciResetBus(static_cast<usb_host_ehci_instance_t *>(
-          host_instance()->controllerHandle));
-      ret = USB_HostDfuDeinit(device_handle(), class_handle());
-      if (ret != kStatus_USB_Success) {
-        SetNextState(DfuState::kError);
-      }
+      taskENTER_CRITICAL();
+      usb_device_handle dev = device_handle();
+      usb_host_class_handle cls = class_handle();
       SetClassHandle(nullptr);
-      USB_HostTriggerReEnumeration(device_handle());
+      taskEXIT_CRITICAL();
+      if (dev != nullptr && cls != nullptr) {
+        ret = USB_HostDfuDeinit(dev, cls);
+        if (ret != kStatus_USB_Success) {
+          SetNextState(DfuState::kError);
+        }
+      }
+      if (dev != nullptr) {
+        // Bus reset instructs the EdgeTPU Boot ROM to execute the uploaded RAM
+        // firmware, which then soft-disconnects and reconnects as 18d1:9302.
+        // That soft-disconnect fires kUSB_HostEventDetach -> USB_HostDfuDeinit()
+        // -> USB_HostReleaseDeviceResource() -> USBINTR.PCE re-enabled cleanly,
+        // without calling USB_HostTriggerReEnumeration() on the dying DFU handle.
+        USB_HostEhciResetBus(static_cast<usb_host_ehci_instance_t *>(
+            host_instance()->controllerHandle));
+      }
       break;
+    }
     case DfuState::kError:
       if (uint8_t *rb = TakeReadBackData(); rb != nullptr) {
         free(rb);
