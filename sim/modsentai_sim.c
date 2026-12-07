@@ -43,7 +43,6 @@
 
 #include "build_version.h"
 #include "sentai_mesh.h"
-#include "sentai_crazy.h"
 #include "sentai_tpu_shim.h"
 #include "detection_task.h"
 #include "sentai_tracker.h"
@@ -330,10 +329,6 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(sentai_verbose_obj, 0, 1,
 // ObjectsPlan L5 — sentai.object_lifter (inverse-depth EKF landmark
 // lifter). Pure float math; shared with ARM via the same #include.
 #include "../examples/sentai_runtime/bindings/modsentai_object_lifter.c"
-// ObjectsPlan OP-S6-W1 — sentai.calib (camera-to-body Kabsch).  Shared
-// with ARM via the same #include; the .cc file branches on
-// SENTAI_HAVE_FXUSER to pick FileX (ARM) vs host stdio (SIM).
-#include "../examples/sentai_runtime/bindings/modsentai_calib.c"
 // Object-level EKF-SLAM binding.  Pure MP binding with internal map state;
 // SIM already links slam_task.cc for the place/SLAM worker path.
 #include "../examples/sentai_runtime/bindings/modsentai_slam.c"
@@ -355,12 +350,6 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(sentai_verbose_obj, 0, 1,
 #include "../examples/sentai_runtime/bindings/modsentai_explore.c"
 #include "../examples/sentai_runtime/bindings/modsentai_tfl.c"
 #include "../examples/sentai_runtime/bindings/modsentai_top.c"
-
-// Task #39 — sentai.crazy over CRTP-UDP to cf2 SITL (SIM-only).  ARM
-// uses examples/sentai_runtime/modsentai_crazy.c (CPX-over-UART); this
-// is the SIM-flavor binding with the same Python surface (arm /
-// takeoff / land / go_to / hover / send_crtp / recv_crtp / stats).
-#include "../examples/sentai_runtime/bindings/modsentai_crazy.c"
 
 
 static const mp_rom_map_elem_t sentai_globals_table[] = {
@@ -396,7 +385,6 @@ static const mp_rom_map_elem_t sentai_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_places),   MP_ROM_PTR(&sentai_places_module) },
     { MP_ROM_QSTR(MP_QSTR_servo),    MP_ROM_PTR(&sentai_servo_module) },
     { MP_ROM_QSTR(MP_QSTR_object_lifter), MP_ROM_PTR(&sentai_object_lifter_module) },
-    { MP_ROM_QSTR(MP_QSTR_calib),    MP_ROM_PTR(&sentai_calib_module) },
     { MP_ROM_QSTR(MP_QSTR_slam),     MP_ROM_PTR(&sentai_slam_module) },
     // OP-S10-W19-T1 hard rename: sentai.markers is the canonical
     // fiducial-marker namespace (mirrors modsentai.c on ARM).
@@ -405,7 +393,6 @@ static const mp_rom_map_elem_t sentai_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_fr),       MP_ROM_PTR(&sentai_fr_module) },
     { MP_ROM_QSTR(MP_QSTR_explore),  MP_ROM_PTR(&sentai_explore_module) },
     { MP_ROM_QSTR(MP_QSTR_tfl),      MP_ROM_PTR(&sentai_tfl_module) },
-    { MP_ROM_QSTR(MP_QSTR_crazy),    MP_ROM_PTR(&sentai_crazy_module) },
 };
 static MP_DEFINE_CONST_DICT(sentai_globals, sentai_globals_table);
 

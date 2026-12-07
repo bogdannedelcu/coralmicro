@@ -416,14 +416,6 @@ SECTIONS
      *sentai_slow_bridge.cc.obj(.text .text*)
      *sentai_slow_bridge.cc.obj(.data .data*)
      *sentai_slow_bridge.cc.obj(.rodata .rodata*)
-     *sentai_crazy.cc.obj(.text .text*)
-     *sentai_crazy.cc.obj(.data .data*)
-     *sentai_crazy.cc.obj(.rodata .rodata*)
-     /* Task #44 (2026-05-16): sentai.crazy.pose_* — CRTP LOG state machine.
-        Cold-path (mission-driven, ≤10 Hz subscribe/poll). */
-     *sentai_crazy_log.cc.obj(.text .text*)
-     *sentai_crazy_log.cc.obj(.data .data*)
-     *sentai_crazy_log.cc.obj(.rodata .rodata*)
      /* ObjectsPlan L2 (2026-05-13): persistent world-frame object map.
         Pure cold-path data layer, no per-frame work — same SDRAM
         treatment as sentai_tracker.cc.  Per [[itcm-budget]]. */
@@ -461,18 +453,10 @@ SECTIONS
      *sentai_explore.cc.obj(.text .text*)
      *sentai_explore.cc.obj(.data .data*)
      *sentai_explore.cc.obj(.rodata .rodata*)
-     /* ObjectsPlan OP-S6-W1 (2026-05-17): sentai.calib Kabsch.
-        One-shot at takeoff (~15 ms); Jacobi 3x3 SVD + FxUser JSON
-        persist.  Cold-path; .sdram_text matches the L4/L5/L6 pattern.
-        Captures .rodata (default R_B_C constants + JSON format
-        strings) to keep ITCM headroom intact per [[itcm-budget]]. */
      /* EXP-s289: task around the height map solver (frame queue, pose history, REPL read-outs).  No pixel
         loops: those are in sentai_relief.cc (.relief, OCRAM). */
      *sentai_relief_task.cc.obj(.text .text*)
      *sentai_relief_task.cc.obj(.rodata .rodata*)
-     *sentai_calib.cc.obj(.text .text*)
-     *sentai_calib.cc.obj(.data .data*)
-     *sentai_calib.cc.obj(.rodata .rodata*)
      /* ObjectsPlan OP-S6-W3 (2026-05-17): sentai.aruco detector + PnP.
         Per-frame detect ~5-10 ms on M7 (estimated from s111 building
         blocks).  Routed to .sdram_text — preprocessing buffers live
@@ -481,38 +465,6 @@ SECTIONS
      *sentai_aruco.cc.obj(.text .text*)
      *sentai_aruco.cc.obj(.data .data*)
      *sentai_aruco.cc.obj(.rodata .rodata*)
-     /* OP-S10-W14 sentai.calib autotune + worker task — VPE
-        forwarder + Aström-Hägglund relay state machine + hold
-        controller.  Cold-path (~30 Hz mission tick).  Route to
-        .sdram_text per [[itcm-budget]] (.text overflowed 504 B
-        after T18 IPPE_SQUARE port). */
-     *sentai_calib_autotune.cc.obj(.text .text*)
-     *sentai_calib_autotune.cc.obj(.data .data*)
-     *sentai_calib_autotune.cc.obj(.rodata .rodata*)
-     *sentai_calib_task.cc.obj(.text .text*)
-     *sentai_calib_task.cc.obj(.data .data*)
-     *sentai_calib_task.cc.obj(.rodata .rodata*)
-     /* OP-S10-W21-T4 — bringup orchestrator.  Cold-path FreeRTOS task
-        that runs ONCE per drone bringup (~60-90 s wall).  No camera
-        ISR, no hot loops.  Route to .sdram_text alongside the inner
-        autotune worker. */
-     *sentai_calib_bringup.cc.obj(.text .text*)
-     *sentai_calib_bringup.cc.obj(.data .data*)
-     *sentai_calib_bringup.cc.obj(.rodata .rodata*)
-     /* OP-S10-W23 — takeoff camera-orientation calibration worker.
-        Mission calibration path, operator/flight-state driven, not an ISR
-        and not on the TPU USB/camera per-frame hot path.  Keep it with
-        sentai.calib cold-path modules instead of spending ITCM. */
-     *sentai_calib_orientation_task.cc.obj(.text .text*)
-     *sentai_calib_orientation_task.cc.obj(.data .data*)
-     *sentai_calib_orientation_task.cc.obj(.rodata .rodata*)
-     /* OP-S10-W24 — marker-control servo worker.  Mission-control loop,
-        bounded by marker observations / Crazy command cadence rather than
-        per-pixel processing; SDRAM matches the existing sentai.servo and
-        sentai.crazy placement policy. */
-     *sentai_servo_marker_task.cc.obj(.text .text*)
-     *sentai_servo_marker_task.cc.obj(.data .data*)
-     *sentai_servo_marker_task.cc.obj(.rodata .rodata*)
      /* Track A places (s139+, 2026-05-16): PHOG descriptor compute.
         Cold-path ~1 Hz, ~10 ms on M7; .sdram_text per [[itcm-budget]]. */
      *sentai_phog.cc.obj(.text .text*)

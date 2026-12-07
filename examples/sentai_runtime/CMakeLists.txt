@@ -234,27 +234,10 @@ add_executable_m7(sentai_runtime
     # Extracted from sentai_calib.cc on 2026-05-21 (OP-S10-W19-T6
     # prerequisite — sentai.markers multi-marker pose reuses it).
     sentai_svd3.cc
-    # ObjectsPlan OP-S6-W1 — sentai.calib Kabsch.  ARM build enables
-    # FxUser persistence via SENTAI_HAVE_FXUSER (set below); SIM build
-    # falls back to host stdio in the cwd.  See Sim.md §2 rule 2 — we
-    # feature-detect, never test for the ARM target directly.
-    sentai_calib.cc
-    # ObjectsPlan OP-S10-W14 — `sentai.calib` autotuner extension.
-    # Adds a long-running C++ task that drives an Åström-Hägglund
-    # relay on the velocity-feedback loop to learn Kp_flow without
-    # manual tuning.  Pure-compute state machine + dedicated worker
-    # mirror the sentai.safety split.  See objects_plan/16_*.
-    sentai_calib_autotune.cc
-    sentai_calib_task.cc
-    # TD-S10 image-frame orientation calibration worker.  This is the
-    # replacement home for s205 phases that run over time; the older
-    # sentai_calib_task.* above remains legacy Flow-autotune only.
-    sentai_calib_orientation_task.cc
-    sentai_servo_marker_task.cc
-    # OP-S10-W21-T4 — unified bringup orchestrator.  Single FreeRTOS
-    # task that walks SAMPLE -> KABSCH -> AUTOTUNE_X/Y -> HOLD -> SAVE.
-    # All heavy lifting via existing primitives; this file is plumbing.
-    sentai_calib_bringup.cc
+    # Legacy Crazyflie calibration & marker-servo tasks (sentai_calib*.cc,
+    # sentai_servo_marker_task.cc, sentai_crazy*.cc, sentai_httpd_v2.cc) were
+    # archived & decommissioned in WBS-s289 Wave 4.
+    # To recover: git checkout archive/crazyflie-2026-12-07 -- <paths>
     # ObjectsPlan OP-S6-W3 — sentai.aruco fiducial detector + PnP.
     # Compute-heavy work (adaptive threshold, contour finder, PnP)
     # stays in C/C++; MP binding returns small scalars only.
@@ -291,8 +274,6 @@ add_executable_m7(sentai_runtime
     sentai_sdcard_glue.cc        # sentai.sdcard — C shim over libs/sdcard (USDHC1 microSD)
     sentai_mesh.cc
     sentai_link.cc
-    sentai_crazy.cc
-    sentai_crazy_log.cc          # Task #44 — CRTP LOG (pose subscribe) in C
     sentai_httpd.cc
     sentai_fs_task.cc
     sentai_health.cc

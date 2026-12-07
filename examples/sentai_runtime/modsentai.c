@@ -11,7 +11,6 @@
 //   modsentai_uart.c     — sentai.uart    (UART serial)
 //   modsentai_mesh.c     — sentai.mesh    (Meshtastic mesh radio)
 //   modsentai_link.c     — sentai.link    (MAVLink telemetry bridge)
-//   modsentai_crazy.c    — sentai.crazy   (CrazyFlie autopilot bridge)
 //   modsentai_imu.c      — sentai.imu     (LIS2DU12 accelerometer)
 //   modsentai_mic.c      — sentai.mic     (Microphone / MP3)
 
@@ -301,32 +300,6 @@ extern int sentai_link_send_position_target_local_ned(
     float yaw, float yaw_rate);
 extern void sentai_link_set_debug(int level);
 
-// CrazyFlie autopilot bridge — sentai_crazy.cc
-extern int sentai_crazy_init(uint32_t baudrate);
-extern int sentai_crazy_stop(void);
-extern int sentai_crazy_is_running(void);
-extern void sentai_crazy_set_debug(int level);
-extern int sentai_crazy_arm(void);
-extern int sentai_crazy_disarm(void);
-extern int sentai_crazy_takeoff(float height, float duration,
-                                float yaw, int use_current_yaw, uint8_t group_mask);
-extern int sentai_crazy_land(float height, float duration,
-                             float yaw, int use_current_yaw, uint8_t group_mask);
-extern int sentai_crazy_stop_motors(uint8_t group_mask);
-extern int sentai_crazy_go_to(float x, float y, float z, float yaw, float duration,
-                              int relative, int linear, uint8_t group_mask);
-extern int sentai_crazy_hover(float vx, float vy, float yaw_rate, float z_distance);
-extern int sentai_crazy_send_crtp(uint8_t port, uint8_t channel,
-                                  const uint8_t* data, int len);
-extern int sentai_crazy_ping(int timeout_ms);
-extern int sentai_crazy_test_fly(uint16_t power, int duration_ms);
-extern int sentai_crazy_fly(float height_m, int hold_ms,
-                            int takeoff_ms, int land_ms);
-extern int sentai_crazy_attitude(float roll, float pitch,
-                                 float yawrate, uint16_t thrust);
-extern int sentai_crazy_fly_stop(void);
-extern float sentai_crazy_get_altitude(void);
-
 // Help file reading from system flash partition
 extern int sentai_help_read(char* buf, int max_size);
 
@@ -358,7 +331,6 @@ static void _fs_check_usb(void) {
 #include "bindings/modsentai_uart.c"
 #include "bindings/modsentai_mesh.c"
 #include "bindings/modsentai_link.c"
-#include "bindings/modsentai_crazy.c"
 #include "bindings/modsentai_imu.c"
 #include "bindings/modsentai_mic.c"
 #include "bindings/modsentai_pipeline.c"
@@ -377,7 +349,6 @@ static void _fs_check_usb(void) {
 #include "bindings/modsentai_places.c"
 #include "bindings/modsentai_servo.c"
 #include "bindings/modsentai_object_lifter.c"
-#include "bindings/modsentai_calib.c"
 // OP-S10-W19-T1 hard rename: the legacy modsentai_aruco.c +
 // modsentai_whycon.c binding tables are no longer compiled in.
 // Their C implementations (sentai_aruco.cc + the WhyCon circle-marker
@@ -430,7 +401,6 @@ static const mp_rom_map_elem_t sentai_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_uart),      MP_ROM_PTR(&sentai_uart_module) },
     { MP_ROM_QSTR(MP_QSTR_mesh),      MP_ROM_PTR(&sentai_mesh_module) },
     { MP_ROM_QSTR(MP_QSTR_link),      MP_ROM_PTR(&sentai_link_module) },
-    { MP_ROM_QSTR(MP_QSTR_crazy),     MP_ROM_PTR(&sentai_crazy_module) },
     { MP_ROM_QSTR(MP_QSTR_imu),       MP_ROM_PTR(&sentai_imu_module) },
     { MP_ROM_QSTR(MP_QSTR_mic),       MP_ROM_PTR(&sentai_mic_module) },
     { MP_ROM_QSTR(MP_QSTR_pipeline),  MP_ROM_PTR(&sentai_pipeline_module) },
@@ -449,7 +419,6 @@ static const mp_rom_map_elem_t sentai_module_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_places),    MP_ROM_PTR(&sentai_places_module) },
     { MP_ROM_QSTR(MP_QSTR_servo),     MP_ROM_PTR(&sentai_servo_module) },
     { MP_ROM_QSTR(MP_QSTR_object_lifter), MP_ROM_PTR(&sentai_object_lifter_module) },
-    { MP_ROM_QSTR(MP_QSTR_calib),     MP_ROM_PTR(&sentai_calib_module) },
     // OP-S10-W19-T1: sentai.markers is the canonical fiducial-marker
     // namespace.  The legacy sentai.aruco + sentai.whycon modules are
     // de-registered; their internal C functions remain as backend

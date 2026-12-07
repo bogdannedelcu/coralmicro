@@ -261,10 +261,6 @@ add_executable_sim(sentai_sim
                                   # YUV dual invoke, PXP, pin probe, exec guard,
                                   # run-time counter) so the SIM links again
     sentai_mavlink_udp_bridge.cc
-    sentai_crazy_crtp_udp_bridge.cc
-    # Task #44 — CRTP LOG (TOC scan + block subscribe + pose cache) in C.
-    # Shared with ARM via the same SENTAI_PLATFORM_SIM pattern as L2-L5.
-    ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_crazy_log.cc
     # Phase 5b — SentAI-SORT tracker, shared with ARM (BoT-SORT adapted).
     ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_tracker.cc
     # ObjectsPlan L2 — persistent world-frame object map (pure data + math,
@@ -305,19 +301,8 @@ add_executable_sim(sentai_sim
     # from sentai_calib.cc on 2026-05-21 for OP-S10-W19-T6 (sentai.markers
     # multi-marker pose reuses it).  Pure float math, no platform deps.
     ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_svd3.cc
-    # ObjectsPlan OP-S6-W1 — sentai.calib (camera-to-body Kabsch).  Pure
-    # float math; SIM build skips FxUser (HOST stdio fallback in .cc).
-    ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_calib.cc
-    # ObjectsPlan OP-S10-W14 — sentai.calib autotuner extension (Flow
-    # loop Kp via Åström-Hägglund relay).  Pure-compute state machine
-    # + FreeRTOS worker mirroring the sentai.safety split.
-    ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_calib_autotune.cc
-    ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_calib_task.cc
-    ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_calib_orientation_task.cc
-    ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_servo_marker_task.cc
-    # OP-S10-W21-T4 — bringup orchestrator (SAMPLE → KABSCH → AUTOTUNE
-    # X/Y → HOLD → SAVE).  Mirrors ARM build.
-    ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_calib_bringup.cc
+    # Legacy Crazyflie / sentai.calib / sentai_servo_marker_task archived in
+    # tag archive/crazyflie-2026-12-07 (WBS-s289 Wave 4).
     # ObjectsPlan OP-S6-W3 — sentai.aruco fiducial detector + PnP.
     # Pure C/C++; SIM zerocopy hook lives in modsentai_camera_sim.c.
     ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_aruco.cc

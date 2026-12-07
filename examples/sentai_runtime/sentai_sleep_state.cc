@@ -51,10 +51,6 @@ int  sentai_tpu_get_slot_path(int slot, char* out, int max_len);
 int  sentai_load_model_slot(int slot, const char* path);
 
 // UART2 owners (mutually exclusive on LPUART6).
-int      sentai_crazy_is_running(void);
-uint32_t sentai_crazy_get_baudrate(void);
-int      sentai_crazy_init(uint32_t baudrate);
-
 int      sentai_link_is_running(void);
 void     sentai_link_get_params(uint32_t* baud, uint8_t* sysid, uint8_t* compid, int* debug);
 int      sentai_link_init(uint32_t baudrate, uint8_t sysid, uint8_t compid);
@@ -261,9 +257,8 @@ void restore_uart_owner(const sentai_sleep_state_t* st) {
   int rc = 0;
   switch (owner) {
     case SENTAI_UART_OWNER_CRAZY: {
-      const uint32_t baud = st->uart_baudrate ? st->uart_baudrate : 576000u;
-      rc = sentai_crazy_init(baud);
-      if (rc == 0) s_restored.uart_owner = SENTAI_UART_OWNER_CRAZY;
+      // Legacy Crazyflie bridge decommissioned in WBS-s289 Wave 4.
+      rc = -1;
       break;
     }
     case SENTAI_UART_OWNER_LINK: {
@@ -421,12 +416,8 @@ extern "C" void sentai_sleep_run_wave2(void) {
   sentai_sleep_state_t snap{};
   if (!sentai_sleep_read_persisted(&snap)) {
     SERR_LOG(SERR_SYS_SLEEP_RESTORE_FAIL, (1u << 8) | (FxUserIsMounted() ? 2u : 1u));
-    printf("[sleep] wave2: no valid %s on SD (mounted=%d); falling back to default radio\r\n",
+    printf("[sleep] wave2: no valid %s on SD (mounted=%d); skipping restore\r\n",
            kSleepPath, FxUserIsMounted());
-    // Anti-brick radio fallback (matches micropython_task cold-boot policy).
-    if (sentai_crazy_init(576000u) == 0) {
-      s_restored.uart_owner = SENTAI_UART_OWNER_CRAZY;
-    }
     s_restored.restore_ms = (vPortGetRunTimeCounterValue() - t0_us) / 1000u;
     return;
   }
@@ -614,10 +605,7 @@ extern "C" void sentai_sleep_capture_live(sentai_sleep_state_t* out) {
   }
 
   // UART2 mutually exclusive owner
-  if (sentai_crazy_is_running()) {
-    out->uart_owner = SENTAI_UART_OWNER_CRAZY;
-    out->uart_baudrate = sentai_crazy_get_baudrate();
-  } else if (sentai_link_is_running()) {
+  if (sentai_link_is_running()) {
     int dbg = 0;
     out->uart_owner = SENTAI_UART_OWNER_LINK;
     sentai_link_get_params(&out->uart_baudrate, &out->link_sysid, &out->link_compid, &dbg);
