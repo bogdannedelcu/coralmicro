@@ -239,7 +239,14 @@ struct _csi_handle
 
     volatile uint8_t queueWriteIdx;  /*!< Pointer to save incoming item. */
     volatile uint8_t queueReadIdx;   /*!< Pointer to read out the item. */
-    void *volatile emptyBuffer;      /*!< Pointer to maintain the empty frame buffers. */
+    /* sentai 2026-10-31 (audit F15): the stock driver kept the empty
+     * buffers as a singly linked list threaded THROUGH the frame buffers
+     * (the first word of each empty buffer held the next pointer).  A DMA
+     * write into a buffer that was still on that list corrupted the link
+     * and the ISR dereferenced pixel data (BusFault in
+     * CSI_TransferGetEmptyBuffer, BFAR inside SDRAM).  The list is now a
+     * LIFO side array inside the handle, never inside pixel memory. */
+    uint32_t emptyBufferStack[CSI_DRIVER_ACTUAL_QUEUE_SIZE]; /*!< Empty frame buffer addresses (LIFO). */
     volatile uint8_t emptyBufferCnt; /*!< Empty frame buffers count. */
 
     volatile uint8_t activeBufferNum; /*!< How many frame buffers are in progres currently. */
