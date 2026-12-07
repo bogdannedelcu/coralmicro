@@ -55,6 +55,17 @@ int sim_fs_resolve(const char* bpath, char* out, size_t outsz) {
     if (!bpath || !out || outsz == 0) return -1;
     const char* root = sim_fs_root();
     while (*bpath == '/') ++bpath;
+    /* Reject any '..' path traversal component so SIM FS stays inside root. */
+    const char* p = bpath;
+    while (*p) {
+        while (*p == '/') ++p;
+        if (!*p) break;
+        const char* comp = p;
+        while (*p && *p != '/') ++p;
+        if ((size_t)(p - comp) == 2 && comp[0] == '.' && comp[1] == '.') {
+            return -1;
+        }
+    }
     int n = snprintf(out, outsz, "%s/%s", root, bpath);
     if (n < 0 || (size_t)n >= outsz) return -1;
     return 0;
@@ -79,30 +90,44 @@ static int ensure_parent_dir_(const char* full_path) {
     return 0;
 }
 
+static int write_all_fd_(int fd, const uint8_t* data, int size) {
+    int written = 0;
+    while (written < size) {
+        ssize_t w = write(fd, data + written, (size_t)(size - written));
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return 0;
+        }
+        if (w == 0) return 0;
+        written += (int)w;
+    }
+    return 1;
+}
+
 int sentai_fs_write(const char* bpath, const uint8_t* data, int size) {
-    if (!bpath || !data || size < 0) return -1;
+    if (!bpath || (!data && size > 0) || size < 0) return -1;
     char fp[SIM_FS_MAXPATH + 1];
     if (sim_fs_resolve(bpath, fp, sizeof(fp)) != 0) return -1;
     ensure_parent_dir_(fp);
 
     int fd = open(fp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return -1;
-    ssize_t w = write(fd, data, (size_t)size);
+    int ok = write_all_fd_(fd, data, size);
     close(fd);
-    return w == (ssize_t)size ? 1 : 0;
+    return ok ? 1 : 0;
 }
 
 int sentai_fs_append(const char* bpath, const uint8_t* data, int size) {
-    if (!bpath || !data || size < 0) return -1;
+    if (!bpath || (!data && size > 0) || size < 0) return -1;
     char fp[SIM_FS_MAXPATH + 1];
     if (sim_fs_resolve(bpath, fp, sizeof(fp)) != 0) return -1;
     ensure_parent_dir_(fp);
 
     int fd = open(fp, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd < 0) return -1;
-    ssize_t w = write(fd, data, (size_t)size);
+    int ok = write_all_fd_(fd, data, size);
     close(fd);
-    return w == (ssize_t)size ? 1 : 0;
+    return ok ? 1 : 0;
 }
 
 int sentai_fs_size(const char* bpath) {

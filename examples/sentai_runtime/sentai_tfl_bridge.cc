@@ -206,36 +206,42 @@ extern "C" int sentai_tfl_num_outputs(void) {
 extern "C" int sentai_tfl_get_output_size(int idx) {
   if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return 0;
   if (idx < 0 || idx >= (int)coralmicro::g_tfl_interpreter->outputs().size()) return 0;
-  return (int)coralmicro::g_tfl_interpreter->output_tensor(idx)->bytes;
+  auto* t = coralmicro::g_tfl_interpreter->output_tensor(idx);
+  return t ? (int)t->bytes : 0;
 }
 
 extern "C" const void* sentai_tfl_get_output_data(int idx) {
   if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return NULL;
   if (idx < 0 || idx >= (int)coralmicro::g_tfl_interpreter->outputs().size()) return NULL;
-  return coralmicro::g_tfl_interpreter->output_tensor(idx)->data.data;
+  auto* t = coralmicro::g_tfl_interpreter->output_tensor(idx);
+  return t ? t->data.data : NULL;
 }
 
 extern "C" int sentai_tfl_get_output_num_dims(int idx) {
   if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return 0;
   if (idx < 0 || idx >= (int)coralmicro::g_tfl_interpreter->outputs().size()) return 0;
-  return coralmicro::g_tfl_interpreter->output_tensor(idx)->dims->size;
+  auto* t = coralmicro::g_tfl_interpreter->output_tensor(idx);
+  return (t && t->dims) ? t->dims->size : 0;
 }
 
 extern "C" int sentai_tfl_get_output_dim(int idx, int dim) {
   if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return 0;
+  if (idx < 0 || idx >= (int)coralmicro::g_tfl_interpreter->outputs().size()) return 0;
   auto* t = coralmicro::g_tfl_interpreter->output_tensor(idx);
-  if (!t || dim < 0 || dim >= t->dims->size) return 0;
+  if (!t || !t->dims || dim < 0 || dim >= t->dims->size) return 0;
   return t->dims->data[dim];
 }
 
 extern "C" int sentai_tfl_get_output_type(int idx) {
   if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return -1;
   if (idx < 0 || idx >= (int)coralmicro::g_tfl_interpreter->outputs().size()) return -1;
-  return (int)coralmicro::g_tfl_interpreter->output_tensor(idx)->type;
+  auto* t = coralmicro::g_tfl_interpreter->output_tensor(idx);
+  return t ? (int)t->type : -1;
 }
 
 extern "C" int sentai_tfl_input_quant(float* scale, int32_t* zero_point) {
-  if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return -1;
+  if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter ||
+      !scale || !zero_point) return -1;
   auto* input = coralmicro::g_tfl_interpreter->input_tensor(0);
   if (!input) return -1;
   *scale = input->params.scale;
@@ -244,7 +250,8 @@ extern "C" int sentai_tfl_input_quant(float* scale, int32_t* zero_point) {
 }
 
 extern "C" int sentai_tfl_output_quant(int idx, float* scale, int32_t* zero_point) {
-  if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return -1;
+  if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter ||
+      !scale || !zero_point) return -1;
   if (idx < 0 || idx >= (int)coralmicro::g_tfl_interpreter->outputs().size()) return -1;
   auto* t = coralmicro::g_tfl_interpreter->output_tensor(idx);
   if (!t) return -1;
@@ -262,33 +269,36 @@ extern "C" int sentai_tfl_input_type(void) {
 
 extern "C" int sentai_tfl_input_size(void) {
   if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return 0;
-  return (int)coralmicro::g_tfl_interpreter->input_tensor(0)->bytes;
+  auto* input = coralmicro::g_tfl_interpreter->input_tensor(0);
+  return input ? (int)input->bytes : 0;
 }
 
 extern "C" int sentai_tfl_input_num_dims(void) {
   if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return 0;
-  return coralmicro::g_tfl_interpreter->input_tensor(0)->dims->size;
+  auto* input = coralmicro::g_tfl_interpreter->input_tensor(0);
+  return (input && input->dims) ? input->dims->size : 0;
 }
 
 extern "C" int sentai_tfl_input_dim(int dim) {
   if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return 0;
   auto* input = coralmicro::g_tfl_interpreter->input_tensor(0);
-  if (!input || dim < 0 || dim >= input->dims->size) return 0;
+  if (!input || !input->dims || dim < 0 || dim >= input->dims->size) return 0;
   return input->dims->data[dim];
 }
 
 extern "C" int sentai_tfl_set_input(const uint8_t* data, int size) {
-  if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return -1;
+  if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter || !data) return -1;
   auto* input = coralmicro::g_tfl_interpreter->input_tensor(0);
-  if (!input) return -1;
-  if (size != (int)input->bytes) return -2;
-  memcpy(input->data.data, data, size);
+  if (!input || !input->data.data) return -1;
+  if (size < 0 || size != (int)input->bytes) return -2;
+  memcpy(input->data.data, data, (size_t)size);
   return 0;
 }
 
 extern "C" void* sentai_tfl_get_input_data(void) {
   if (!coralmicro::g_tfl_ready || !coralmicro::g_tfl_interpreter) return NULL;
-  return coralmicro::g_tfl_interpreter->input_tensor(0)->data.data;
+  auto* input = coralmicro::g_tfl_interpreter->input_tensor(0);
+  return input ? input->data.data : NULL;
 }
 
 extern "C" int sentai_tfl_load_image(const char* path) {

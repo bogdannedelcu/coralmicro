@@ -142,27 +142,40 @@ int pop_relief_chunk(uint32_t t_now, uint16_t* cid, int16_t* bx, int16_t* by) {
 }
 
 void tick_map_chunk_stream(uint32_t t_now, uint32_t* last_map_tx_ms, uint32_t* last_stat_tx_ms, uint32_t* last_tot_p) {
-    if (!s_map_stream_en && s_dump_cursor < 0) return;
+    int dump_cursor, cur_idx, cur_n;
+    taskENTER_CRITICAL();
+    dump_cursor = s_dump_cursor;
+    cur_idx = s_cur_idx;
+    cur_n = s_cur_n;
+    taskEXIT_CRITICAL();
+
+    if (!s_map_stream_en && dump_cursor < 0) return;
     // 5x Turbo Chunk Streaming: 85ms pacing x 5 boxes/pkt = up to 58 boxes/sec over 57.6k radio!
     if ((t_now - *last_map_tx_ms) < 85u) return;
 
     // If no active chunk in flight, pop next dirty chunk (or next MAP dump chunk)
-    if (s_cur_idx >= s_cur_n) {
+    if (cur_idx >= cur_n) {
         int n = 0;
         uint16_t cid = 0;
         int16_t bx = 0, by = 0, bz = 0, step = 5;
-        if (s_dump_cursor >= 0) {
+        if (dump_cursor >= 0) {
+            int next_cursor = dump_cursor;
             if (sentai_geom_lock(30)) {
-                n = sentai_geom_all_chunks_next(&s_dump_cursor, &cid, s_cur_boxes, kMaxChunkBoxes);
+                n = sentai_geom_all_chunks_next(&next_cursor, &cid, s_cur_boxes, kMaxChunkBoxes);
                 if (n > 0) sentai_geom_chunk_meta(cid, &bx, &by, &bz, &step);
                 sentai_geom_unlock();
             }
             if (n < 0) {
-                s_dump_cursor = -1;
+                taskENTER_CRITICAL();
+                if (s_dump_cursor == dump_cursor) s_dump_cursor = -1;
+                taskEXIT_CRITICAL();
                 sentai_link_say_async("#0 EVT map_done", 6, 2);
                 *last_map_tx_ms = t_now;
                 return;
             }
+            taskENTER_CRITICAL();
+            if (s_dump_cursor == dump_cursor) s_dump_cursor = next_cursor;
+            taskEXIT_CRITICAL();
         } else if (s_map_stream_en) {
             if (sentai_geom_lock(30)) {
                 n = sentai_geom_pop_dirty_chunk(&cid, s_cur_boxes, kMaxChunkBoxes);
@@ -175,17 +188,20 @@ void tick_map_chunk_stream(uint32_t t_now, uint32_t* last_map_tx_ms, uint32_t* l
             }
         }
         if (n > 0) {
+            int16_t step_use = (step > 0) ? step : 5;
+            taskENTER_CRITICAL();
             s_cur_cid = cid;
-            s_cur_bx = bx; s_cur_by = by; s_cur_bz = bz; s_cur_step = (step > 0) ? step : 5;
-            s_cur_n = n;
+            s_cur_bx = bx; s_cur_by = by; s_cur_bz = bz; s_cur_step = step_use;
+            s_cur_n = (n > kMaxChunkBoxes) ? kMaxChunkBoxes : n;
             s_cur_idx = 0;
+            taskEXIT_CRITICAL();
             char hdr[50];
             snprintf(hdr, sizeof(hdr), "#0 EVT C %u %d %d %d %d %d",
-                     static_cast<unsigned>(cid), n, bx, by, bz, s_cur_step);
+                     static_cast<unsigned>(cid), n, bx, by, bz, step_use);
             sentai_link_say_async(hdr, 6, 2);
             *last_map_tx_ms = t_now;
             return;
-        } else if (cid != 0 && n == 0 && s_dump_cursor < 0) {
+        } else if (cid != 0 && n == 0 && dump_cursor < 0) {
             // Chunk became empty (e.g. phantom carved away by free-space carving) -> notify GCS!
             char hdr[50];
             snprintf(hdr, sizeof(hdr), "#0 EVT C %u 0 0 0 0 5", static_cast<unsigned>(cid));
@@ -227,19 +243,32 @@ void tick_map_chunk_stream(uint32_t t_now, uint32_t* last_map_tx_ms, uint32_t* l
     // Pack up to 5 chunk-local Octree/Quadtree boxes into ONE <= 49-char STATUSTEXT packet!
     // Format: "#0 EVT V <cid> <r1><r2><r3><r4><r5>" where each record is 7 hex chars: lx,ly,lz,dx,dy,dz,cls
     static const char kHex[17] = "0123456789abcdef";
+    uint16_t cur_cid = 0;
+    int16_t cur_bx = 0, cur_by = 0, cur_bz = 0, step = 5;
+    int batch_n = 0;
+    sentai_geom_aabb_t batch[5];
+    taskENTER_CRITICAL();
+    cur_cid = s_cur_cid;
+    cur_bx = s_cur_bx; cur_by = s_cur_by; cur_bz = s_cur_bz;
+    step = (s_cur_step > 0) ? s_cur_step : 5;
+    cur_n = s_cur_n;
+    while (s_cur_idx < s_cur_n && s_cur_idx < kMaxChunkBoxes && batch_n < 5) {
+        batch[batch_n++] = s_cur_boxes[s_cur_idx++];
+    }
+    taskEXIT_CRITICAL();
+
     char pkt[52];
-    int pos = snprintf(pkt, sizeof(pkt), "#0 EVT V %u ", static_cast<unsigned>(s_cur_cid));
+    int pos = snprintf(pkt, sizeof(pkt), "#0 EVT V %u ", static_cast<unsigned>(cur_cid));
     int packed = 0;
-    int step = s_cur_step;
-    while (s_cur_idx < s_cur_n && packed < 5 && pos + 7 <= 49) {
-        const sentai_geom_aabb_t& b = s_cur_boxes[s_cur_idx++];
-        int lx = (b.x0_dm - s_cur_bx) / step;
-        int ly = (b.y0_dm - s_cur_by) / step;
+    while (packed < batch_n && pos + 7 <= 49) {
+        const sentai_geom_aabb_t& b = batch[packed];
+        int lx = (b.x0_dm - cur_bx) / step;
+        int ly = (b.y0_dm - cur_by) / step;
         int dx = b.dx_dm / step;
         int dy = b.dy_dm / step;
         int lz = 0, dz = 1;
         if (b.cls >= 1) {
-            lz = (b.z0_dm - s_cur_bz) / step;
+            lz = (b.z0_dm - cur_bz) / step;
             dz = b.dz_dm / step;
         }
         if (lx < 0) lx = 0; else if (lx > 15) lx = 15;
@@ -260,7 +289,7 @@ void tick_map_chunk_stream(uint32_t t_now, uint32_t* last_map_tx_ms, uint32_t* l
     pkt[pos] = '\0';
     if (packed > 0) {
         // With 5 boxes/pkt, even a 25-box chunk is only 5 packets -> rep=2 guarantees ~99.9% loss-free delivery!
-        int rep = (s_cur_cid < 200 || s_cur_n <= 30) ? 2 : 1;
+        int rep = (cur_cid < 200 || cur_n <= 30) ? 2 : 1;
         sentai_link_say_async(pkt, 6, rep);
         *last_map_tx_ms = t_now;
     }
@@ -407,8 +436,11 @@ int sentai_link_trigger_map_dump(void) {
         sentai_geom_chunk_counts(&mc, &uc);
         sentai_geom_unlock();
     }
-    s_cur_n = s_cur_idx = 0;
+    taskENTER_CRITICAL();
+    s_cur_n = 0;
+    s_cur_idx = 0;
     s_dump_cursor = 0;
+    taskEXIT_CRITICAL();
     return mc + uc;
 }
 

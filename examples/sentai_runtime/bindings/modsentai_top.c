@@ -9,6 +9,8 @@ extern int sentai_help_read(char* buf, int max_size);
 extern const char* sentai_help_data(int* out_len);
 extern int sentai_fs_lock(void);
 extern void sentai_fs_unlock(void);
+extern int sentai_uart_owner(void);
+extern const char* sentai_uart_owner_name(int owner);
 extern int g_audio_debug;
 
 static int help_find_section(const char* buf, int len, const char* section,
@@ -86,7 +88,7 @@ static mp_obj_t mod_sentai_help(size_t n_args, const mp_obj_t* args) {
             help_print(start, (int)(end - start));
         } else {
             mp_print_str(MP_PYTHON_PRINTER,
-                "Unknown topic. Available: io, rtos, tpu, fs, camera, imu, mic, usb, uart, console, mesh, link, crazy, pipeline, serial, all\r\n");
+                "Unknown topic. Available: io, rtos, tpu, fs, camera, imu, mic, usb, uart, console, mesh, link, pipeline, serial, all\r\n");
         }
     }
 
@@ -102,6 +104,12 @@ static mp_obj_t mod_sentai_console(size_t n_args, const mp_obj_t* args) {
         if (strcmp(target, "usb") == 0) {
             sentai_console_set_target(0);
         } else if (strcmp(target, "uart") == 0) {
+            int cur = sentai_uart_owner();
+            if (cur != 0) {
+                mp_raise_msg_varg(&mp_type_OSError,
+                    MP_ERROR_TEXT("UART busy (owned by %s)"),
+                    sentai_uart_owner_name(cur));
+            }
             sentai_console_set_target(1);
         } else {
             mp_raise_ValueError(MP_ERROR_TEXT("use 'usb' or 'uart'"));

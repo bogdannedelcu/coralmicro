@@ -55,7 +55,9 @@ typedef struct {
   uint8_t kind;
   uint32_t requested;
   uint64_t started_us;
+  StaticSemaphore_t done_buf;
   SemaphoreHandle_t done;
+  volatile int sync_state; /* 0=in_flight, 1=completed_by_cb, 2=abandoned */
   volatile int completed;
   volatile usb_status_t status;
   volatile uint32_t transferred;
@@ -72,6 +74,8 @@ static posix_transfer_ctx_t s_async_pool[EDGETPU_ASYNC_POOL_SIZE];
 static StaticTask_t s_event_task_tcb;
 static StackType_t s_event_task_stack[EDGETPU_EVENT_STACK_WORDS];
 static TaskHandle_t s_event_task;
+static StaticSemaphore_t s_event_exit_sem_buf;
+static SemaphoreHandle_t s_event_exit_sem;
 static libusb_context *s_event_usb_ctx;
 static volatile int s_event_task_running;
 static uint8_t s_control_buf[LIBUSB_CONTROL_SETUP_SIZE + EDGETPU_CONTROL_MAX_DATA];
@@ -227,11 +231,18 @@ static void posix_libusb_event_task(void *arg) {
     (void)libusb_handle_events_timeout_completed(s_event_usb_ctx, &tv, NULL);
     vTaskDelay(pdMS_TO_TICKS(1));
   }
+  s_event_task = NULL;
+  s_event_usb_ctx = NULL;
+  if (s_event_exit_sem) xSemaphoreGive(s_event_exit_sem);
   vTaskDelete(NULL);
 }
 
 static void ensure_event_task(libusb_context *ctx) {
   if (s_event_task) return;
+  if (!s_event_exit_sem) {
+    s_event_exit_sem = xSemaphoreCreateBinaryStatic(&s_event_exit_sem_buf);
+  }
+  while (xSemaphoreTake(s_event_exit_sem, 0) == pdTRUE) {}
   s_event_usb_ctx = ctx;
   s_event_task_running = 1;
   s_event_task = xTaskCreateStatic(
@@ -239,23 +250,47 @@ static void ensure_event_task(libusb_context *ctx) {
       NULL, tskIDLE_PRIORITY + 2, s_event_task_stack, &s_event_task_tcb);
 }
 
+static void stop_event_task(libusb_context *ctx) {
+  if (!s_event_task || (ctx && s_event_usb_ctx != ctx)) return;
+  s_event_task_running = 0;
+  if (s_event_exit_sem) {
+    (void)xSemaphoreTake(s_event_exit_sem, pdMS_TO_TICKS(500));
+  }
+  vTaskDelay(pdMS_TO_TICKS(2));
+}
+
+static usb_status_t usb_status_from_transfer_status(
+    enum libusb_transfer_status ts) {
+  switch (ts) {
+    case LIBUSB_TRANSFER_COMPLETED: return kStatus_USB_Success;
+    case LIBUSB_TRANSFER_TIMED_OUT: return kStatus_USB_TransferFailed;
+    case LIBUSB_TRANSFER_STALL:     return kStatus_USB_TransferStall;
+    default:                        return kStatus_USB_Error;
+  }
+}
+
 static void posix_transfer_cb(struct libusb_transfer *transfer) {
   posix_transfer_ctx_t *ctx = (posix_transfer_ctx_t *)transfer->user_data;
-  usb_status_t st = usb_status_from_libusb(transfer->status);
-  if (transfer->status == LIBUSB_TRANSFER_COMPLETED) st = kStatus_USB_Success;
-  if (transfer->status == LIBUSB_TRANSFER_TIMED_OUT) st = kStatus_USB_TransferFailed;
-  if (transfer->status == LIBUSB_TRANSFER_CANCELLED) st = kStatus_USB_Error;
+  usb_status_t st = usb_status_from_transfer_status(transfer->status);
   if (ctx) {
     stats_complete(ctx->kind, ctx->requested,
                    (uint32_t)transfer->actual_length, st,
                    monotonic_us() - ctx->started_us);
     ctx->status = st;
     ctx->transferred = (uint32_t)transfer->actual_length;
-    ctx->completed = 1;
-    if (ctx->cb) ctx->cb(ctx->cb_param, ctx->buffer, ctx->transferred, st);
     if (ctx->done) {
-      xSemaphoreGive(ctx->done);
+      int prev = __sync_val_compare_and_swap(&ctx->sync_state, 0, 1);
+      if (prev == 0) {
+        if (ctx->cb) ctx->cb(ctx->cb_param, ctx->buffer, ctx->transferred, st);
+        ctx->completed = 1;
+        xSemaphoreGive(ctx->done);
+      } else {
+        /* Caller already abandoned after timeout; reclaim static ctx slot. */
+        free_async_ctx(ctx);
+      }
     } else {
+      ctx->completed = 1;
+      if (ctx->cb) ctx->cb(ctx->cb_param, ctx->buffer, ctx->transferred, st);
       free_async_ctx(ctx);
     }
   }
@@ -290,28 +325,22 @@ static usb_status_t submit_transfer(usb_host_edgetpu_instance_t *inst,
   struct libusb_transfer *transfer = libusb_alloc_transfer(0);
   if (!transfer) return kStatus_USB_AllocFail;
 
-  StaticSemaphore_t sema_buf;
+  posix_transfer_ctx_t *ctx = alloc_async_ctx();
+  if (!ctx) {
+    libusb_free_transfer(transfer);
+    return kStatus_USB_Busy;
+  }
   SemaphoreHandle_t sema = NULL;
-  posix_transfer_ctx_t *ctx = NULL;
   if (sync) {
-    sema = xSemaphoreCreateBinaryStatic(&sema_buf);
+    sema = xSemaphoreCreateBinaryStatic(&ctx->done_buf);
     if (!sema) {
+      free_async_ctx(ctx);
       libusb_free_transfer(transfer);
       return kStatus_USB_AllocFail;
     }
-    ctx = alloc_async_ctx();
-    if (!ctx) {
-      libusb_free_transfer(transfer);
-      return kStatus_USB_Busy;
-    }
     ctx->done = sema;
-  } else {
-    ctx = alloc_async_ctx();
-    if (!ctx) {
-      libusb_free_transfer(transfer);
-      return kStatus_USB_Busy;
-    }
   }
+  ctx->sync_state = 0;
   ctx->cb = callbackFn;
   ctx->cb_param = callbackParam;
   ctx->buffer = buffer;
@@ -387,12 +416,15 @@ static usb_status_t submit_transfer(usb_host_edgetpu_instance_t *inst,
     }
   }
   if (!ctx->completed) {
-    ctx->cb = NULL;
-    ctx->cb_param = NULL;
-    ctx->done = NULL;
-    if (sync_status) *sync_status = kStatus_USB_TransferFailed;
-    if (sync_transferred) *sync_transferred = 0;
-    return kStatus_USB_TransferFailed;
+    int prev = __sync_val_compare_and_swap(&ctx->sync_state, 0, 2);
+    if (prev == 0) {
+      /* Callback will see sync_state == 2 and free ctx when libusb completes. */
+      if (sync_status) *sync_status = kStatus_USB_TransferFailed;
+      if (sync_transferred) *sync_transferred = 0;
+      return kStatus_USB_TransferFailed;
+    }
+    /* Callback won the race (sync_state == 1); wait briefly for signal. */
+    (void)xSemaphoreTake(sema, pdMS_TO_TICKS(50));
   }
   usb_status_t final_status = ctx->status;
   uint32_t final_transferred = ctx->transferred;
@@ -665,6 +697,7 @@ usb_status_t USB_HostEdgeTpuOpenPosix(usb_host_edgetpu_instance_t **out) {
 
 usb_status_t USB_HostEdgeTpuClosePosix(usb_host_edgetpu_instance_t *inst) {
   if (!inst) return kStatus_USB_Success;
+  stop_event_task(inst->usb_ctx);
   if (inst->dev) {
     libusb_release_interface(inst->dev, inst->interface_number);
     if (inst->kernel_detached) {
@@ -744,11 +777,14 @@ usb_status_t USB_HostEdgeTpuControl(usb_host_edgetpu_instance_t *inst,
   struct libusb_transfer *transfer = libusb_alloc_transfer(0);
   if (!transfer) return kStatus_USB_AllocFail;
 
-  StaticSemaphore_t sema_buf;
-  SemaphoreHandle_t sema = xSemaphoreCreateBinaryStatic(&sema_buf);
   posix_transfer_ctx_t *ctx = alloc_async_ctx();
-  if (!sema || !ctx) {
-    if (ctx) free_async_ctx(ctx);
+  if (!ctx) {
+    libusb_free_transfer(transfer);
+    return kStatus_USB_Busy;
+  }
+  SemaphoreHandle_t sema = xSemaphoreCreateBinaryStatic(&ctx->done_buf);
+  if (!sema) {
+    free_async_ctx(ctx);
     libusb_free_transfer(transfer);
     return kStatus_USB_AllocFail;
   }
@@ -766,6 +802,7 @@ usb_status_t USB_HostEdgeTpuControl(usb_host_edgetpu_instance_t *inst,
   ctx->cb_param = NULL;
   ctx->buffer = s_control_buf;
   ctx->done = sema;
+  ctx->sync_state = 0;
   ctx->status = kStatus_USB_Error;
   ctx->transferred = 0;
   ctx->completed = 0;
@@ -817,10 +854,13 @@ usb_status_t USB_HostEdgeTpuControl(usb_host_edgetpu_instance_t *inst,
   }
 
   if (!ctx->completed) {
-    ctx->done = NULL;
-    usb_status_t st = kStatus_USB_TransferFailed;
-    if (callbackFn) callbackFn(callbackParam, buffer, 0, st);
-    return st;
+    int prev = __sync_val_compare_and_swap(&ctx->sync_state, 0, 2);
+    if (prev == 0) {
+      usb_status_t st = kStatus_USB_TransferFailed;
+      if (callbackFn) callbackFn(callbackParam, buffer, 0, st);
+      return st;
+    }
+    (void)xSemaphoreTake(sema, pdMS_TO_TICKS(50));
   }
 
   usb_status_t st = ctx->status;

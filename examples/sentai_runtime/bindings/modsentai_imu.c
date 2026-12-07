@@ -123,6 +123,7 @@ static mp_obj_t mod_sentai_imu_poll_event(size_t n_args, const mp_obj_t* args) {
         MP_ERROR_TEXT("sentai.imu is board-only; not available in emulator"));
 #else
     int timeout_ms = (n_args >= 1) ? mp_obj_get_int(args[0]) : 100;
+    if (timeout_ms < 0 || timeout_ms > 30000) timeout_ms = 30000;
     uint32_t ev = 0;
     int rc = sentai_imu_tap_poll(timeout_ms, &ev);
     if (rc <= 0) return mp_const_none;

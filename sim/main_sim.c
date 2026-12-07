@@ -513,7 +513,10 @@ typedef struct sim_reader_fd_t {
 static mp_uint_t sim_reader_fd_readbyte(void *data) {
     sim_reader_fd_t *r = (sim_reader_fd_t *)data;
     if (r->pos >= r->len) {
-        ssize_t n = read(r->fd, r->buf, sizeof r->buf);
+        ssize_t n;
+        do {
+            n = read(r->fd, r->buf, sizeof r->buf);
+        } while (n < 0 && errno == EINTR);
         if (n <= 0) return MP_READER_EOF;
         r->len = (size_t)n;
         r->pos = 0;

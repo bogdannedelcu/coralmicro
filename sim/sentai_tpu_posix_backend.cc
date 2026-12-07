@@ -220,7 +220,7 @@ bool ensure_host_pycoral() {
       return true;
     }
     last_errno = errno;
-    usleep(50 * 1000);
+    vTaskDelay(pdMS_TO_TICKS(50));
   }
   sentai_logf("tpu-pycoral", "connect failed errno=%d path=%s",
               last_errno, g_host_sock_path);
@@ -1055,7 +1055,7 @@ extern "C" int sentai_save_output(const char* path) {
       csv += '\n';
     }
     return sentai_fs_write(path, (const uint8_t*)csv.data(), (int)csv.size()) ==
-                   (int)csv.size()
+                   1
                ? 0
                : -2;
   }
@@ -1087,7 +1087,7 @@ extern "C" int sentai_save_output(const char* path) {
     (void)total;
   }
   return sentai_fs_write(path, (const uint8_t*)csv.data(), (int)csv.size()) ==
-                 (int)csv.size()
+                 1
              ? 0
              : -2;
 }

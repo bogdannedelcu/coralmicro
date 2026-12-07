@@ -724,73 +724,61 @@ static uint32_t drain_debug_batch_() {
 }
 #else
 bool drain_one_event_() {
-    FILE* fp;
-    {
-        MuGuard g(SENTAI_FR_CH_EVENTS);
-        if (!g.ok) return false;
-        ChanState& c = s_chans[SENTAI_FR_CH_EVENTS];
-        if (c.backoff_rounds > 0) { c.backoff_rounds--; return false; }
-        if (c.tail == c.head || !c.stats.enabled) return false;
-        s_drain_snap_event = s_event_pool[c.tail % SENTAI_FR_EVENTS_SLOTS];
-        c.tail++;
-        c.stats.queue_depth = c.head - c.tail;
-        fp = s_events_fp;
-    }
+    MuGuard g(SENTAI_FR_CH_EVENTS);
+    if (!g.ok) return false;
+    ChanState& c = s_chans[SENTAI_FR_CH_EVENTS];
+    if (c.backoff_rounds > 0) { c.backoff_rounds--; return false; }
+    if (c.tail == c.head || !c.stats.enabled) return false;
+    s_drain_snap_event = s_event_pool[c.tail % SENTAI_FR_EVENTS_SLOTS];
+    c.tail++;
+    c.stats.queue_depth = c.head - c.tail;
+    FILE* fp = s_events_fp;
     if (!fp) return true;
     bool ok = (fprintf(fp, "%u,%s,%s\n",
                        (unsigned)s_drain_snap_event.ts_ms,
                        s_drain_snap_event.type,
                        s_drain_snap_event.text) > 0);
     fflush(fp);
-    MuGuard g(SENTAI_FR_CH_EVENTS);
-    if (g.ok) record_io_result_(s_chans[SENTAI_FR_CH_EVENTS], ok, 1u);
+    record_io_result_(c, ok, 1u);
     return true;
 }
 
 bool drain_one_scalar_() {
-    FILE* fp;
-    {
-        MuGuard g(SENTAI_FR_CH_SCALARS);
-        if (!g.ok) return false;
-        ChanState& c = s_chans[SENTAI_FR_CH_SCALARS];
-        if (c.backoff_rounds > 0) { c.backoff_rounds--; return false; }
-        if (c.tail == c.head || !c.stats.enabled) return false;
-        s_drain_snap_scalar = s_scalar_pool[c.tail % SENTAI_FR_SCALARS_SLOTS];
-        c.tail++;
-        c.stats.queue_depth = c.head - c.tail;
-        fp = s_scalars_fp;
-    }
+    MuGuard g(SENTAI_FR_CH_SCALARS);
+    if (!g.ok) return false;
+    ChanState& c = s_chans[SENTAI_FR_CH_SCALARS];
+    if (c.backoff_rounds > 0) { c.backoff_rounds--; return false; }
+    if (c.tail == c.head || !c.stats.enabled) return false;
+    s_drain_snap_scalar = s_scalar_pool[c.tail % SENTAI_FR_SCALARS_SLOTS];
+    c.tail++;
+    c.stats.queue_depth = c.head - c.tail;
+    FILE* fp = s_scalars_fp;
     if (!fp) return true;
     bool ok = (fprintf(fp, "%u,%s,%.9g\n",
                        (unsigned)s_drain_snap_scalar.ts_ms,
                        s_drain_snap_scalar.label,
                        s_drain_snap_scalar.value) > 0);
     fflush(fp);
-    MuGuard g(SENTAI_FR_CH_SCALARS);
-    if (g.ok) record_io_result_(s_chans[SENTAI_FR_CH_SCALARS], ok, 1u);
+    record_io_result_(c, ok, 1u);
     return true;
 }
 
 bool drain_one_debug_() {
-    FILE* fp;
-    {
-        MuGuard g(SENTAI_FR_CH_DEBUG);
-        if (!g.ok) return false;
-        ChanState& c = s_chans[SENTAI_FR_CH_DEBUG];
-        if (c.backoff_rounds > 0) { c.backoff_rounds--; return false; }
-        if (c.tail == c.head || !c.stats.enabled) return false;
-        s_drain_snap_debug = s_debug_pool[c.tail % SENTAI_FR_DEBUG_SLOTS];
-        c.tail++;
-        c.stats.queue_depth = c.head - c.tail;
-        fp = s_debug_fp;
-    }
+    MuGuard g(SENTAI_FR_CH_DEBUG);
+    if (!g.ok) return false;
+    ChanState& c = s_chans[SENTAI_FR_CH_DEBUG];
+    if (c.backoff_rounds > 0) { c.backoff_rounds--; return false; }
+    if (c.tail == c.head || !c.stats.enabled) return false;
+    s_drain_snap_debug = s_debug_pool[c.tail % SENTAI_FR_DEBUG_SLOTS];
+    c.tail++;
+    c.stats.queue_depth = c.head - c.tail;
+    FILE* fp = s_debug_fp;
     bool ok = false;
     if (fp && s_drain_snap_debug.len > 0) {
         ok = (fwrite(s_drain_snap_debug.text, 1, s_drain_snap_debug.len, fp) == s_drain_snap_debug.len);
         fflush(fp);
     }
-    MuGuard g(SENTAI_FR_CH_DEBUG);
-    if (g.ok) record_io_result_(s_chans[SENTAI_FR_CH_DEBUG], ok, 1u);
+    record_io_result_(c, ok, 1u);
     return true;
 }
 #endif

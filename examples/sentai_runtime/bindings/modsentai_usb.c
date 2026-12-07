@@ -71,6 +71,7 @@ static mp_obj_t mod_sentai_usb_serial_read(size_t n_args, const mp_obj_t *args) 
     }
     int max_bytes = (n_args > 0) ? mp_obj_get_int(args[0]) : 256;
     int timeout_ms = (n_args > 1) ? mp_obj_get_int(args[1]) : 1000;
+    if (timeout_ms < 0 || timeout_ms > 30000) timeout_ms = 30000;
     if (max_bytes <= 0 || max_bytes > 2048) max_bytes = 256;
     uint8_t* buf = m_new(uint8_t, max_bytes);
     int n = sentai_usb_serial_read(buf, max_bytes, timeout_ms);

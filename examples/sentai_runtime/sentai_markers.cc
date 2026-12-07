@@ -678,7 +678,8 @@ extern "C" int sentai_markers_get_marker_world_count(void) {
 
 namespace {
 
-// Recursive permutation enumerator: fills perm[0..n_obs-1] with each
+// Bounded iterative permutation enumerator (C-25, §2.1: zero recursion,
+// bounded WCET <= kMaxPermEvals): fills perm[0..n_obs-1] with each
 // ordered choice of n_obs distinct indices from {0..n_world-1}, runs
 // the Kabsch evaluator on each one, tracks the min-residual fit.
 struct PermCtx {
@@ -695,36 +696,64 @@ struct PermCtx {
     int   have_best;
 };
 
-void recurse_pick(PermCtx& c, int depth) {
-    if (depth == c.n_obs) {
-        // Build p_world from current perm.
-        float p_world[3 * SENTAI_MARKERS_MAX_WORLD];
-        for (int i = 0; i < c.n_obs; ++i) {
-            const int w = c.perm[i];
-            p_world[3*i + 0] = s_world_xyz[w][0];
-            p_world[3*i + 1] = s_world_xyz[w][1];
-            p_world[3*i + 2] = s_world_xyz[w][2];
-        }
-        float R[9], t[3], res_max;
-        if (sentai_kabsch_align(c.p_cam_flat, p_world, c.n_obs,
-                                R, t, &res_max) != 0) {
-            return;
-        }
-        if (!c.have_best || res_max < c.best_res) {
-            memcpy(c.best_R, R, sizeof(R));
-            memcpy(c.best_t, t, sizeof(t));
-            c.best_res = res_max;
-            memcpy(c.best_perm, c.perm, sizeof(c.perm));
-            c.have_best = 1;
-        }
+constexpr int kMaxPermEvals = 512;
+
+void eval_permutations_iterative(PermCtx& c) {
+    if (c.n_obs <= 0 || c.n_obs > SENTAI_MARKERS_MAX_WORLD ||
+        c.n_world < c.n_obs || c.n_world > SENTAI_MARKERS_MAX_WORLD) {
         return;
     }
-    for (int i = 0; i < c.n_world; ++i) {
-        if (c.used[i]) continue;
-        c.perm[depth]  = i;
-        c.used[i]      = 1;
-        recurse_pick(c, depth + 1);
-        c.used[i]      = 0;
+
+    int next_choice[SENTAI_MARKERS_MAX_WORLD];
+    memset(next_choice, 0, sizeof(next_choice));
+    int depth = 0;
+    int evals = 0;
+
+    while (evals < kMaxPermEvals) {
+        if (depth == c.n_obs) {
+            float p_world[3 * SENTAI_MARKERS_MAX_WORLD];
+            for (int i = 0; i < c.n_obs; ++i) {
+                const int w = c.perm[i];
+                p_world[3*i + 0] = s_world_xyz[w][0];
+                p_world[3*i + 1] = s_world_xyz[w][1];
+                p_world[3*i + 2] = s_world_xyz[w][2];
+            }
+            float R[9], t[3], res_max;
+            if (sentai_kabsch_align(c.p_cam_flat, p_world, c.n_obs,
+                                    R, t, &res_max) == 0) {
+                if (!c.have_best || res_max < c.best_res) {
+                    memcpy(c.best_R, R, sizeof(R));
+                    memcpy(c.best_t, t, sizeof(t));
+                    c.best_res = res_max;
+                    memcpy(c.best_perm, c.perm, sizeof(c.perm));
+                    c.have_best = 1;
+                }
+            }
+            ++evals;
+            --depth;
+            c.used[c.perm[depth]] = 0;
+            next_choice[depth]++;
+            continue;
+        }
+
+        int i = next_choice[depth];
+        while (i < c.n_world && c.used[i]) {
+            ++i;
+        }
+        if (i < c.n_world) {
+            c.perm[depth] = i;
+            c.used[i] = 1;
+            next_choice[depth] = i;
+            ++depth;
+            if (depth < SENTAI_MARKERS_MAX_WORLD) {
+                next_choice[depth] = 0;
+            }
+        } else {
+            if (depth == 0) break;
+            --depth;
+            c.used[c.perm[depth]] = 0;
+            next_choice[depth]++;
+        }
     }
 }
 
@@ -752,7 +781,7 @@ extern "C" int sentai_markers_get_drone_pose(float cf2_yaw_rad,
     c.n_world    = s_world_n;
     c.n_obs      = n_obs;
     c.p_cam_flat = p_cam;
-    recurse_pick(c, 0);
+    eval_permutations_iterative(c);
     if (!c.have_best) return 0;
 
     float* R = c.best_R;

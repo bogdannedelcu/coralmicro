@@ -34,6 +34,8 @@ extern int sentai_cam_rotate(int cam_id, int degrees);
 extern void sentai_cam_return_raw(int idx);
 extern uint32_t sentai_ticks_ms(void);
 extern int sentai_fs_write(const char* path, const uint8_t* data, int size);
+extern int sentai_fs_lock(void);
+extern void sentai_fs_unlock(void);
 extern uint32_t sentai_cam_get_frame_seq(void);
 extern int sentai_virtual_camera_select(const char* path);
 extern int sentai_virtual_camera_play(const char* dir, int fps, int count);
@@ -92,6 +94,9 @@ static mp_obj_t mod_sentai_cam_jpeg(size_t n_args, const mp_obj_t *args) {
     int h = sentai_cam_get_out_height();
     // SXGA frames are encoded at half size: the RGB staging buffer and the MicroPython
     // heap are sized for 640x480 (EXP-s266; before this every SXGA capture failed)
+    if (w <= 0 || h <= 0) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("cam not ready"));
+    }
     while ((size_t)w * (size_t)h > 640u * 480u) { w /= 2; h /= 2; }
     // Max JPEG buffer - typically much smaller than RGB
     int max_jpeg = w * h;  // generous upper bound
@@ -105,7 +110,15 @@ static mp_obj_t mod_sentai_cam_jpeg(size_t n_args, const mp_obj_t *args) {
         free(buf);
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("cam capture fail"));
     }
-    mp_obj_t result = mp_obj_new_bytes(buf, jpeg_size);
+    mp_obj_t result = mp_const_none;
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        result = mp_obj_new_bytes(buf, jpeg_size);
+        nlr_pop();
+    } else {
+        free(buf);
+        nlr_jump(nlr.ret_val);
+    }
     free(buf);
     return result;
 }
@@ -152,7 +165,12 @@ static mp_obj_t mod_sentai_cam_save_jpeg(size_t n_args, const mp_obj_t *args) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("cam capture fail"));
     }
 
+    if (!sentai_fs_lock()) {
+        free(buf);
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("lfs busy"));
+    }
     int ok = sentai_fs_write(path, buf, jpeg_size);
+    sentai_fs_unlock();
     uint32_t t2 = sentai_ticks_ms();
 
     free(buf);
@@ -707,16 +725,20 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_cam_peek_col_obj, 0, 2,
 // lines (when 0x501F bit 7 is set) — the per-frame metadata
 // (frame counter, AGC, exposure, etc.) lands at byte 0.
 extern int sentai_cam_peek_first_row(uint8_t* dst, int len);
+#ifdef __arm__
+static uint8_t s_peek_row_buf[4096] __attribute__((section(".sdram_bss"), aligned(4)));
+#else
+static uint8_t s_peek_row_buf[4096];
+#endif
 static mp_obj_t mod_sentai_cam_peek_row(size_t n_args, const mp_obj_t *args) {
     int len = (n_args >= 1) ? mp_obj_get_int(args[0]) : 64;
     if (len < 1)    len = 1;
     if (len > 4096) len = 4096;
-    uint8_t buf[4096];
-    int got = sentai_cam_peek_first_row(buf, len);
+    int got = sentai_cam_peek_first_row(s_peek_row_buf, len);
     if (got <= 0) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("peek_row failed"));
     }
-    return mp_obj_new_bytes(buf, got);
+    return mp_obj_new_bytes(s_peek_row_buf, got);
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_cam_peek_row_obj,
                                             0, 1, mod_sentai_cam_peek_row);

@@ -76,11 +76,23 @@ void T5838Aad::SwitchClkToGpio() {
 }
 
 void T5838Aad::ClockBitbang(uint16_t cycles, uint16_t half_period_us) {
+    // C-17: Never mask IRQs across millisecond bitbang bursts.  Guard only a
+    // single <=10 us clock cycle when half_period_us <= 10 us so SysTick, USB,
+    // DMA, and CSI interrupts remain serviced with <20 us latency.
     for (uint16_t i = 0; i < cycles; ++i) {
-        GPIO_PinWrite(kClkBase, kClkPin, 1);
-        SDK_DelayAtLeastUs(half_period_us, SystemCoreClock);
-        GPIO_PinWrite(kClkBase, kClkPin, 0);
-        SDK_DelayAtLeastUs(half_period_us, SystemCoreClock);
+        if (half_period_us <= 10u) {
+            taskENTER_CRITICAL();
+            GPIO_PinWrite(kClkBase, kClkPin, 1);
+            SDK_DelayAtLeastUs(half_period_us, SystemCoreClock);
+            GPIO_PinWrite(kClkBase, kClkPin, 0);
+            SDK_DelayAtLeastUs(half_period_us, SystemCoreClock);
+            taskEXIT_CRITICAL();
+        } else {
+            GPIO_PinWrite(kClkBase, kClkPin, 1);
+            SDK_DelayAtLeastUs(half_period_us, SystemCoreClock);
+            GPIO_PinWrite(kClkBase, kClkPin, 0);
+            SDK_DelayAtLeastUs(half_period_us, SystemCoreClock);
+        }
     }
 }
 
@@ -91,10 +103,9 @@ bool T5838Aad::RegWrite(uint8_t reg, uint8_t data) {
         data
     };
 
-    // Fake2C requires 50..200 kHz PDMCLK throughout a single register frame (~10 ms);
-    // masking IRQs per-register prevents 1 kHz USB/SysTick ISRs from stretching a
-    // clock half-period below 50 kHz while still servicing IRQs between registers.
-    taskENTER_CRITICAL();
+    // Callers run under vTaskSuspendAll() (AadModeSet) so no task preempts
+    // mid-register; per-cycle IRQ guard in ClockBitbang keeps IRQ latency
+    // bounded to <=10 us instead of masking IRQs for ~10 ms (C-17).
     GPIO_PinWrite(kThselBase, kThselPin, 0);
     ClockBitbang(kFake2cPreWriteCycles, kFake2cClkHalfPeriodUs);
 
@@ -120,7 +131,6 @@ bool T5838Aad::RegWrite(uint8_t reg, uint8_t data) {
 
     GPIO_PinWrite(kThselBase, kThselPin, 0);
     ClockBitbang(kFake2cPostWriteCycles, kFake2cClkHalfPeriodUs);
-    taskEXIT_CRITICAL();
 
     return true;
 }
@@ -201,9 +211,8 @@ void T5838Aad::RestorePdmClk() {
 void T5838Aad::AadSleep() {
     const uint32_t cycles =
         kEnterSleepClockingUs / (2u * kEnterSleepHalfPeriodUs);
-    taskENTER_CRITICAL();
+    // C-17: per-cycle guard in ClockBitbang avoids masking IRQs for 2.5 ms.
     ClockBitbang(static_cast<uint16_t>(cycles), kEnterSleepHalfPeriodUs);
-    taskEXIT_CRITICAL();
 }
 
 bool T5838Aad::AadAModeSet(const T5838AadAConf& conf) {

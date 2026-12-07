@@ -62,6 +62,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(mod_sentai_get_output_obj, mod_sentai_get_outpu
 static mp_obj_t mod_sentai_output_dims(mp_obj_t idx_obj) {
     int idx = mp_obj_get_int(idx_obj);
     int ndims = sentai_tpu_get_output_num_dims(idx);
+    if (ndims < 0) ndims = 0;
     mp_obj_t items[8];
     if (ndims > 8) ndims = 8;
     for (int i = 0; i < ndims; i++) {
@@ -93,33 +94,41 @@ static mp_obj_t mod_sentai_get_row(mp_obj_t oidx_obj, mp_obj_t row_obj) {
     // Last dimension = number of columns per row
     int cols = sentai_tpu_get_output_dim(oidx, ndims - 1);
     int total_bytes = sentai_tpu_get_output_size(oidx);
+    if (row < 0 || cols <= 0 || total_bytes <= 0) {
+        mp_raise_msg(&mp_type_IndexError, MP_ERROR_TEXT("row OOB"));
+    }
 
     // Element size based on type
-    int elem_size = 1;
-    if (type == 2) elem_size = 4; // int32
+    uint64_t elem_size = 1u;
+    if (type == 1 || type == 2) elem_size = 4u; // float32 / int32
 
-    int byte_offset = row * cols * elem_size;
-    if (byte_offset < 0 || byte_offset + cols * elem_size > total_bytes) {
+    uint64_t row_bytes = (uint64_t)cols * elem_size;
+    uint64_t byte_offset = (uint64_t)row * row_bytes;
+    if (byte_offset > (uint64_t)total_bytes ||
+        row_bytes > (uint64_t)total_bytes - byte_offset) {
         mp_raise_msg(&mp_type_IndexError, MP_ERROR_TEXT("row OOB"));
     }
 
     mp_obj_t items[64];
-    if (cols > 64) cols = 64;
+    int out_cols = (cols > 64) ? 64 : cols;
 
-    if (type == 9) {
+    if (type == 1) {
+        const float* p = (const float*)(data + byte_offset);
+        for (int i = 0; i < out_cols; i++) items[i] = mp_obj_new_float(p[i]);
+    } else if (type == 9) {
         // int8 - sign extend
         const int8_t* p = (const int8_t*)(data + byte_offset);
-        for (int i = 0; i < cols; i++) items[i] = mp_obj_new_int(p[i]);
+        for (int i = 0; i < out_cols; i++) items[i] = mp_obj_new_int(p[i]);
     } else if (type == 2) {
         // int32
         const int32_t* p = (const int32_t*)(data + byte_offset);
-        for (int i = 0; i < cols; i++) items[i] = mp_obj_new_int(p[i]);
+        for (int i = 0; i < out_cols; i++) items[i] = mp_obj_new_int(p[i]);
     } else {
         // uint8 (type 3) or other
         const uint8_t* p = data + byte_offset;
-        for (int i = 0; i < cols; i++) items[i] = mp_obj_new_int(p[i]);
+        for (int i = 0; i < out_cols; i++) items[i] = mp_obj_new_int(p[i]);
     }
-    return mp_obj_new_tuple(cols, items);
+    return mp_obj_new_tuple(out_cols, items);
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(mod_sentai_get_row_obj, mod_sentai_get_row);
 
@@ -132,15 +141,29 @@ static mp_obj_t mod_sentai_get_value(mp_obj_t oidx_obj, mp_obj_t fi_obj) {
     int total_bytes = sentai_tpu_get_output_size(oidx);
     const uint8_t* data = (const uint8_t*)sentai_tpu_get_output_data(oidx);
     if (!data) mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("no output"));
+    if (fi < 0 || total_bytes <= 0) {
+        mp_raise_msg(&mp_type_IndexError, MP_ERROR_TEXT("OOB"));
+    }
 
-    if (type == 9) {
-        if (fi < 0 || fi >= total_bytes) mp_raise_msg(&mp_type_IndexError, MP_ERROR_TEXT("OOB"));
+    if (type == 1) {
+        if ((uint64_t)fi * 4u + 4u > (uint64_t)total_bytes) {
+            mp_raise_msg(&mp_type_IndexError, MP_ERROR_TEXT("OOB"));
+        }
+        return mp_obj_new_float(((const float*)data)[fi]);
+    } else if (type == 9) {
+        if ((uint64_t)fi >= (uint64_t)total_bytes) {
+            mp_raise_msg(&mp_type_IndexError, MP_ERROR_TEXT("OOB"));
+        }
         return mp_obj_new_int(((const int8_t*)data)[fi]);
     } else if (type == 2) {
-        if (fi < 0 || fi * 4 + 4 > total_bytes) mp_raise_msg(&mp_type_IndexError, MP_ERROR_TEXT("OOB"));
+        if ((uint64_t)fi * 4u + 4u > (uint64_t)total_bytes) {
+            mp_raise_msg(&mp_type_IndexError, MP_ERROR_TEXT("OOB"));
+        }
         return mp_obj_new_int(((const int32_t*)data)[fi]);
     } else {
-        if (fi < 0 || fi >= total_bytes) mp_raise_msg(&mp_type_IndexError, MP_ERROR_TEXT("OOB"));
+        if ((uint64_t)fi >= (uint64_t)total_bytes) {
+            mp_raise_msg(&mp_type_IndexError, MP_ERROR_TEXT("OOB"));
+        }
         return mp_obj_new_int(data[fi]);
     }
 }

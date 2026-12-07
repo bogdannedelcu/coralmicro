@@ -118,6 +118,10 @@ static int mesh_send_frame(const uint8_t* payload, int len) {
     // P0 FIX: Timeout-based mutex acquire with retry (was portMAX_DELAY)
     for (int retry = 0; retry < kMeshTxRetries; retry++) {
         if (xSemaphoreTake(g_mesh_tx_mutex, kMeshTxMutexTimeout) == pdTRUE) {
+            if (!g_mesh_running) {
+                xSemaphoreGive(g_mesh_tx_mutex);
+                return -1;
+            }
             int n1 = sentai_uart_serial_write(header, 4);
             int n2 = sentai_uart_serial_write(payload, len);
             xSemaphoreGive(g_mesh_tx_mutex);
@@ -423,9 +427,13 @@ extern "C" int sentai_mesh_stop(void) {
 
     if (g_mesh_text_queue) xQueueReset(g_mesh_text_queue);
 
+    // Serialize UART6 teardown with any in-flight mesh_send_frame() (500 ms bound).
+    bool locked = (g_mesh_tx_mutex != nullptr) &&
+                  (xSemaphoreTake(g_mesh_tx_mutex, pdMS_TO_TICKS(500)) == pdTRUE);
     sentai_uart_restore_baudrate();
     sentai_uart_serial_close();
     sentai_uart_release(kUartOwnerMesh);
+    if (locked) xSemaphoreGive(g_mesh_tx_mutex);
 
     printf("[mesh] stopped\r\n");
     return 0;
@@ -433,7 +441,7 @@ extern "C" int sentai_mesh_stop(void) {
 
 extern "C" int sentai_mesh_send_text(const char* text, uint32_t dest,
                                      uint8_t channel, int want_ack) {
-    if (!g_mesh_running) return -1;
+    if (!g_mesh_running || !text) return -1;
 
     size_t text_len = strlen(text);
     if (text_len > MESH_MAX_TEXT_LEN) text_len = MESH_MAX_TEXT_LEN;
