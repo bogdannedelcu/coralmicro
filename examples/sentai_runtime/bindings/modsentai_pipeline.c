@@ -499,6 +499,35 @@ static mp_obj_t mod_sentai_pipeline_detections(size_t n_args,
     int conf = (n_args >= 1) ? mp_obj_get_int(args[0]) : 300;
     if (conf < 0) conf = 0;
     if (conf > 1000) conf = 1000;
+
+    // When the detection pipeline is active, read the thread-safe latest
+    // snapshot produced by PostTask/InferTask instead of re-invoking
+    // sentai_tpu_detect() (which is guarded against colliding with PostTask's
+    // shared NMS buffers).
+    if (sentai_detection_is_running()) {
+        DetectionFrame frame;
+        int rc = sentai_detection_get(&frame, 0);
+        if (rc < 0 || frame.count <= 0) return mp_obj_new_tuple(0, NULL);
+        int n = frame.count;
+        if (n > DETECTION_MAX_DETS) n = DETECTION_MAX_DETS;
+        mp_obj_t out[DETECTION_MAX_DETS];
+        int kept = 0;
+        for (int i = 0; i < n; ++i) {
+            const Detection* d = &frame.dets[i];
+            if (d->conf_permil < conf) continue;
+            mp_obj_t item[6] = {
+                mp_obj_new_int(d->x1),
+                mp_obj_new_int(d->y1),
+                mp_obj_new_int(d->x2),
+                mp_obj_new_int(d->y2),
+                mp_obj_new_int(d->conf_permil),
+                mp_obj_new_int(d->class_id),
+            };
+            out[kept++] = mp_obj_new_tuple(6, item);
+        }
+        return mp_obj_new_tuple(kept, out);
+    }
+
     int16_t det_buf[DETECTION_MAX_DETS * 6];
     int det_count = 0;
     int rc = sentai_tpu_detect(conf, 450, DETECTION_MAX_DETS,
