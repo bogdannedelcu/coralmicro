@@ -17,12 +17,32 @@
 #include "libs/libjpeg/jpeg.h"
 
 #include <algorithm>
+#include <csetjmp>
+#include <cstdlib>
 
 #include "third_party/nxp/rt1176-sdk/middleware/libjpeg/inc/jpeglib.h"
 
 namespace coralmicro {
 namespace {
 constexpr size_t kVectorSizeIncrement = 10 * 1024;
+
+// Custom libjpeg error manager using setjmp/longjmp so buffer overflow or
+// codec errors return cleanly instead of calling exit(EXIT_FAILURE) (C-26).
+struct SentaiJpegErr {
+  struct jpeg_error_mgr pub;
+  std::jmp_buf jb;
+};
+
+METHODDEF(void)
+sentai_jpeg_error_exit(j_common_ptr cinfo) {
+  auto* err = reinterpret_cast<SentaiJpegErr*>(cinfo->err);
+  std::longjmp(err->jb, 1);
+}
+
+METHODDEF(void)
+sentai_jpeg_output_message(j_common_ptr cinfo) {
+  (void)cinfo;
+}
 
 struct vector_destination_mgr {
   struct jpeg_destination_mgr pub;
@@ -82,7 +102,8 @@ init_buf_destination(j_compress_ptr cinfo) { (void)cinfo; }
 
 METHODDEF(boolean)
 empty_buf_output_buffer(j_compress_ptr cinfo) {
-  (void)cinfo;
+  // Fixed caller buffer overflowed: abort cleanly via SentaiJpegErr::error_exit (C-26).
+  (*cinfo->err->error_exit)(reinterpret_cast<j_common_ptr>(cinfo));
   return FALSE;
 }
 
@@ -139,10 +160,19 @@ void JpegCompressImpl(struct jpeg_compress_struct* cinfo, unsigned char* rgb,
 unsigned long JpegCompressYuv420(const unsigned char* y, const unsigned char* cb,
                                  const unsigned char* cr, int width, int height,
                                  int quality, unsigned char* out, unsigned long out_size) {
-  if ((width & 15) || (height & 15) || width <= 0 || height <= 0) return 0;
+  if (!y || !cb || !cr || !out || out_size == 0 ||
+      (width & 15) || (height & 15) || width <= 0 || height <= 0) {
+    return 0;
+  }
   struct jpeg_compress_struct cinfo;
-  struct jpeg_error_mgr jerr;
-  cinfo.err = jpeg_std_error(&jerr);
+  SentaiJpegErr jerr;
+  cinfo.err = jpeg_std_error(&jerr.pub);
+  jerr.pub.error_exit = sentai_jpeg_error_exit;
+  jerr.pub.output_message = sentai_jpeg_output_message;
+  if (setjmp(jerr.jb) != 0) {
+    jpeg_destroy_compress(&cinfo);
+    return 0;
+  }
   jpeg_create_compress(&cinfo);
   unsigned long used = 0;
   jpeg_buf_dest(&cinfo, out, out_size, &used);
@@ -188,12 +218,21 @@ unsigned long JpegCompressYuv420(const unsigned char* y, const unsigned char* cb
 unsigned long JpegCompressRgb(unsigned char* rgb, int width, int height,
                               int quality, unsigned char* buf,
                               unsigned long size) {
+  if (!rgb || !buf || size == 0 || width <= 0 || height <= 0) {
+    return 0;
+  }
   struct jpeg_compress_struct cinfo;
-  struct jpeg_error_mgr jerr;
-  cinfo.err = jpeg_std_error(&jerr);
+  SentaiJpegErr jerr;
+  cinfo.err = jpeg_std_error(&jerr.pub);
+  jerr.pub.error_exit = sentai_jpeg_error_exit;
+  jerr.pub.output_message = sentai_jpeg_output_message;
+  if (setjmp(jerr.jb) != 0) {
+    jpeg_destroy_compress(&cinfo);
+    return 0;
+  }
   jpeg_create_compress(&cinfo);
 
-  unsigned long out_size;
+  unsigned long out_size = 0;
   jpeg_buf_dest(&cinfo, buf, size, &out_size);
 
   cinfo.image_width = width;
@@ -207,12 +246,26 @@ unsigned long JpegCompressRgb(unsigned char* rgb, int width, int height,
 
 JpegBuffer JpegCompressRgb(unsigned char* rgb, int width, int height,
                            int quality) {
+  JpegBuffer res{nullptr, 0};
+  if (!rgb || width <= 0 || height <= 0) {
+    return res;
+  }
   struct jpeg_compress_struct cinfo;
-  struct jpeg_error_mgr jerr;
-  cinfo.err = jpeg_std_error(&jerr);
+  SentaiJpegErr jerr;
+  cinfo.err = jpeg_std_error(&jerr.pub);
+  jerr.pub.error_exit = sentai_jpeg_error_exit;
+  jerr.pub.output_message = sentai_jpeg_output_message;
+  if (setjmp(jerr.jb) != 0) {
+    jpeg_destroy_compress(&cinfo);
+    if (res.data) {
+      std::free(res.data);
+      res.data = nullptr;
+    }
+    res.size = 0;
+    return res;
+  }
   jpeg_create_compress(&cinfo);
 
-  JpegBuffer res{};
   jpeg_mem_dest(&cinfo, &res.data, &res.size);
 
   cinfo.image_width = width;
@@ -226,9 +279,20 @@ JpegBuffer JpegCompressRgb(unsigned char* rgb, int width, int height,
 
 void JpegCompressRgb(unsigned char* rgb, int width, int height, int quality,
                      std::vector<uint8_t>* out) {
+  if (!rgb || !out || width <= 0 || height <= 0) {
+    if (out) out->clear();
+    return;
+  }
   struct jpeg_compress_struct cinfo;
-  struct jpeg_error_mgr jerr;
-  cinfo.err = jpeg_std_error(&jerr);
+  SentaiJpegErr jerr;
+  cinfo.err = jpeg_std_error(&jerr.pub);
+  jerr.pub.error_exit = sentai_jpeg_error_exit;
+  jerr.pub.output_message = sentai_jpeg_output_message;
+  if (setjmp(jerr.jb) != 0) {
+    jpeg_destroy_compress(&cinfo);
+    out->clear();
+    return;
+  }
   jpeg_create_compress(&cinfo);
 
   jpeg_vector_dest(&cinfo, out);

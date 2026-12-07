@@ -212,6 +212,9 @@ extern "C" {
 #define SERR_FS_WRITE_FAIL      (SERR_MOD_FS | 0x21)    // Write error
 #define SERR_FS_MOUNT_FAIL      (SERR_MOD_FS | 0x22)    // System NAND LittleFS mount failed after retries; degraded mode (audit C1)
 
+// ===================== MicroPython Errors (0x08xx) =====================
+#define SERR_MP_TIMER_FAIL      (SERR_MOD_MP | 0x01)    // FreeRTOS exec-guard timer op failed (val: 1=ChangePeriod, 2=Start, 3=Stop)
+
 // ===================== FileX/LevelX Errors (0x0Dxx) =====================
 // Stage codes returned by libs/base/fx_user_fs.cc::fx_smoke_run().
 // Phase 1 of LFS->FileX migration; codes 0x0D00..0x0D2F reserved.

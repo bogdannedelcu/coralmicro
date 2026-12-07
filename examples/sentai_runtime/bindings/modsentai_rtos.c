@@ -18,11 +18,18 @@ extern uint32_t vPortGetRunTimeCounterValue(void);
 static mp_obj_t mod_sentai_sleep_ms(mp_obj_t ms_obj) {
     int total = mp_obj_get_int(ms_obj);
     if (total <= 0) return mp_const_none;
+    int since_kick = 0;
     while (total > 0) {
         int slice = (total > 10) ? 10 : total;
         sentai_sleep_ms(slice);
         mp_handle_pending(true);
         total -= slice;
+        since_kick += slice;
+        if (since_kick >= 1000) {
+            // Proves mp_repl is genuinely running Python (not deadlocked in C).
+            sentai_repl_activity();
+            since_kick = 0;
+        }
     }
     return mp_const_none;
 }

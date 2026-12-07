@@ -962,9 +962,10 @@ static void markers_dp_mark(const int16_t* pts, int n, float eps_sq) {
         const int s = stack_s[top];
         const int e = stack_e[top];
         if (e - s < 2) continue;
+        const int ss = s % n;
         const int ee = e % n;
-        const float x0 = (float)pts[s*2 + 0];
-        const float y0 = (float)pts[s*2 + 1];
+        const float x0 = (float)pts[ss*2 + 0];
+        const float y0 = (float)pts[ss*2 + 1];
         const float x1 = (float)pts[ee*2 + 0];
         const float y1 = (float)pts[ee*2 + 1];
         const float dx = x1 - x0;

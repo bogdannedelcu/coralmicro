@@ -163,6 +163,7 @@ static int kmeans_fit(int max_iter) {
     if (g_kmeans_n_vectors < g_kmeans_k) return -2;  // Need at least k vectors
 
     if (max_iter <= 0) max_iter = 100;
+    if (max_iter > 1000) max_iter = 1000;
 
     // Initialize centroids with first k vectors (simple initialization)
     for (int c = 0; c < g_kmeans_k; c++) {
@@ -325,15 +326,17 @@ static mp_obj_t mod_kmeans_add(mp_obj_t cluster_obj, mp_obj_t vec_obj) {
 
     int cluster = mp_obj_get_int(cluster_obj);
     
-    // Get vector from list
-    mp_obj_list_t* list = MP_OBJ_TO_PTR(vec_obj);
-    if (list->len != (size_t)g_kmeans_dim) {
+    // Validate sequence type safely via mp_obj_get_array (C-28).
+    size_t len = 0;
+    mp_obj_t *items = NULL;
+    mp_obj_get_array(vec_obj, &len, &items);
+    if (len != (size_t)g_kmeans_dim) {
         return mp_obj_new_int(-4);  // Dimension mismatch
     }
 
     // Copy to temp buffer
-    for (size_t i = 0; i < list->len; i++) {
-        g_kmeans_temp[i] = mp_obj_get_float(list->items[i]);
+    for (size_t i = 0; i < len; i++) {
+        g_kmeans_temp[i] = mp_obj_get_float(items[i]);
     }
 
     return mp_obj_new_int(kmeans_add(cluster, g_kmeans_temp));
@@ -420,13 +423,15 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_kmeans_fit_obj, 0, 1, mod_kmeans_
 static mp_obj_t mod_kmeans_predict(mp_obj_t vec_obj) {
     if (!g_kmeans_initialized) return mp_obj_new_int(-1);
 
-    mp_obj_list_t* list = MP_OBJ_TO_PTR(vec_obj);
-    if (list->len != (size_t)g_kmeans_dim) {
+    size_t len = 0;
+    mp_obj_t *items = NULL;
+    mp_obj_get_array(vec_obj, &len, &items);
+    if (len != (size_t)g_kmeans_dim) {
         return mp_obj_new_int(-4);
     }
 
-    for (size_t i = 0; i < list->len; i++) {
-        g_kmeans_temp[i] = mp_obj_get_float(list->items[i]);
+    for (size_t i = 0; i < len; i++) {
+        g_kmeans_temp[i] = mp_obj_get_float(items[i]);
     }
 
     return mp_obj_new_int(kmeans_predict(g_kmeans_temp));
@@ -492,13 +497,15 @@ static MP_DEFINE_CONST_FUN_OBJ_1(mod_kmeans_from_tpu_obj, mod_kmeans_from_tpu);
 static mp_obj_t mod_kmeans_distances(mp_obj_t vec_obj) {
     if (!g_kmeans_initialized) return mp_const_none;
 
-    mp_obj_list_t* list = MP_OBJ_TO_PTR(vec_obj);
-    if (list->len != (size_t)g_kmeans_dim) {
+    size_t len = 0;
+    mp_obj_t *items = NULL;
+    mp_obj_get_array(vec_obj, &len, &items);
+    if (len != (size_t)g_kmeans_dim) {
         return mp_const_none;
     }
 
-    for (size_t i = 0; i < list->len; i++) {
-        g_kmeans_temp[i] = mp_obj_get_float(list->items[i]);
+    for (size_t i = 0; i < len; i++) {
+        g_kmeans_temp[i] = mp_obj_get_float(items[i]);
     }
 
     float* dists = (float*)malloc(g_kmeans_k * sizeof(float));

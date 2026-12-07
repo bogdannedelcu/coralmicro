@@ -5,8 +5,10 @@
 #include "micropython_task.h"
 #include "port/micropython_embed.h"
 #include "mp_embed_safe.h"
+#include "py/nlr.h"
 #include "py/runtime.h"
 #include "py/stackctrl.h"
+#include "sentai_error.h"
 
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
 #include "third_party/freertos_kernel/include/task.h"
@@ -92,7 +94,7 @@ extern void sentai_console_write(const char* buf, int size);
 // Python script is executing, and raises KeyboardInterrupt in the VM.
 
 static volatile int ctrlc_monitor_running = 0;
-static TaskHandle_t ctrlc_monitor_handle = NULL;
+static TaskHandle_t volatile ctrlc_monitor_handle = NULL;
 
 extern void sentai_console_ctrlc_intercept(int on);
 extern int  sentai_console_ctrlc_take(void);
@@ -102,9 +104,11 @@ extern int  sentai_console_ctrlc_take(void);
 // ate the first character of every following line, and a monitor left over
 // from a quick Ctrl-C kept stealing bytes for the rest of the session.  It
 // now only polls a flag that the USB RX path latches when it intercepts 0x03.
+// C-02: never blindly call sentai_repl_activity() from here — doing so masked
+// C-level deadlocks inside mp_repl.  Legitimate Python progress updates REPL
+// activity directly from mp_repl (repl_readline / sleep_ms / repl_kick).
 static void ctrlc_monitor_task(void* param) {
     (void)param;
-    TickType_t last_heartbeat = xTaskGetTickCount();
     while (ctrlc_monitor_running) {
         if (sentai_console_ctrlc_take()) {
             mp_sched_keyboard_interrupt();
@@ -112,14 +116,6 @@ static void ctrlc_monitor_task(void* param) {
             vTaskDelay(pdMS_TO_TICKS(200));
         } else {
             vTaskDelay(pdMS_TO_TICKS(20));
-        }
-        // Heartbeat: a long-running Python script is legitimate REPL
-        // activity. Bumping sentai_repl_activity() every ~5 s keeps the
-        // combined watchdog from killing the board mid-script.
-        TickType_t now = xTaskGetTickCount();
-        if ((now - last_heartbeat) >= pdMS_TO_TICKS(5000)) {
-            sentai_repl_activity();
-            last_heartbeat = now;
         }
     }
     ctrlc_monitor_handle = NULL;   // published before the task disappears
@@ -130,12 +126,15 @@ static void ctrlc_monitor_start(void) {
     sentai_console_ctrlc_intercept(1);
     if (ctrlc_monitor_handle != NULL) return;   // never run two monitors
     ctrlc_monitor_running = 1;
+    TaskHandle_t handle = NULL;
     if (xTaskCreate(ctrlc_monitor_task, "ctrlc",
                     1024 / sizeof(StackType_t),
                     NULL, tskIDLE_PRIORITY + 2,
-                    &ctrlc_monitor_handle) != pdPASS) {
+                    &handle) != pdPASS) {
         ctrlc_monitor_handle = NULL;
         ctrlc_monitor_running = 0;
+    } else {
+        ctrlc_monitor_handle = handle;
     }
 }
 
@@ -157,6 +156,7 @@ static void ctrlc_monitor_stop(void) {
 
 #define SAFE_MODE_MAX_ATTEMPTS 3
 #define MAINPY_TIMEOUT_MS      30000  // 30s timeout for main.py
+#define MAINPY_MAX_SIZE        (256 * 1024)  // 256 KB cap on /main.py (C-08)
 
 // Forward declarations for FS functions
 extern int sentai_fs_file_exists(const char* path);
@@ -239,8 +239,13 @@ void sentai_mp_exec_guard_begin(int timeout_ms) {
                                                 pdFALSE, NULL, mainpy_timeout_callback);
         }
         if (mainpy_timeout_timer) {
-            xTimerChangePeriod(mainpy_timeout_timer, pdMS_TO_TICKS(timeout_ms), pdMS_TO_TICKS(100));
-            xTimerStart(mainpy_timeout_timer, pdMS_TO_TICKS(100));
+            if (xTimerChangePeriod(mainpy_timeout_timer, pdMS_TO_TICKS(timeout_ms),
+                                   pdMS_TO_TICKS(100)) != pdPASS) {
+                SERR_LOG(SERR_MP_TIMER_FAIL, 1);
+            }
+            if (xTimerStart(mainpy_timeout_timer, pdMS_TO_TICKS(100)) != pdPASS) {
+                SERR_LOG(SERR_MP_TIMER_FAIL, 2);
+            }
         } else {
             printf("[mp] exec deadline timer unavailable -- running unbounded\r\n");
         }
@@ -249,7 +254,10 @@ void sentai_mp_exec_guard_begin(int timeout_ms) {
 void sentai_mp_exec_guard_end(void) {
     if (exec_guard_depth == 0) return;
     if (--exec_guard_depth > 0) return;
-    if (mainpy_timeout_timer) xTimerStop(mainpy_timeout_timer, pdMS_TO_TICKS(100));
+    if (mainpy_timeout_timer &&
+        xTimerStop(mainpy_timeout_timer, pdMS_TO_TICKS(100)) != pdPASS) {
+        SERR_LOG(SERR_MP_TIMER_FAIL, 3);
+    }
     ctrlc_monitor_stop();
     if (mainpy_timed_out) {
         mainpy_timed_out = 0;
@@ -341,8 +349,8 @@ static void repl_consume_escape_tail(int ch3) {
     // If ch3 is already a final character (letter or ~), sequence is complete
     if ((ch3 >= 'A' && ch3 <= 'Z') || (ch3 >= 'a' && ch3 <= 'z') || ch3 == '~')
         return;
-    // Otherwise consume until final char or timeout
-    while (1) {
+    // Bounded consume until final char, timeout, or 32-byte cap (Slice 4)
+    for (int i = 0; i < 32; ++i) {
         int c = repl_getchar_timeout(50);
         if (c < 0) break;  // timeout - done
         if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '~')
@@ -605,22 +613,32 @@ static void micropython_repl_task(void* param) {
                 printf("*********************************************\r\n");
             } else {
                 int size = sentai_fs_size("/main.py");
-                if (size > 0) {
-                    uint8_t* buf = (uint8_t*)m_new(byte, size + 1);
-                    int n = sentai_fs_read("/main.py", buf, size);
+                if (size > MAINPY_MAX_SIZE) {
+                    printf("[main.py] ERROR: file too large (%d > %d bytes) -- skipped\r\n",
+                           size, MAINPY_MAX_SIZE);
+                } else if (size > 0) {
+                    // C-08: allocate inside nlr_push so MemoryError never hits nlr_jump_fail.
+                    nlr_buf_t nlr;
+                    if (nlr_push(&nlr) == 0) {
+                        uint8_t* buf = (uint8_t*)m_new(byte, (size_t)size + 1u);
+                        int n = sentai_fs_read("/main.py", buf, size);
 
-                    if (n > 0) {
-                        buf[n] = '\0';
-                        printf("\r\n[main.py] Running (%d bytes, timeout %ds)...\r\n",
-                               n, MAINPY_TIMEOUT_MS / 1000);
-                        int rc = mp_exec_mainpy((const char*)buf, MAINPY_TIMEOUT_MS);
-                        if (rc == 0) {
-                            printf("[main.py] Finished OK.\r\n");
-                        } else {
-                            printf("[main.py] FAILED (errors above, also in /log/boot.log)\r\n");
+                        if (n > 0) {
+                            buf[n] = '\0';
+                            printf("\r\n[main.py] Running (%d bytes, timeout %ds)...\r\n",
+                                   n, MAINPY_TIMEOUT_MS / 1000);
+                            int rc = mp_exec_mainpy((const char*)buf, MAINPY_TIMEOUT_MS);
+                            if (rc == 0) {
+                                printf("[main.py] Finished OK.\r\n");
+                            } else {
+                                printf("[main.py] FAILED (errors above, also in /log/boot.log)\r\n");
+                            }
                         }
+                        m_del(byte, buf, (size_t)size + 1u);
+                        nlr_pop();
+                    } else {
+                        printf("[main.py] ERROR: allocation failed (%d bytes)\r\n", size);
                     }
-                    m_del(byte, buf, size + 1);
                 }
                 // We survived (even if /main.py was empty or unreadable) - clear boot counter.
                 sentai_safe_boot_clear();

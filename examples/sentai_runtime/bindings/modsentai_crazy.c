@@ -526,13 +526,14 @@ static void crazy_run_exec(const uint8_t* src, int src_len) {
      * We lex twice (EVAL first, FILE on SyntaxError) because mp_parse
      * consumes its lexer; pre-tokenizing once would require a custom
      * reader. Two lex passes are fine — the source is at most 200 B. */
-    qstr src_name = qstr_from_str("<radio>");
     mp_obj_t val = mp_const_none;
     bool used_eval = true;
     bool ok = false;
 
     nlr_buf_t outer;
     if (nlr_push(&outer) == 0) {
+        // C-08: qstr_from_str() may allocate in the QSTR pool and raise MemoryError.
+        qstr src_name = qstr_from_str("<radio>");
         nlr_buf_t inner;
         mp_parse_tree_t pt;
         if (nlr_push(&inner) == 0) {
@@ -613,11 +614,18 @@ static void crazy_run_user(uint8_t channel, const uint8_t* data, int len) {
     }
 }
 
-/* ---------- drain trampoline (one mp_sched slot, drains entire FIFO) ---------- */
+/* ---------- drain trampoline (one mp_sched slot, bounded per call) ---------- */
+
+#define CRAZY_DRAIN_MAX_PER_CALL 8
+
+void sentai_crazy_request_drain(void);
 
 static mp_obj_t crazy_dispatch_drain(mp_obj_t arg) {
     (void)arg;
-    for (;;) {
+    extern void sentai_mp_exec_guard_begin(int timeout_ms);
+    extern void sentai_mp_exec_guard_end(void);
+    int drained = 0;
+    for (; drained < CRAZY_DRAIN_MAX_PER_CALL; ++drained) {
         uint8_t kind = 0, channel = 0;
         uint8_t buf[CRAZY_DRAIN_BUF];
         int len = 0;
@@ -627,14 +635,20 @@ static mp_obj_t crazy_dispatch_drain(mp_obj_t arg) {
             /* Same supervision as main.py: Ctrl-C monitor + 30 s deadline
              * (2026-10-30 audit C3 — a `$while True: pass` used to hang the
              * VM, the REPL and the radio surface forever). */
-            extern void sentai_mp_exec_guard_begin(int timeout_ms);
-            extern void sentai_mp_exec_guard_end(void);
             sentai_mp_exec_guard_begin(30000);
             crazy_run_exec(buf, len);
             sentai_mp_exec_guard_end();
         } else if (kind == CRAZY_KIND_USER) {
+            /* Bound user on_message() callbacks with the same 30 s guard (Slice 4). */
+            sentai_mp_exec_guard_begin(30000);
             crazy_run_user(channel, buf, len);
+            sentai_mp_exec_guard_end();
         }
+    }
+    /* If the FIFO hit our per-call cap, reschedule so remaining frames drain
+     * without starving the USB REPL (Slice 4). */
+    if (drained == CRAZY_DRAIN_MAX_PER_CALL) {
+        sentai_crazy_request_drain();
     }
     return mp_const_none;
 }

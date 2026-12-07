@@ -118,11 +118,13 @@ static mp_obj_t mod_sentai_geom_hx_push(size_t n_args, const mp_obj_t *args) {
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_geom_hx_push_obj, 5, 7, mod_sentai_geom_hx_push);
 
 static mp_obj_t mod_sentai_geom_hx_solve(mp_obj_t idx_obj) {
+    // Parse args before acquiring sentai_geom_lock so TypeError cannot leak the lock (C-16).
+    int idx = mp_obj_get_int(idx_obj);
     int nv = 0;
     float dy = 0.0f;
     int nh = 0;
     if (sentai_geom_lock(100)) {
-        nh = sentai_geom_hx_solve_step(mp_obj_get_int(idx_obj), &nv, &dy);
+        nh = sentai_geom_hx_solve_step(idx, &nv, &dy);
         sentai_geom_unlock();
     }
     mp_obj_t tup[3] = { mp_obj_new_int(nh), mp_obj_new_int(nv), mp_obj_new_float(dy) };
