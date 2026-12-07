@@ -987,8 +987,9 @@ static uint32_t publish_aux_slots_from_raw(uint8_t* raw, int cam_id) {
         uint8_t* sbuf = sentai_prep_slot_begin_write(
             SENTAI_PREP_SLOT_GRAY_NATIVE, &sw, &sh);
         if (sbuf) {
-            sentai_pxp_xrgb_to_y8(raw, cw, chh, sbuf, sw, sh);
-            sentai_prep_slot_commit(SENTAI_PREP_SLOT_GRAY_NATIVE);
+            if (sentai_pxp_xrgb_to_y8(raw, cw, chh, sbuf, sw, sh) == 0) {
+                sentai_prep_slot_commit(SENTAI_PREP_SLOT_GRAY_NATIVE);
+            }
         }
     }
     if (fire_mask & (1u << SENTAI_PREP_SLOT_RGB_64)) {
@@ -1481,6 +1482,9 @@ static void prep_task_fn(void* /*param*/) {
                     if (sentai_tpu_ring_produce_wait(800) != 0) { rc = -20; break; }
                     rc = sentai_pxp_pack420_drop(src_frame + (uint32_t)r * src_pitch, w2, rows,
                                                  sentai_tpu_ring_slot_ptr());
+                    if (rc != 0) {
+                        break;
+                    }
                     sentai_tpu_ring_produced();
                 }
                 if (chasing) sentai_cam_chase_end();
@@ -1822,6 +1826,7 @@ static void finish_frame(int invoke_ms, uint32_t frame_seq, int frame_cam_id,
     const uint32_t t_nms0_us = vPortGetRunTimeCounterValue();
     int16_t det_buf[DETECTION_MAX_DETS * 6];
     int det_count = 0;
+#if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
     if (srcs) {
         sentai_tpu_detect_from(srcs, n_srcs, s_conf_permil, s_iou_permil,
                                s_max_dets, det_buf, &det_count);
@@ -1829,6 +1834,10 @@ static void finish_frame(int invoke_ms, uint32_t frame_seq, int frame_cam_id,
         sentai_tpu_detect(s_conf_permil, s_iou_permil, s_max_dets,
                           det_buf, &det_count);
     }
+#else
+    sentai_tpu_detect_from(srcs, srcs ? n_srcs : 0, s_conf_permil, s_iou_permil,
+                           s_max_dets, det_buf, &det_count);
+#endif
 #if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
     static int s_sim_after_nms_logs = 0;
     if (s_sim_after_nms_logs < 8) {
@@ -2755,7 +2764,7 @@ extern "C" int sentai_detection_get_after(DetectionFrame* frame,
             return rc;
         }
         vTaskDelay(1);
-    } while (timeout_ms < 0 || xTaskGetTickCount() < deadline);
+    } while (timeout_ms < 0 || (int32_t)(xTaskGetTickCount() - deadline) < 0);
     return -1;
 }
 

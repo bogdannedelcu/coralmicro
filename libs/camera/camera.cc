@@ -1331,12 +1331,17 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
         if ((hold_limit_hits++ & 0xFFu) == 0u) {
           SERR_LOG(SERR_CAM_HOLD_LIMIT, hold_limit_hits);
         }
-        CAMERA_RECEIVER_SubmitEmptyBuffer(&cameraReceiver, buffer);
+        (void)CAMERA_RECEIVER_SubmitEmptyBuffer(&cameraReceiver, buffer);
         resp.index = -1;
         return resp;
       }
-      frames_held_++;
       resp.index = FramebufferPtrToIndex(reinterpret_cast<uint8_t*>(buffer));
+      if (resp.index < 0) {
+        // Unknown framebuffer pointer: re-arm without incrementing frames_held_.
+        (void)CAMERA_RECEIVER_SubmitEmptyBuffer(&cameraReceiver, buffer);
+        return resp;
+      }
+      frames_held_++;
 
       // Authoritative per-frame FIFO cam_id captured atomically at CSI push
       // and popped alongside `buffer` in CSI_TransferGetFullBuffer (replaces
@@ -1368,7 +1373,11 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
 #endif
       status = CAMERA_RECEIVER_SubmitEmptyBuffer(&cameraReceiver, (uint32_t)buffer);
       DBG_OUTPUT ("CAMERA_RECEIVER_SubmitEmptyBuffer:status = %ld\r\n", status);
-      if (frames_held_ > 0) frames_held_--;
+      if (status == kStatus_Success) {
+        if (frames_held_ > 0) frames_held_--;
+      } else {
+        SERR_LOG(SERR_CAM_GRAB_RETRY, (uint32_t)status);
+      }
     }
   }
 
@@ -1403,8 +1412,9 @@ void CameraTask::HandleDiscardRequest(const camera::DiscardRequest& discard) {
   int attempts = 0;
   const int max_attempts = discard.count + 2;
   while (discarded < discard.count && attempts++ < max_attempts) {
-    camera::FrameRequest request;
+    camera::FrameRequest request = {};
     request.index = -1;
+    request.try_only = false;
     camera::FrameResponse resp = HandleFrameRequest(request);
     if (resp.index != -1) {
       // Return the frame, and increment the discard counter.

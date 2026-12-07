@@ -885,11 +885,34 @@ extern "C" int sentai_cam_init(int streaming) {
   return sentai_cam_init_fps(streaming, (int)g_runtime_fps);
 }
 
+extern "C" volatile int g_cam_flip_armed_id;
+
 extern "C" int sentai_cam_stop(void) {
+  if (sentai_detection_is_running()) {
+    return -10;  // pipeline owns CSI/camera; stop detection pipeline first
+  }
+  // Disarm ratio scheduler and any pending/armed deferred MUX flip under
+  // critical section so no stale GPT1 OF2 flip fires during or after stop.
+  taskENTER_CRITICAL();
+  g_cam_ratio_packed = 0u;
+  g_cam_pending_mux_id = -1;
+  g_cam_flip_armed_id = -1;
+  GPT1->IR &= ~GPT_IR_OF2IE_MASK;
+  GPT1->SR = GPT_SR_OF2_MASK;
+  taskEXIT_CRITICAL();
+
   auto* cam = coralmicro::CameraTask::GetSingleton();
   cam->Disable();
   cam->SetPower(false);
   g_cam_initialized = false;
+
+  // Re-clear after Disable() in case CSI ISR ran right before Disable().
+  taskENTER_CRITICAL();
+  g_cam_pending_mux_id = -1;
+  g_cam_flip_armed_id = -1;
+  GPT1->IR &= ~GPT_IR_OF2IE_MASK;
+  GPT1->SR = GPT_SR_OF2_MASK;
+  taskEXIT_CRITICAL();
   return 0;
 }
 
@@ -1129,12 +1152,13 @@ static int sentai_cam_get_raw_with_recovery(uint8_t** raw_out, int* cam_out) {
     if (recovery < kMaxRecoveries) {
       g_cam_grab_retry_count++;
       SERR_LOG(SERR_CAM_GRAB_RETRY, (uint32_t)recovery);
-      int other = (g_cam_current_id == 0) ? 1 : 0;
+      const int orig_cam = g_cam_current_id;
+      const int other = (orig_cam == 0) ? 1 : 0;
       cam->SwitchCamera(other == 0 ? coralmicro::SwitchCameraId::kCameraFront
                                    : coralmicro::SwitchCameraId::kCameraBack);
       vTaskDelay(pdMS_TO_TICKS(100));
-      cam->SwitchCamera(g_cam_current_id == 0 ? coralmicro::SwitchCameraId::kCameraFront
-                                              : coralmicro::SwitchCameraId::kCameraBack);
+      cam->SwitchCamera(orig_cam == 0 ? coralmicro::SwitchCameraId::kCameraFront
+                                      : coralmicro::SwitchCameraId::kCameraBack);
       vTaskDelay(pdMS_TO_TICKS(100));
     }
   }

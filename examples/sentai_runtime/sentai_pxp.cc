@@ -53,11 +53,73 @@ volatile uint32_t g_sentai_pxp_deadline_ms = 50;
 // created, the old bounded poll is used.
 static StaticSemaphore_t s_pxp_done_storage;
 static SemaphoreHandle_t s_pxp_done = nullptr;
+static StaticSemaphore_t s_pxp_hw_mu_buf;
+static SemaphoreHandle_t s_pxp_hw_mu = nullptr;
+static bool s_pxp_irq_enabled = false;
 
 extern "C" {
 volatile uint32_t g_sentai_pxp_irq_waits = 0;   // conversions completed through the interrupt
 volatile uint32_t g_sentai_pxp_poll_waits = 0;  // conversions that used the poll fallback
+volatile uint32_t g_sentai_pxp_lock_timeouts = 0;
 }
+
+static void sentai_pxp_ensure_sync_init(void) {
+  if (__atomic_load_n(&s_pxp_hw_mu, __ATOMIC_ACQUIRE) != nullptr) {
+    return;
+  }
+  taskENTER_CRITICAL();
+  if (s_pxp_done == nullptr) {
+    s_pxp_done = xSemaphoreCreateBinaryStatic(&s_pxp_done_storage);
+  }
+  if (!s_pxp_irq_enabled && s_pxp_done != nullptr) {
+    // Must not preempt FreeRTOS critical sections (FromISR API in the handler).
+    NVIC_SetPriority(PXP_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY + 3);
+    NVIC_EnableIRQ(PXP_IRQn);
+    s_pxp_irq_enabled = true;
+  }
+  if (s_pxp_hw_mu == nullptr) {
+    SemaphoreHandle_t m = xSemaphoreCreateMutexStatic(&s_pxp_hw_mu_buf);
+    __atomic_store_n(&s_pxp_hw_mu, m, __ATOMIC_RELEASE);
+  }
+  taskEXIT_CRITICAL();
+}
+
+// Unified hardware mutex guarding all DEMO_PXP register programming, start,
+// and completion waits across tasks (PrepTask, FlowTask, REPL/HTTP media).
+// Uncontended take/give costs < 0.5 us; bounded timeout prevents deadlock.
+struct PxpHwGuard {
+  bool locked;
+  bool took_mutex;
+  PxpHwGuard() : locked(false), took_mutex(false) {
+    if (xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) {
+      locked = true;
+      return;
+    }
+    sentai_pxp_ensure_sync_init();
+    SemaphoreHandle_t mu = __atomic_load_n(&s_pxp_hw_mu, __ATOMIC_ACQUIRE);
+    if (mu == nullptr) {
+      return;
+    }
+    const uint32_t wait_ms =
+        (g_sentai_pxp_deadline_ms > 150u) ? (g_sentai_pxp_deadline_ms + 50u) : 200u;
+    if (xSemaphoreTake(mu, pdMS_TO_TICKS(wait_ms)) == pdTRUE) {
+      locked = true;
+      took_mutex = true;
+    } else {
+      g_sentai_pxp_lock_timeouts = g_sentai_pxp_lock_timeouts + 1u;
+    }
+  }
+  ~PxpHwGuard() {
+    if (took_mutex) {
+      SemaphoreHandle_t mu = __atomic_load_n(&s_pxp_hw_mu, __ATOMIC_ACQUIRE);
+      if (mu != nullptr) {
+        (void)xSemaphoreGive(mu);
+      }
+    }
+  }
+  PxpHwGuard(const PxpHwGuard&) = delete;
+  PxpHwGuard& operator=(const PxpHwGuard&) = delete;
+};
 
 extern "C" void PXP_IRQHandler(void) {
   BaseType_t woken = pdFALSE;
@@ -87,14 +149,9 @@ static bool sentai_pxp_wait_complete(void) {
   if (xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) {
     return sentai_pxp_wait_poll();
   }
+  sentai_pxp_ensure_sync_init();
   if (s_pxp_done == nullptr) {
-    s_pxp_done = xSemaphoreCreateBinaryStatic(&s_pxp_done_storage);
-    if (s_pxp_done == nullptr) {
-      return sentai_pxp_wait_poll();
-    }
-    // Must not preempt FreeRTOS critical sections (FromISR API in the handler).
-    NVIC_SetPriority(PXP_IRQn, configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY + 3);
-    NVIC_EnableIRQ(PXP_IRQn);
+    return sentai_pxp_wait_poll();
   }
   (void)xSemaphoreTake(s_pxp_done, 0);  // drop a stale give from a timed-out wait
   // Level interrupt on the complete flag: fires at once if the PXP is already done.
@@ -112,6 +169,11 @@ static bool sentai_pxp_wait_complete(void) {
 
 static int pxp_scale_xrgb_to_rgb(const uint8_t* src, int src_w, int src_h,
                                   uint8_t* dst, int dst_w, int dst_h) {
+  PxpHwGuard hw_guard;
+  if (!hw_guard.locked) {
+    return -11;
+  }
+
   // Warn once if dst not 32-byte aligned (cache ops may touch adjacent data).
   {
     static bool s_align_warned = false;
@@ -249,6 +311,11 @@ extern "C"
 __attribute__((section(".sdram_text")))
 int sentai_pxp_xrgb_to_y8(const uint8_t* src, int src_w, int src_h,
                           uint8_t* dst, int dst_w, int dst_h) {
+  PxpHwGuard hw_guard;
+  if (!hw_guard.locked) {
+    return -11;
+  }
+
   const bool yuv_mode = (sentai_camera_get_yuv_mode() != 0);
   pxp_ps_buffer_config_t ps_cfg;
   memset(&ps_cfg, 0, sizeof(ps_cfg));
@@ -319,6 +386,11 @@ extern "C"
 __attribute__((section(".sdram_text")))
 int sentai_pxp_xyuv_to_yuv420(const uint8_t* src, int src_w, int src_h,
                               uint8_t* y_dst, uint8_t* uv_dst) {
+  PxpHwGuard hw_guard;
+  if (!hw_guard.locked) {
+    return -11;
+  }
+
   pxp_ps_buffer_config_t ps_cfg;
   memset(&ps_cfg, 0, sizeof(ps_cfg));
   ps_cfg.pixelFormat = kPXP_PsPixelFormatYUV1P444;  /* 32-bit XYUV unpacked */
@@ -391,6 +463,11 @@ extern "C" int sentai_pxp_set_block16(int on) { g_sentai_pxp_block16 = on ? 1 : 
 extern "C"
 __attribute__((section(".sdram_text")))
 int sentai_pxp_pack420_drop(const uint8_t* src, int w2, int h, uint8_t* dst) {
+  PxpHwGuard hw_guard;
+  if (!hw_guard.locked) {
+    return -11;
+  }
+
   pxp_ps_buffer_config_t ps_cfg;
   memset(&ps_cfg, 0, sizeof(ps_cfg));
   ps_cfg.pixelFormat = kPXP_PsPixelFormatRGB888;   /* 32-bit unpacked: B=C, G=Y1, R=Y2, X=0 */

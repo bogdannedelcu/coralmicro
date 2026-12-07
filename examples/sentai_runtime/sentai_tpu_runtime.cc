@@ -446,6 +446,7 @@ extern "C" int sentai_tpu_get_output_num_dims(int idx) {
 
 extern "C" int sentai_tpu_get_output_dim(int idx, int dim) {
   if (!coralmicro::g_tpu_ready || !coralmicro::g_interpreter) return 0;
+  if (idx < 0 || idx >= (int)coralmicro::g_interpreter->outputs().size()) return 0;
   auto* t = coralmicro::g_interpreter->output_tensor(idx);
   if (!t || dim < 0 || dim >= t->dims->size) return 0;
   return t->dims->data[dim];
@@ -629,14 +630,57 @@ extern "C" int sentai_tpu_snapshot_outputs(uint8_t* dst, int cap,
   return n;
 }
 
-extern "C" int sentai_tpu_detect(int conf_permil, int iou_permil, int max_dets,
-                                 int16_t* out_buf, int* out_count);
+static StaticSemaphore_t s_tpu_detect_mu_buf;
+static SemaphoreHandle_t s_tpu_detect_mu = nullptr;
+
+static bool tpu_detect_lock(void) {
+  if (xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return true;
+  if (__atomic_load_n(&s_tpu_detect_mu, __ATOMIC_ACQUIRE) == nullptr) {
+    taskENTER_CRITICAL();
+    if (s_tpu_detect_mu == nullptr) {
+      SemaphoreHandle_t m = xSemaphoreCreateMutexStatic(&s_tpu_detect_mu_buf);
+      __atomic_store_n(&s_tpu_detect_mu, m, __ATOMIC_RELEASE);
+    }
+    taskEXIT_CRITICAL();
+  }
+  SemaphoreHandle_t mu = __atomic_load_n(&s_tpu_detect_mu, __ATOMIC_ACQUIRE);
+  return mu != nullptr && xSemaphoreTake(mu, pdMS_TO_TICKS(200)) == pdTRUE;
+}
+
+static void tpu_detect_unlock(void) {
+  if (xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return;
+  SemaphoreHandle_t mu = __atomic_load_n(&s_tpu_detect_mu, __ATOMIC_ACQUIRE);
+  if (mu != nullptr) (void)xSemaphoreGive(mu);
+}
+
+static int tpu_detect_impl(const uint8_t* const* srcs, int n,
+                           int conf_permil, int iou_permil, int max_dets,
+                           int16_t* out_buf, int* out_count);
+
 extern "C" int sentai_tpu_detect_from(const uint8_t* const* srcs, int n,
                                       int conf_permil, int iou_permil, int max_dets,
                                       int16_t* out_buf, int* out_count) {
-  for (int k = 0; k < 4; ++k) s_det_src_override[k] = (k < n) ? srcs[k] : nullptr;
-  const int rc = sentai_tpu_detect(conf_permil, iou_permil, max_dets, out_buf, out_count);
-  for (int k = 0; k < 4; ++k) s_det_src_override[k] = nullptr;
+  if (!out_count) return -1;
+  *out_count = 0;
+  if (!tpu_detect_lock()) return -11;
+  const int rc = tpu_detect_impl(srcs, n, conf_permil, iou_permil, max_dets,
+                                 out_buf, out_count);
+  tpu_detect_unlock();
+  return rc;
+}
+
+extern "C" int sentai_tpu_detect(int conf_permil, int iou_permil,
+                                 int max_dets,
+                                 int16_t* out_buf, int* out_count) {
+  if (!out_count) return -1;
+  *out_count = 0;
+  // External/REPL callers must not collide with PostTask/InferTask's shared
+  // NMS buffers (g_nms_cand / s_det_src_override) while the pipeline runs.
+  if (sentai_detection_is_running()) return -1;
+  if (!tpu_detect_lock()) return -11;
+  const int rc = tpu_detect_impl(nullptr, 0, conf_permil, iou_permil, max_dets,
+                                 out_buf, out_count);
+  tpu_detect_unlock();
   return rc;
 }
 
@@ -685,12 +729,21 @@ static int yolo_decode_heads(float conf_thr, int in_h, int in_w) {
   return num_cand;
 }
 
-extern "C" int sentai_tpu_detect(int conf_permil, int iou_permil,
-                                 int max_dets,
-                                 int16_t* out_buf, int* out_count) {
+static int tpu_detect_impl(const uint8_t* const* srcs, int n,
+                           int conf_permil, int iou_permil,
+                           int max_dets,
+                           int16_t* out_buf, int* out_count) {
   using namespace coralmicro;
   *out_count = 0;
   if (!g_tpu_ready || !g_interpreter) return -1;
+  for (int k = 0; k < 4; ++k) {
+    s_det_src_override[k] = (srcs && k < n) ? srcs[k] : nullptr;
+  }
+  struct OverrideClear {
+    ~OverrideClear() {
+      for (int k = 0; k < 4; ++k) s_det_src_override[k] = nullptr;
+    }
+  } clear_guard;
 
   auto* output = g_interpreter->output_tensor(0);
   if (!output) return -2;
