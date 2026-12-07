@@ -53,17 +53,13 @@ if (NOT DEFINED WIFI_PSK)
 endif()
 add_definitions(-DWIFI_PSK="${WIFI_PSK}")
 
-# sentai: apply local patches to the coralmicro-rt1176-sdk submodule
-# at configure time.  The patches live under patches/coralmicro-rt1176-sdk/
-# and are applied by scripts/apply_sdk_patches.sh (idempotent: reruns
-# are no-ops if a patch is already present).  This ensures the OV5640
-# VGA/30 pclkPeriod fix + EHCI queue-depth bump are present in any
-# build even after a `git submodule update` pulls upstream HEAD.
-# Set SENTAI_SKIP_SDK_PATCHES=ON to bypass (for CI that wants a
-# known-pristine SDK).
-# Skip in SIM builds — patches target the NXP RT1176 SDK which isn't
-# compiled at all on Linux.
-option(SENTAI_SKIP_SDK_PATCHES "Skip auto-applying patches in patches/coralmicro-rt1176-sdk/" OFF)
+# sentai: apply local patches to the MicroPython and FileX submodules
+# at configure time (patches/micropython/, patches/filex/), applied by
+# scripts/apply_sdk_patches.sh (idempotent).  The NXP SDK is vendored
+# with our changes as commits since 2026-12-07 (third_party/nxp/
+# rt1176-sdk/VENDOR.md) and is no longer patched here.
+# Set SENTAI_SKIP_SDK_PATCHES=ON to bypass.  Skipped in SIM builds.
+option(SENTAI_SKIP_SDK_PATCHES "Skip auto-applying patches in patches/micropython/ and patches/filex/" OFF)
 if(NOT SENTAI_SKIP_SDK_PATCHES AND NOT SENTAI_SIM)
     execute_process(
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/apply_sdk_patches.sh

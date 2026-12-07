@@ -125,25 +125,29 @@ venv-flash/bin/python scripts/flashtool.py -e sentai_runtime --ram
 
 `build.sh -a -s` wraps the Arduino sketch build via `arduino/package.py`; only needed when shipping the Arduino library archive, not for SentAI work.
 
-## SDK patches (load-bearing)
+## NXP SDK: vendored, our changes are commits (load-bearing)
 
-`third_party/nxp/rt1176-sdk` is upstream-clean + 7 patches applied **at CMake configure time** by `scripts/apply_sdk_patches.sh` (idempotent). Patches live under `patches/coralmicro-rt1176-sdk/`:
+`third_party/nxp/rt1176-sdk` is no longer a submodule (2026-12-07): it holds the used part of the upstream
+SDK (864 files) with our changes applied as ordinary commits, marked `sentai` in the code.  Provenance,
+the check of the import and the reasons / measurements of every change: `third_party/nxp/rt1176-sdk/VENDOR.md`;
+history: `git log -- third_party/nxp/rt1176-sdk`.  The changes that matter most:
 
-| Patch | Symptom if missing |
+| Change | Symptom if missing |
 |---|---|
-| `0001-ov5640-vga-30fps-pclkperiod.patch` | D-PHY loses sync after frame 1; CSI timeouts |
-| `0002-ehci-queue-depth-16.patch` | TPU USB transfer stalls under high pipeline load |
-| `0003-fsl-csi-coralmicro-irq-hooks.patch` | flow / pipeline can't tag per-buffer cam_id |
-| `0004-lwip-httpd-empty-body-post.patch` | `/api/write` HTTP returns 500 on empty body |
-| `0005-fsl-csi-empty-list-side-array-f15.patch` | CSI empty-buffer list lives inside the frame buffers → BusFault in the CSI ISR after a sensor restart / full queue (audit F15) |
-| `0006-ehci-transfer-error-hook.patch` | Edge TPU URB failures all read `kStatus_USB_TransferFailed`; without the hook the qTD error bits (XactErr vs Data Buffer Error vs Babble) are lost and `sentai.tpu.urb_sync_stats()['ehci']` stays zero (W24-T9 wedge forensics) |
-| `0007-ov5640-sxga-true-fps-rows.patch` | SXGA fps keys mean the measured frame rate: `camera.init(1, 15)` = 15.0 fps, `(1, 22)` = 22.6 fps (legacy 4 B/px row), `(1, 30)` = 30.0 fps (packed YUV420 only; legacy at 30 → -12). Without it the stock "SXGA 30"/"SXGA 15" rows deliver 22.6 / 11.2 fps and key 22 returns -10 (EXP-s260/s264) |
-| `0010-flexspi-nand-quad-read.patch` | Boot loader reads the application from the SPI NAND on one data line (3 MB/s): +300 ms per boot (OP-S10-W27-T3). Numbers 0008/0009 are not used |
-| `0011-ehci-connect-debounce-overridable.patch` | EHCI connect debounce fixed at 101 ms, paid twice per Edge TPU bring-up; SentAI sets 10 ms in `usb_host_config.h` (OP-S10-W27-T5) |
+| OV5640 VGA 30 fps pclkPeriod | D-PHY loses sync after frame 1; CSI timeouts |
+| EHCI queue depth 16 | TPU USB transfer stalls under high pipeline load |
+| fsl_csi user hooks + label queue (`CSI_TransferGetFullBufferCam`) | buffers lose their camera id (label travels with the buffer, EXP-s289) |
+| lwip httpd empty-body POST | `/api/write` HTTP returns 500 on empty body |
+| fsl_csi empty-buffer side array (audit F15) | BusFault in the CSI ISR after a sensor restart / full queue |
+| EHCI transfer-error hook | qTD error bits lost, `sentai.tpu.urb_sync_stats()['ehci']` stays zero |
+| OV5640 SXGA true-fps rows | SXGA fps keys do not give the measured frame rate (EXP-s260/s264) |
+| FlexSPI NAND quad read | +300 ms per boot |
+| EHCI connect debounce overridable | 101 ms debounce paid twice per Edge TPU bring-up |
+| SD polling busy bound, FlexSPI NAND busy timeout (audit C6) | unbounded waits |
 
-The same script also applies `patches/filex/` onto `third_party/eclipse-threadx/filex` (`0001-fault-tolerant-enable-trust-clean-fsinfo.patch` — without it every SD mount re-reads the whole FAT, +0.5 s, OP-S10-W27-T4) and `patches/micropython/` onto `third_party/micropython` (currently `0001-objint-longlong-from-str-len-honour-len.patch` — without it any int literal > 2^30 fails to parse when a longer token precedes it on the line). The ARM build compiles the embed copy under `examples/sentai_runtime/micropython_embed/py/`, which `/qstr-regen` regenerates from the patched submodule — keep both in sync.
+`scripts/apply_sdk_patches.sh` still applies `patches/filex/` onto `third_party/eclipse-threadx/filex` (`0001-fault-tolerant-enable-trust-clean-fsinfo.patch` — without it every SD mount re-reads the whole FAT, +0.5 s, OP-S10-W27-T4) and `patches/micropython/` onto `third_party/micropython` (currently `0001-objint-longlong-from-str-len-honour-len.patch` — without it any int literal > 2^30 fails to parse when a longer token precedes it on the line). The ARM build compiles the embed copy under `examples/sentai_runtime/micropython_embed/py/`, which `/qstr-regen` regenerates from the patched submodule — keep both in sync.
 
-`git status` ALWAYS shows the SDK and MicroPython submodules as dirty (` m third_party/nxp/rt1176-sdk`, ` m third_party/micropython`) — **this is intentional**, the dirty state means patches are live. After any `git submodule update --init --recursive`, re-run `bash scripts/apply_sdk_patches.sh` (or just re-run cmake configure). Bypass with `-DSENTAI_SKIP_SDK_PATCHES=ON` only for CI sanity checks.
+`git status` ALWAYS shows the MicroPython and FileX submodules as dirty (` m third_party/micropython`, ` m third_party/eclipse-threadx/filex`) — **this is intentional**, the dirty state means patches are live. After any `git submodule update --init --recursive`, re-run `bash scripts/apply_sdk_patches.sh` (or just re-run cmake configure). Bypass with `-DSENTAI_SKIP_SDK_PATCHES=ON` only for CI sanity checks.
 
 The other knob in the top-level `CMakeLists.txt` is `-DSENTAI_TPU_MULTI_EP=ON` to select the experimental multi-endpoint EdgeTPU firmware blob (default OFF = single-EP).
 
@@ -156,7 +160,7 @@ The other knob in the top-level `CMakeLists.txt` is `-DSENTAI_TPU_MULTI_EP=ON` t
 - `libs/tpu/` — EdgeTPU driver + DFU + libedgetpu blobs. Apex firmware is `apex_latest_single_ep_bin.c` / `apex_latest_multi_ep_bin.c`.
 - `libs/filex/`, `libs/levelx/` — Eclipse ThreadX FileX/LevelX (vendored 2026-04-27, replaces LittleFS on the user partition; system partition stays on LittleFS — see `agent/agent.md` §11 "Filesystem layout").
 - `third_party/micropython/` — vendored MicroPython, embedded via the embed port. Embed sources are regenerated under `examples/sentai_runtime/micropython_embed/` by the QSTR regen recipe.
-- `third_party/nxp/rt1176-sdk/` — vendor SDK; treat as read-only upstream + the 4 patches above.
+- `third_party/nxp/rt1176-sdk/` — vendored SDK (used part, our changes as commits marked `sentai`); see `VENDOR.md` there.
 
 ## Where experiments live (DO NOT use `/tmp`)
 

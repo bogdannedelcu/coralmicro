@@ -1,19 +1,27 @@
-# SentAI patches for `coralmicro-rt1176-sdk` submodule
+# Vendored: NXP MCUXpresso SDK for the RT1176 (used part only)
 
-These patches apply on top of the upstream
-`https://github.com/google-coral/coralmicro-rt1176-sdk` submodule pinned
-by `third_party/nxp/rt1176-sdk` in the parent `coralmicro` repo.  They
-are **small, reversible fixes** that we cannot commit upstream (NXP SDK
-is read-only for us) but are required for the SentAI runtime to hit the
-performance + reliability envelope documented in the paper.
+What is here: the files of the RT1176 SDK that the board build reads (compiler dependency files, every SDK
+file a CMake target names, licence files, files our changes touch): 864 of the 45 708 files of the
+upstream tree, same paths as upstream.  Everything else (other boards' examples, docs, unused middleware)
+was left out on purpose; take it from upstream if a new target needs it.
 
-Apply automatically at build-time via
-[`scripts/apply_sdk_patches.sh`](../../scripts/apply_sdk_patches.sh),
-which CMake invokes as part of the top-level project configure step.
-Running the script a second time is a no-op if the patches are already
-applied (checked via `git apply --check --reverse`).
+- Upstream: https://github.com/google-coral/coralmicro-rt1176-sdk commit 329f062f ("Remove extra errno
+  definition in lwip port").
+- Until 2026-12-07 this was a git submodule pointing at the fork bogdannedelcu/coralmicro-rt1176-sdk
+  (branch sentai-patches, commit c1e45c83) plus patches/coralmicro-rt1176-sdk/*.patch applied at CMake
+  configure time.  Both are now ordinary commits in this repo: `git log -- third_party/nxp/rt1176-sdk`
+  lists the upstream import first, then one commit per change.  Our changes are marked `sentai` in the code.
+- Check of the import: the firmware built from this tree produced the same object code as the submodule +
+  patches build (all objects identical without debug information, except the four that embed the build
+  number and date).
+- Licences: BSD-3-Clause (COPYING-BSD-3), NXP LA_OPT_NXP_Software_License.htm, third-party notices in
+  THIRD_PARTY_NOTICES.txt.
 
-## Patch index
+Rules: change these files like our own code (commit with a WBS subject, mark the change `sentai` with the
+reason), never reformat them, never add an upstream file without a reason in the commit.
+
+## Notes of the former patches (kept for the reasons and measurements)
+
 
 ### `0001-ov5640-vga-30fps-pclkperiod.patch`
 

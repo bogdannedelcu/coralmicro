@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # apply_sdk_patches.sh — apply the sentai patches sitting in
-#   patches/coralmicro-rt1176-sdk/   onto   third_party/nxp/rt1176-sdk/
+#   (the NXP SDK is vendored with our changes as commits since 2026-12-07,
+#    see third_party/nxp/rt1176-sdk/VENDOR.md; it is not patched here)
 #   patches/micropython/             onto   third_party/micropython/
 #   patches/filex/                   onto   third_party/eclipse-threadx/filex/
 #
@@ -26,7 +27,6 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # patch-dir-name : submodule-path  (relative to repo root)
 TARGETS=(
-    "coralmicro-rt1176-sdk:third_party/nxp/rt1176-sdk"
     "micropython:third_party/micropython"
     "filex:third_party/eclipse-threadx/filex"
 )

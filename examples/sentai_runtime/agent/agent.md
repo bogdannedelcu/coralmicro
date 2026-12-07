@@ -1979,7 +1979,9 @@ Apply when writing other tight integer-loop code on M7.
 
 ### CRITICAL: NXP SDK patches must be applied (auto via CMake)
 
-The submodule at `third_party/nxp/rt1176-sdk` is **upstream-clean +
+**Superseded 2026-12-07:** the SDK is vendored with these changes as
+commits; see `third_party/nxp/rt1176-sdk/VENDOR.md`.  Former text: the
+submodule at `third_party/nxp/rt1176-sdk` is **upstream-clean +
 4 SentAI patches applied at build time** by
 `scripts/apply_sdk_patches.sh` (invoked from the top-level
 `CMakeLists.txt` configure step).  Patches live in

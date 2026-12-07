@@ -10,7 +10,7 @@ Usage: scripts/check_sdk_patches.py [--quiet]"""
 import glob, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TARGETS = [("coralmicro-rt1176-sdk", "third_party/nxp/rt1176-sdk"), ("micropython", "third_party/micropython"),
+TARGETS = [("micropython", "third_party/micropython"),
            ("filex", "third_party/eclipse-threadx/filex")]
 quiet = "--quiet" in sys.argv
 

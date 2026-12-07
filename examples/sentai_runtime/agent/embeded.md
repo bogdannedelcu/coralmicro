@@ -459,9 +459,14 @@ authoritative agent doc (`agent/agent.md`) for the full chronology.
 - **MicroPython QSTR regen recipe**: see `agent/agent.md` §6 — must
   be re-run after any `MP_QSTR_*` / `MP_REGISTER_MODULE()` change in
   `modsentai.c` or the binding will silently miss the symbol.
-- **SDK / MicroPython patches**: 4 patches at `patches/coralmicro-rt1176-sdk/`
-  and 1 at `patches/micropython/` (long-int literal parsing, 2026-10-31),
-  applied idempotently at CMake configure (`scripts/apply_sdk_patches.sh`).
+- **NXP SDK is vendored (2026-12-07)**: `third_party/nxp/rt1176-sdk/` holds
+  the used part of the SDK; a change to it is an ordinary commit (WBS
+  subject, `sentai` marker with the reason in the code), recorded in
+  `VENDOR.md` there.  No SDK patch files any more.  `scripts/check_sdk_patches.py`
+  checks that the still-patched submodules equal base + patches.
+- **MicroPython / FileX patches**: 1 at `patches/micropython/` (long-int
+  literal parsing, 2026-10-31) and 1 at `patches/filex/`, applied
+  idempotently at CMake configure (`scripts/apply_sdk_patches.sh`).
   `git status` always shows both submodules dirty — that's the patch trail.
   The MicroPython fix must also be present in the tracked embed copy
   `examples/sentai_runtime/micropython_embed/py/` (regen copies it from
@@ -472,12 +477,10 @@ authoritative agent doc (`agent/agent.md`) for the full chronology.
   is set unless `LPCR.GPR_Z_DIS` is set; the SRTC keeps counting through
   the power-down and is the boot stopwatch.  `ENABLE_TEMP_SENSOR` must
   stay 1 or the wake ignores the alarm.
-- **W27 vendor changes are patches** like the rest: SDK `0010` (SPI NAND
-  quad read) and `0011` (EHCI connect debounce overridable) under
-  `patches/coralmicro-rt1176-sdk/`, FileX `0001` (clean-volume FSINFO)
-  under `patches/filex/`; `apply_sdk_patches.sh` applies all three
-  submodules at configure.  Patch numbers are not reused (0008/0009
-  stay empty).
+- **W27 vendor changes**: SDK SPI NAND quad read and EHCI connect debounce
+  are now commits in the vendored SDK (were patches 0010 / 0011); FileX
+  `0001` (clean-volume FSINFO) stays under `patches/filex/`.  Patch
+  numbers are not reused.
 - **Read this file and the repo `CLAUDE.md` before the first edit of
   a session.**  The W27 sprint did not, and section 2 / 7 / 10 violations
   reached the remote before they were found (agent.md §15, PWR-7).
