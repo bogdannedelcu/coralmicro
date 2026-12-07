@@ -1,7 +1,7 @@
 /*
  * FreeRTOSConfig.h for the SentAI x86/Linux SIM build.
  *
- * Counterpart to third_party/modified/FreeRTOS/FreeRTOSConfig.h (ARM build).
+ * Counterpart to libs/FreeRTOS/FreeRTOSConfig.h (ARM build).
  * Stripped of all Cortex-M-specific definitions (NVIC, SVC/PendSV/SysTick
  * handler aliases, configPRIO_BITS, configCPU_CLOCK_HZ tied to
  * SystemCoreClock, tickless idle, IPC dual-core hooks).

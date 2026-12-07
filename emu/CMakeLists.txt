@@ -38,8 +38,7 @@ function(configure_sentai_emu_target target)
 
   target_include_directories(${target} PRIVATE
       ${PROJECT_SOURCE_DIR}
-      ${PROJECT_SOURCE_DIR}/third_party/modified/FreeRTOS
-      ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/rtos/freertos/freertos_kernel/include
+      ${PROJECT_SOURCE_DIR}/libs/FreeRTOS
       ${PROJECT_SOURCE_DIR}/third_party/freertos_kernel/include
       ${PROJECT_SOURCE_DIR}/third_party/freertos_kernel/portable/GCC/ARM_CM4F
       ${PROJECT_SOURCE_DIR}/third_party/CMSIS/CMSIS/Core/Include

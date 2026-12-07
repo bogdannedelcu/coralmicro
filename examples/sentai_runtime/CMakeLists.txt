@@ -59,7 +59,7 @@ target_compile_options(libmicropython PRIVATE
 # FreeRTOS includes needed by micropython_task.c and modsentai_hal
 target_include_directories(libmicropython PRIVATE
     ${PROJECT_SOURCE_DIR}
-    ${PROJECT_SOURCE_DIR}/third_party/modified/FreeRTOS
+    ${PROJECT_SOURCE_DIR}/libs/FreeRTOS
     ${PROJECT_SOURCE_DIR}/third_party/freertos_kernel/include
     ${PROJECT_SOURCE_DIR}/third_party/freertos_kernel/portable/GCC/ARM_CM7/r0p1
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
