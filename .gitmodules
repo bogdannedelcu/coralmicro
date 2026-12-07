@@ -25,15 +25,9 @@
 [submodule "third_party/cyw-bt-patch"]
 	path = third_party/cyw-bt-patch
 	url = https://github.com/murata-wireless/cyw-bt-patch
-[submodule "third_party/ArduinoCore-API"]
-	path = third_party/ArduinoCore-API
-	url = https://github.com/arduino/ArduinoCore-API
 [submodule "third_party/mjson"]
 	path = third_party/mjson
 	url = https://github.com/cesanta/mjson
-[submodule "third_party/curl"]
-	path = third_party/curl
-	url = https://github.com/curl/curl
 [submodule "third_party/coremark"]
 	path = third_party/coremark
 	url = https://github.com/eembc/coremark
@@ -43,9 +37,6 @@
 [submodule "third_party/a71ch-crypto-support"]
 	path = third_party/a71ch-crypto-support
 	url = https://coral.googlesource.com/a71ch-crypto-support
-[submodule "third_party/littlefs-fuse"]
-	path = third_party/littlefs-fuse
-	url = https://github.com/google-coral/coralmicro-littlefs-fuse
 [submodule "third_party/st/lis2du12-pid"]
 	path = third_party/st/lis2du12-pid
 	url = https://github.com/STMicroelectronics/lis2du12-pid/

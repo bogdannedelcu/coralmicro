@@ -27,7 +27,6 @@ add_subdirectory(rpc)
 add_subdirectory(msc_ums)
 add_subdirectory(a71ch)
 add_subdirectory(base)
-#add_subdirectory(curl)  # not needed by sentai_runtime
 add_subdirectory(flatbuffers)
 add_subdirectory(gemmlowp)
 add_subdirectory(kissfft)
