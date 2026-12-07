@@ -80,13 +80,16 @@ static const slot_desc_t s_desc[SENTAI_PREP_SLOT_COUNT] = {
 // Per-slot mutable state.
 // =========================================================================
 typedef struct {
-    uint8_t  refcount;        // 0 = disabled, ≥1 = producer fires this slot
+    uint8_t  refcount;        // 0 = disabled, >=1 = producer fires this slot
     uint8_t  frame_div;       // 1 = every frame, N = every N-th frame
     uint8_t  frame_counter;   // counts up to frame_div-1, then triggers + resets
-    uint8_t  _pad;
-    uint32_t seq;             // monotonic; bumped by _commit()
-    int      cur_w;           // current produced dims (may be < max for scale)
-    int      cur_h;
+    uint8_t  pub_idx;         // 0 or 1: latest published ping-pong bank (seq & 1u)
+    uint8_t  wr_idx;          // 0 or 1: bank handed out by _begin_write()
+    uint8_t  _pad[3];
+    uint32_t seq;             // monotonic; bumped by _commit() after DMB
+    uint32_t wr_seq;          // seq + 1 set at _begin_write() before pixel writes
+    int      cur_w[2];        // produced dims per ping-pong bank
+    int      cur_h[2];
 } slot_state_t;
 
 static slot_state_t s_state[SENTAI_PREP_SLOT_COUNT];
@@ -94,19 +97,35 @@ static slot_state_t s_state[SENTAI_PREP_SLOT_COUNT];
 // =========================================================================
 // Slot buffers — separate static allocations so the linker can place
 // them all in .sdram_bss explicitly (no anonymous union sharing).
+// All active slots are ping-pong [2] and 64-byte aligned (multiple of
+// 32-byte Cortex-M7 D-cache line).  s_buf_tpu_rgb (900 KB) is unused on
+// ARM board (only SIM/EMU frame backend produces it) and gated out there.
 // =========================================================================
-static uint8_t s_buf_gray_native[GRAY_NATIVE_W * GRAY_NATIVE_H] SENTAI_PREP_BSS;
-static uint8_t s_buf_rgb_64     [RGB_64_W * RGB_64_H * 3]       SENTAI_PREP_BSS;
-static uint8_t s_buf_gray_64    [GRAY_64_W * GRAY_64_H]         SENTAI_PREP_BSS;
-static uint8_t s_buf_tpu_rgb    [TPU_RGB_W * TPU_RGB_H * 3]     SENTAI_PREP_BSS;
-static uint8_t s_buf_flow_gray  [FLOW_GRAY_W * FLOW_GRAY_H]      SENTAI_PREP_BSS;
+#if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU) || \
+    defined(SENTAI_SIM) || defined(SENTAI_EMU)
+  #define SENTAI_PREP_HAVE_TPU_RGB 1
+#else
+  #define SENTAI_PREP_HAVE_TPU_RGB 0
+#endif
 
-static uint8_t* const s_buf[SENTAI_PREP_SLOT_COUNT] = {
-    [SENTAI_PREP_SLOT_GRAY_NATIVE] = s_buf_gray_native,
-    [SENTAI_PREP_SLOT_RGB_64]      = s_buf_rgb_64,
-    [SENTAI_PREP_SLOT_GRAY_64]     = s_buf_gray_64,
-    [SENTAI_PREP_SLOT_TPU_RGB]     = s_buf_tpu_rgb,
-    [SENTAI_PREP_SLOT_FLOW_GRAY_80x60] = s_buf_flow_gray,
+static uint8_t s_buf_gray_native[2][GRAY_NATIVE_W * GRAY_NATIVE_H] SENTAI_PREP_BSS;
+static uint8_t s_buf_rgb_64     [2][RGB_64_W * RGB_64_H * 3]       SENTAI_PREP_BSS;
+static uint8_t s_buf_gray_64    [2][GRAY_64_W * GRAY_64_H]         SENTAI_PREP_BSS;
+#if SENTAI_PREP_HAVE_TPU_RGB
+static uint8_t s_buf_tpu_rgb    [TPU_RGB_W * TPU_RGB_H * 3]        SENTAI_PREP_BSS;
+#endif
+static uint8_t s_buf_flow_gray  [2][FLOW_GRAY_W * FLOW_GRAY_H]     SENTAI_PREP_BSS;
+
+static uint8_t* const s_buf[SENTAI_PREP_SLOT_COUNT][2] = {
+    [SENTAI_PREP_SLOT_GRAY_NATIVE]     = { s_buf_gray_native[0], s_buf_gray_native[1] },
+    [SENTAI_PREP_SLOT_RGB_64]          = { s_buf_rgb_64[0],      s_buf_rgb_64[1]      },
+    [SENTAI_PREP_SLOT_GRAY_64]         = { s_buf_gray_64[0],     s_buf_gray_64[1]     },
+#if SENTAI_PREP_HAVE_TPU_RGB
+    [SENTAI_PREP_SLOT_TPU_RGB]         = { s_buf_tpu_rgb,        s_buf_tpu_rgb        },
+#else
+    [SENTAI_PREP_SLOT_TPU_RGB]         = { nullptr,              nullptr              },
+#endif
+    [SENTAI_PREP_SLOT_FLOW_GRAY_80x60] = { s_buf_flow_gray[0],   s_buf_flow_gray[1]   },
 };
 
 // =========================================================================
@@ -175,6 +194,7 @@ extern "C" void sentai_prep_init(void) {
 
 extern "C" int sentai_prep_slot_enable(sentai_prep_slot_id_t id) {
     if (!slot_id_ok(id)) { SERR_LOG(SERR_PREP_BAD_SLOT, (uint32_t)id); return -1; }
+    if (!s_buf[id][0]) return -1;
     // uint8 saturates at 255; bound the refcount to detect rogue callers.
     if (s_state[id].refcount < 255) {
         s_state[id].refcount++;
@@ -202,25 +222,27 @@ extern "C" int sentai_prep_slot_get(sentai_prep_slot_id_t id,
                                      uint32_t* out_seq) {
     if (!slot_id_ok(id) || !out_buf || !out_w || !out_h) return -1;
     if (s_state[id].refcount == 0) return -1;
-    if (s_state[id].seq == 0)      return -1;   // never produced yet
-    *out_buf = s_buf[id];
-    *out_w   = s_state[id].cur_w;
-    *out_h   = s_state[id].cur_h;
-    if (out_seq) *out_seq = s_state[id].seq;
+    const uint32_t seq = __atomic_load_n(&s_state[id].seq, __ATOMIC_ACQUIRE);
+    if (seq == 0u) return -1;   // never produced yet
+    const uint8_t idx = (uint8_t)(seq & 1u);
+    uint8_t* buf = s_buf[id][idx];
+    if (!buf) return -1;
+    *out_buf = buf;
+    *out_w   = s_state[id].cur_w[idx];
+    *out_h   = s_state[id].cur_h[idx];
+    if (out_seq) *out_seq = seq;
     return 0;
 }
 
-// ---- Seqlock-style atomic read protocol (W11 audit C1+M1 fix) ----
+// ---- Ping-pong + seqlock atomic read protocol ----
 //
-// Detection of producer-during-consume interleave.  See header for
-// the contract.  s_producer_overruns is bumped by _end_read on miss
-// (the metric was previously dead code).
-//
-// SERR_PREP_TORN_READ is logged only on the FIRST torn read per slot
-// (s_torn_logged bit) — the per-frame counter is the right place for
-// recurrence; the SERR is just a forensics breadcrumb that the
-// hazard fired at all in this session.  (s_torn_logged declared
-// above near the module-wide counters.)
+// Active slots have two 64-byte-aligned banks [0] and [1].  Bank (seq & 1u)
+// holds the latest committed frame; _begin_write() hands out ((seq + 1u) & 1u)
+// and publishes wr_seq = seq + 1u + DMB before pixel writes begin.  A consumer
+// reading bank (ticket & 1u) sees zero tearing across a full producer frame
+// (wr_seq == ticket + 1 writes the OTHER bank); overrun occurs only if the
+// producer starts a second frame (wr_seq - ticket >= 2) while the consumer is
+// still reading the first bank.
 
 extern "C" int sentai_prep_slot_begin_read(sentai_prep_slot_id_t id,
                                             const uint8_t** out_buf,
@@ -228,11 +250,14 @@ extern "C" int sentai_prep_slot_begin_read(sentai_prep_slot_id_t id,
                                             uint32_t* out_ticket) {
     if (!slot_id_ok(id) || !out_buf || !out_w || !out_h || !out_ticket) return -1;
     if (s_state[id].refcount == 0) return -1;
-    const uint32_t seq = s_state[id].seq;
-    if (seq == 0) return -1;
-    *out_buf    = s_buf[id];
-    *out_w      = s_state[id].cur_w;
-    *out_h      = s_state[id].cur_h;
+    const uint32_t seq = __atomic_load_n(&s_state[id].seq, __ATOMIC_ACQUIRE);
+    if (seq == 0u) return -1;
+    const uint8_t idx = (uint8_t)(seq & 1u);
+    uint8_t* buf = s_buf[id][idx];
+    if (!buf) return -1;
+    *out_buf    = buf;
+    *out_w      = s_state[id].cur_w[idx];
+    *out_h      = s_state[id].cur_h[idx];
     *out_ticket = seq;
     // Ensure subsequent buffer reads happen-after this seq snapshot.
     SENTAI_PREP_DMB();
@@ -243,11 +268,11 @@ extern "C" int sentai_prep_slot_end_read(sentai_prep_slot_id_t id,
                                           uint32_t ticket) {
     if (!slot_id_ok(id)) return 0;
     SENTAI_PREP_DMB();
-    if (s_state[id].seq == ticket) return 1;   // no torn read
+    const uint32_t wr_seq = __atomic_load_n(&s_state[id].wr_seq, __ATOMIC_ACQUIRE);
+    const uint32_t max_delta = (s_buf[id][0] != s_buf[id][1]) ? 2u : 1u;
+    if ((wr_seq - ticket) < max_delta) return 1;   // bank untouched — no torn read
 
-    // Torn: producer fired during consume window.  Bump counter and
-    // SERR_LOG on first occurrence per slot per session.  Counter is
-    // single-writer per slot today (one consumer assumption) — safe.
+    // Torn: producer lapped into this bank during consume window.
     s_producer_overruns++;
     const uint8_t bit = (uint8_t)(1u << (int)id);
     if (!(s_torn_logged & bit)) {
@@ -274,19 +299,28 @@ extern "C" uint8_t* sentai_prep_slot_begin_write(sentai_prep_slot_id_t id,
                                                   int* out_w, int* out_h) {
     if (!slot_id_ok(id))          return nullptr;
     if (s_state[id].refcount == 0) return nullptr;
+    const uint32_t next_seq = s_state[id].seq + 1u;
+    const uint8_t wr = (uint8_t)(next_seq & 1u);
+    uint8_t* buf = s_buf[id][wr];
+    if (!buf) return nullptr;
+    s_state[id].wr_idx = wr;
+    __atomic_store_n(&s_state[id].wr_seq, next_seq, __ATOMIC_RELEASE);
+    SENTAI_PREP_DMB();
     if (out_w) *out_w = s_desc[id].max_w;
     if (out_h) *out_h = s_desc[id].max_h;
-    return s_buf[id];
+    return buf;
 }
 
 extern "C" void sentai_prep_slot_commit(sentai_prep_slot_id_t id) {
     if (!slot_id_ok(id)) return;
+    const uint8_t wr = s_state[id].wr_idx & 1u;
     // Record produced dims (today always max_w/h; a future producer
     // could shrink for an ROI write).
-    s_state[id].cur_w = s_desc[id].max_w;
-    s_state[id].cur_h = s_desc[id].max_h;
+    s_state[id].cur_w[wr] = s_desc[id].max_w;
+    s_state[id].cur_h[wr] = s_desc[id].max_h;
     SENTAI_PREP_DMB();
-    s_state[id].seq++;
+    __atomic_store_n(&s_state[id].pub_idx, wr, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_state[id].seq, s_state[id].seq + 1u, __ATOMIC_RELEASE);
     publish_slot_update(id);
 }
 
@@ -297,10 +331,12 @@ extern "C" void sentai_prep_slot_commit_dims(sentai_prep_slot_id_t id,
         SERR_LOG(SERR_PREP_BAD_SLOT, (uint32_t)id);
         return;
     }
-    s_state[id].cur_w = w;
-    s_state[id].cur_h = h;
+    const uint8_t wr = s_state[id].wr_idx & 1u;
+    s_state[id].cur_w[wr] = w;
+    s_state[id].cur_h[wr] = h;
     SENTAI_PREP_DMB();
-    s_state[id].seq++;
+    __atomic_store_n(&s_state[id].pub_idx, wr, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_state[id].seq, s_state[id].seq + 1u, __ATOMIC_RELEASE);
     publish_slot_update(id);
 }
 

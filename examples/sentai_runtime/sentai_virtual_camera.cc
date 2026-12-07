@@ -61,7 +61,6 @@ static uint32_t s_seq = 0;
 static char s_path[kMaxPath] = {0};
 static FrameSlot s_slots[SENTAI_VIRTUAL_CAMERA_FRAME_SLOTS];
 static int s_next_slot = 0;
-static int s_last_grabbed_cam_id = SENTAI_VIRTUAL_CAMERA_ID;
 static int s_current_cam_id = SENTAI_VIRTUAL_CAMERA_ID;
 
 static StaticTask_t s_play_tcb;
@@ -427,9 +426,12 @@ extern "C" const char* sentai_virtual_camera_path(void) {
   return s_path;
 }
 
-extern "C" int sentai_virtual_camera_grab_xrgb(uint8_t** out_raw) {
+extern "C" int sentai_virtual_camera_grab_xrgb_cam(uint8_t** out_raw,
+                                                   int* out_cam_id) {
+  if (out_cam_id) *out_cam_id = SENTAI_VIRTUAL_CAMERA_ID;
   if (!out_raw || !s_active || s_w <= 0 || s_h <= 0) return -1;
   int best = -1;
+  int best_cam = SENTAI_VIRTUAL_CAMERA_ID;
   uint32_t best_seq = 0;
   taskENTER_CRITICAL();
   for (int i = 0; i < SENTAI_VIRTUAL_CAMERA_FRAME_SLOTS; ++i) {
@@ -446,12 +448,17 @@ extern "C" int sentai_virtual_camera_grab_xrgb(uint8_t** out_raw) {
       }
     }
     s_slots[best].held = 1;
-    s_last_grabbed_cam_id = s_slots[best].cam_id;
+    best_cam = s_slots[best].cam_id;
   }
   taskEXIT_CRITICAL();
   if (best < 0) return -2;
   *out_raw = s_frame_xrgb[best];
+  if (out_cam_id) *out_cam_id = best_cam;
   return SENTAI_VIRTUAL_CAMERA_FRAME_IDX + best;
+}
+
+extern "C" int sentai_virtual_camera_grab_xrgb(uint8_t** out_raw) {
+  return sentai_virtual_camera_grab_xrgb_cam(out_raw, nullptr);
 }
 
 extern "C" void sentai_virtual_camera_return_raw(int idx) {
@@ -465,10 +472,6 @@ extern "C" void sentai_virtual_camera_return_raw(int idx) {
 
 extern "C" int sentai_virtual_camera_is_frame_idx(int idx) {
   return slot_from_frame_idx(idx) >= 0 ? 1 : 0;
-}
-
-extern "C" int sentai_virtual_camera_grabbed_id(void) {
-  return s_last_grabbed_cam_id;
 }
 
 extern "C" int sentai_virtual_camera_current_id(void) {

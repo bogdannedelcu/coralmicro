@@ -122,7 +122,7 @@ static inline int flow_cam_packed(void) { return g_sentai_cam_packed420; }
 #endif
 
 extern "C" {
-    int      sentai_cam_grab_latest(uint8_t** raw);
+    int      sentai_cam_grab_latest_cam(uint8_t** raw, int* cam);
     void     sentai_cam_return_raw(int idx);
     uint32_t sentai_cam_get_frame_seq(void);
     uint32_t sentai_cam_get_sensor_frames(void);
@@ -143,11 +143,12 @@ extern "C" {
 // Static buffers -- everything in SDRAM (.sdram_bss zeroed at boot).
 // =====================================================================
 
-// PXP output scratch (80x60 packed RGB888 = 14400 bytes).  PXP is an
-// SDRAM master; pxp_scale_xrgb_to_rgb does its own cache invalidate
-// around the DMA, so this is safe to share with CPU reads afterwards.
-static uint8_t s_pxp_scratch[FLOW_GRAY_W * FLOW_GRAY_H * 3]
+// PXP output scratch (ping-pong [2] x 80x60 packed RGB888 = 2 x 14400 bytes).
+// PXP is an SDRAM master; pxp_scale_xrgb_to_rgb does its own cache invalidate
+// around the DMA, and 32-byte alignment avoids sharing boundary cache lines.
+static uint8_t s_pxp_scratch[2][FLOW_GRAY_W * FLOW_GRAY_H * 3]
     __attribute__((aligned(32), section(".sdram_bss")));
+static uint32_t s_pxp_scratch_idx = 0;
 
 // M7-local ping-pong gray buffers: the phase-corr FFT reads these every
 // frame.  Placed in DTCM (default .bss, NOT SDRAM/SEMC): CPU-only (no DMA, no
@@ -460,14 +461,16 @@ extern "C" void sentai_flow_publish_frame(const uint8_t* raw,
                                           int raw_w, int raw_h,
                                           int cam_id) {
     if (!__atomic_load_n(&s_compute_enabled, __ATOMIC_ACQUIRE)) return;
+    if (sentai_detection_is_running()) return;  // PrepTask owns DEMO_PXP
     if (raw_w < FLOW_GRAY_W || raw_h < FLOW_GRAY_H) return;
 
     volatile flow_shared_t* sh = &FLOW_SHARED();
     dwt_enable_once();
     const uint32_t t0 = dwt_now();
 
+    uint8_t* pxp_buf = s_pxp_scratch[s_pxp_scratch_idx++ & 1u];
     int rc = sentai_pxp_scale(raw, raw_w, raw_h,
-                              s_pxp_scratch, FLOW_GRAY_W, FLOW_GRAY_H);
+                              pxp_buf, FLOW_GRAY_W, FLOW_GRAY_H);
     if (rc != 0) return;
     const uint32_t t_after_pxp = dwt_now();
     s_t_pxp_cyc = t_after_pxp - t0;
@@ -475,7 +478,7 @@ extern "C" void sentai_flow_publish_frame(const uint8_t* raw,
     const int curr_slot = s_prev_slot ^ 1;
     uint8_t* dst_local = s_gray[curr_slot];
     volatile uint8_t* dst_shared = sh->gray;
-    const uint8_t* src = s_pxp_scratch;
+    const uint8_t* src = pxp_buf;
     if (sentai_camera_get_yuv_mode()) {
         // XYUV8888 -> RGB888P preserves [0=V, 1=U, 2=Y]: pure luma Y directly (zero RGB conversion!)
         for (int i = 0; i < FLOW_GRAY_PIXELS; ++i) {
@@ -565,7 +568,7 @@ static void flow_publish_gray80x60(const uint8_t* gray80x60, int cam_id) {
     // does not compute, so the local (cached) copy is only needed for the
     // M7 compute path.
     memcpy((void*)sh->gray, gray80x60, FLOW_GRAY_PIXELS);
-    if (!g_sentai_flow_m4_mode) {
+    if (!g_sentai_flow_m4_mode && dst_local != gray80x60) {
         memcpy(dst_local, gray80x60, FLOW_GRAY_PIXELS);
     }
     const uint32_t t_after_rgb2y = dwt_now();
@@ -941,19 +944,31 @@ static void publisher_task_fn(void* /*arg*/) {
             }
             s_pub_grab_fail_streak = 0;
             if (ticket != s_sim_last_prep_seq) {
-                flow_publish_gray80x60(gray, s_cam_id);
-                s_sim_last_prep_seq = ticket;
-                s_pub_frames++;
+                uint8_t* staged = s_gray[s_prev_slot ^ 1];
+                memcpy(staged, gray, FLOW_GRAY_PIXELS);
+                if (sentai_prep_slot_end_read(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
+                                              ticket)) {
+                    flow_publish_gray80x60(staged, s_cam_id);
+                    s_sim_last_prep_seq = ticket;
+                    s_pub_frames++;
+                }
+            } else {
+                (void)sentai_prep_slot_end_read(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
+                                                ticket);
             }
-            (void)sentai_prep_slot_end_read(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
-                                            ticket);
             s_t_loop_cyc = dwt_now() - loop_t0;
         } else
 #endif
         {
+            if (sentai_detection_is_running()) {
+                // PrepTask owns DEMO_PXP; skip standalone grab/PXP while active.
+                vTaskDelay(pdMS_TO_TICKS(10));
+                continue;
+            }
             uint8_t* raw = nullptr;
+            int cam_id = s_cam_id;
             const uint32_t grab_t0 = dwt_now();
-            int idx = sentai_cam_grab_latest(&raw);
+            int idx = sentai_cam_grab_latest_cam(&raw, &cam_id);
             s_t_grab_cyc = dwt_now() - grab_t0;
             if (idx < 0 || !raw) {
                 s_pub_grab_fail_total++;
@@ -968,7 +983,8 @@ static void publisher_task_fn(void* /*arg*/) {
 
             // Runtime source geometry (W24-T20): at SXGA the VGA constants
             // scaled a wrong-pitch window -> dx/dy noise with normal confidence.
-            sentai_flow_publish_frame(raw, flow_cam_src_w(), flow_cam_src_h(), s_cam_id);
+            sentai_flow_publish_frame(raw, flow_cam_src_w(), flow_cam_src_h(),
+                                      (cam_id >= 0) ? cam_id : s_cam_id);
             s_pub_frames++;
             s_t_loop_cyc = dwt_now() - loop_t0;
             sentai_cam_return_raw(idx);
@@ -1027,12 +1043,18 @@ extern "C" void sentai_flow_poll_once(void) {
         return;
     }
     if (ticket != s_sim_last_prep_seq) {
-        flow_publish_gray80x60(gray, s_cam_id);
-        s_sim_last_prep_seq = ticket;
-        s_pub_frames++;
+        uint8_t* staged = s_gray[s_prev_slot ^ 1];
+        memcpy(staged, gray, FLOW_GRAY_PIXELS);
+        if (sentai_prep_slot_end_read(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
+                                      ticket)) {
+            flow_publish_gray80x60(staged, s_cam_id);
+            s_sim_last_prep_seq = ticket;
+            s_pub_frames++;
+        }
+    } else {
+        (void)sentai_prep_slot_end_read(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
+                                        ticket);
     }
-    (void)sentai_prep_slot_end_read(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
-                                    ticket);
 #endif
 }
 

@@ -1012,7 +1012,8 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_cam_switch_drain_obj,
 // But consumer code (sentai.aruco mission scripts) shouldn't break
 // when pipeline isn't running — that's why fallback exists.
 // ───────────────────────────────────────────────────────────────────
-extern int sentai_cam_grab_latest(uint8_t** raw);
+extern int sentai_cam_grab_latest_cam(uint8_t** raw, int* cam);
+extern int sentai_detection_is_running(void);
 extern int sentai_cam_get_width(void);
 extern int sentai_cam_get_height(void);
 extern int sentai_camera_backend_publish_prep_once(void);
@@ -1085,10 +1086,11 @@ static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_cam_prep_stats_obj,
 #define SENTAI_ARUCO_GRAY_W 320
 #define SENTAI_ARUCO_GRAY_H 240
 
-// Scratch only used by the FALLBACK on-demand path.  When the slot
-// path is active, this buffer is dormant.
-static uint8_t s_aruco_gray_buf[SENTAI_ARUCO_GRAY_W * SENTAI_ARUCO_GRAY_H]
+// Ping-pong [2] scratch used only by the FALLBACK on-demand path.  When the
+// slot path is active, these buffers are dormant.  64-byte aligned for PXP DMA.
+static uint8_t s_aruco_gray_buf[2][SENTAI_ARUCO_GRAY_W * SENTAI_ARUCO_GRAY_H]
     __attribute__((section(".sdram_bss"), aligned(64)));
+static uint32_t s_aruco_gray_idx = 0;
 
 int sentai_camera_grab_gray_zerocopy(const uint8_t** out_buf,
                                       int* out_w, int* out_h,
@@ -1112,14 +1114,14 @@ int sentai_camera_grab_gray_zerocopy(const uint8_t** out_buf,
         }
     }
 
-    // Fallback: pipeline not running OR slot not enabled.  On-demand
-    // PXP into local scratch.  Cold-path for diag scripts running
-    // outside of any pipeline session.
+    // Fallback: pipeline not running OR slot not enabled.  Refuse if the
+    // detection pipeline owns DEMO_PXP so fallback never races PrepTask.
+    if (sentai_detection_is_running()) return -10;
     // W24-T20: packed YUV420 frames are not XRGB; the PXP Y8 pass would
     // return a garbage grey image with rc 0.  Refuse (aruco/whycon report -1).
     if (sentai_cam_get_packed420()) return -1;
     uint8_t* xrgb = NULL;
-    int idx = sentai_cam_grab_latest(&xrgb);
+    int idx = sentai_cam_grab_latest_cam(&xrgb, NULL);
     if (idx < 0 || !xrgb) return -1;
     const int W = sentai_cam_get_width();     // SOURCE geometry (runtime)
     const int H = sentai_cam_get_height();
@@ -1127,15 +1129,16 @@ int sentai_camera_grab_gray_zerocopy(const uint8_t** out_buf,
         sentai_cam_return_raw(idx);
         return -1;
     }
+    uint8_t* dst = s_aruco_gray_buf[s_aruco_gray_idx++ & 1u];
     if (sentai_pxp_xrgb_to_y8(xrgb, W, H,
-                                s_aruco_gray_buf,
+                                dst,
                                 SENTAI_ARUCO_GRAY_W,
                                 SENTAI_ARUCO_GRAY_H) != 0) {
         sentai_cam_return_raw(idx);
         return -1;
     }
     sentai_cam_return_raw(idx);
-    *out_buf = s_aruco_gray_buf;
+    *out_buf = dst;
     *out_w   = SENTAI_ARUCO_GRAY_W;
     *out_h   = SENTAI_ARUCO_GRAY_H;
     *out_seq = sentai_cam_get_frame_seq();

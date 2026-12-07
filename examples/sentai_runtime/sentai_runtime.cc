@@ -2809,7 +2809,7 @@ extern "C" int sentai_tpu_draw(const char* path,
 // Forward declarations (defined later in this file).
 static int pxp_scale_xrgb_to_rgb(const uint8_t* src, int src_w, int src_h,
                                   uint8_t* dst, int dst_w, int dst_h);
-static int sentai_cam_get_raw_with_recovery(uint8_t** raw_out);
+static int sentai_cam_get_raw_with_recovery(uint8_t** raw_out, int* cam_out);
 
 extern "C" int sentai_pxp_xrgb_to_y8(const uint8_t* src, int src_w, int src_h,
                                       uint8_t* dst, int dst_w, int dst_h);
@@ -2875,22 +2875,13 @@ extern "C" int sentai_get_tensor_info(int* w, int* h, int* ch,
 extern "C" int sentai_cam_is_initialized(void);
 
 extern "C" int sentai_cam_grab_latest(uint8_t** raw) {
-  return sentai_cam_get_raw_with_recovery(raw);
+  return sentai_cam_get_raw_with_recovery(raw, nullptr);
 }
 
-// Grab and the label of THAT buffer (EXP-s289).  The label comes from the per-buffer array written by the camera
-// task when it dequeued this buffer with its queued label (SDK patch 0014); the buffer stays held by the caller,
-// so the entry cannot change under it.  g_cam_grabbed_id is a single global shared by every caller of
-// sentai_cam_grab_latest() and must not be used for the label of a frame.  *cam = -1 when unknown.
-extern "C" { extern volatile uint8_t g_cam_buf_id_task[]; }   // libs/camera/camera_support.c
-extern volatile int g_cam_grabbed_id;
+// Grab and return the label of THAT buffer atomically via cam out-param (EXP-s289).
+// No shared global scalar; *cam = -1 when unknown.
 extern "C" int sentai_cam_grab_latest_cam(uint8_t** raw, int* cam) {
-  const int idx = sentai_cam_get_raw_with_recovery(raw);
-  if (cam) {
-    if (idx >= 0 && idx < (int)DEMO_CAMERA_BUFFER_COUNT) *cam = (int)g_cam_buf_id_task[idx];
-    else *cam = (idx >= 0) ? g_cam_grabbed_id : -1;   // virtual camera (SIM / EMU): one caller
-  }
-  return idx;
+  return sentai_cam_get_raw_with_recovery(raw, cam);
 }
 
 // Peek the first `len` bytes of the most-recent camera framebuffer.
@@ -2901,7 +2892,7 @@ extern "C" int sentai_cam_grab_latest_cam(uint8_t** raw, int* cam) {
 extern "C" int sentai_cam_peek_first_row(uint8_t* dst, int len) {
   if (!dst || len <= 0) return -1;
   uint8_t* raw = nullptr;
-  int idx = sentai_cam_get_raw_with_recovery(&raw);
+  int idx = sentai_cam_get_raw_with_recovery(&raw, nullptr);
   if (idx < 0 || !raw) return -2;
   // Buffer is XRGB8888 row layout: pitch =
   // (DEMO_CAMERA_WIDTH + LINE_PADDING) * DEMO_CAMERA_BUFFER_BPP.
@@ -2930,7 +2921,7 @@ extern "C" int sentai_cam_save_raw(const char* path, uint32_t offset, uint32_t n
   if (offset >= cap) return -3;
   if (offset + nbytes > cap) nbytes = cap - offset;
   uint8_t* raw = nullptr;
-  int idx = sentai_cam_get_raw_with_recovery(&raw);
+  int idx = sentai_cam_get_raw_with_recovery(&raw, nullptr);
   if (idx < 0 || !raw) return -2;
   int ok = FxUserWriteFile(path, raw + offset, (size_t)nbytes);
   if (sentai_virtual_camera_is_frame_idx(idx)) {
@@ -2955,11 +2946,11 @@ extern "C" int sentai_cam_save_raw(const char* path, uint32_t offset, uint32_t n
 //
 // dst5: 5 bytes (caller-allocated) for the B-channel samples.
 // Returns: cam_tag (0/1/-1 unknown) on success, negative on error.
-extern volatile int g_cam_grabbed_id;
 extern "C" int sentai_cam_peek5_b40(uint8_t* dst5) {
   if (!dst5) return -1;
   uint8_t* raw = nullptr;
-  int idx = sentai_cam_get_raw_with_recovery(&raw);
+  int tag = -1;
+  int idx = sentai_cam_get_raw_with_recovery(&raw, &tag);
   if (idx < 0 || !raw) return -2;
   // Runtime geometry (W24-T20): rows spread over the live frame height and the
   // live row pitch (packed YUV420: byte 160 of the row is the C byte of pixel
@@ -2970,7 +2961,6 @@ extern "C" int sentai_cam_peek5_b40(uint8_t* dst5) {
   for (int i = 0; i < 5; ++i) {
     dst5[i] = raw[(size_t)kRows[i] * pitch + (size_t)40 * 4];
   }
-  int tag = g_cam_grabbed_id;
   if (sentai_virtual_camera_is_frame_idx(idx)) {
     sentai_virtual_camera_return_raw(idx);
     return tag;
@@ -3008,7 +2998,8 @@ extern "C" int sentai_cam_peek5_tags(uint8_t* dst5, int32_t* out4) {
   extern volatile uint8_t g_cam_buf_id_csi[];
   if (!dst5 || !out4) return -1;
   uint8_t* raw = nullptr;
-  int idx = sentai_cam_get_raw_with_recovery(&raw);
+  int tag = -1;
+  int idx = sentai_cam_get_raw_with_recovery(&raw, &tag);
   if (idx < 0 || !raw) return -2;
   const size_t pitch = cam_src_pitch();   // runtime geometry (W24-T20), see peek5_b40
   const int fh = cam_src_h();
@@ -3017,7 +3008,7 @@ extern "C" int sentai_cam_peek5_tags(uint8_t* dst5, int32_t* out4) {
     dst5[i] = raw[(size_t)kRows[i] * pitch + (size_t)40 * 4];
   }
   out4[0] = idx;
-  out4[1] = g_cam_grabbed_id;                 // task array (current behaviour)
+  out4[1] = tag;                               // per-buffer task tag (returned atomically)
   out4[2] = (idx < (int)DEMO_CAMERA_BUFFER_COUNT)
                 ? (int32_t)g_cam_buf_id[idx] : -1;
   out4[3] = (idx < (int)DEMO_CAMERA_BUFFER_COUNT)
@@ -3053,13 +3044,14 @@ extern "C" int sentai_cam_peek_col_byte(int x, int byte, uint8_t* dst, int rows,
   const int fw = cam_src_w(), fh = cam_src_h();
   if (!dst || !out3 || x < 0 || x >= fw || rows <= 0 || rows > fh) return -1;
   uint8_t* raw = nullptr;
-  int idx = sentai_cam_get_raw_with_recovery(&raw);
+  int tag = -1;
+  int idx = sentai_cam_get_raw_with_recovery(&raw, &tag);
   if (idx < 0 || !raw) return -2;
   const size_t pitch = cam_src_pitch();
   const uint8_t* p = raw + (size_t)x * DEMO_CAMERA_BUFFER_BPP + (size_t)byte;
   for (int r = 0; r < rows; ++r) dst[r] = p[(size_t)r * pitch];
   out3[0] = idx;
-  out3[1] = g_cam_grabbed_id;
+  out3[1] = tag;
   out3[2] = (idx < (int)DEMO_CAMERA_BUFFER_COUNT) ? (int32_t)g_cam_buf_id[idx] : -1;
   // out3[3] = FB-done time of this buffer (GPT1 us), out3[4] = now (us):
   // age = now - ts tells a stale queued frame from a fresh one.
@@ -3127,15 +3119,15 @@ extern "C" int sentai_cam_current_id(void) {
 extern volatile int g_cam_last_completed_id;
 extern "C" int sentai_cam_last_capture_id(void) { return g_cam_last_completed_id; }
 
-/* Tag of the most recently GRABBED buffer — set by
- * sentai_cam_get_raw_with_recovery from the per-buffer tag array
- * g_cam_buf_id[idx].  This is the SOURCE camera that actually wrote
- * the buffer, regardless of MUX state at grab time. */
-extern volatile int g_cam_grabbed_id;
+/* REPL-only last-grabbed camera tag: updated exclusively by the 4
+ * REPL-serialized capture functions (capture_rgb, capture_jpeg_yuv,
+ * capture_jpeg, to_tensor_ex — all guarded by !sentai_detection_is_running()).
+ * Never written by PrepTask, FlowTask, or any multi-task grabber. */
+static int s_repl_last_grab_cam_id = -1;
 extern volatile uint8_t g_cam_buf_id[];
 extern volatile uint8_t g_cam_buf_id_task[];  // build #886 attempt
 extern volatile uint8_t g_cam_buf_id_csi[];   // build #893 NXP-driver-hook (authoritative)
-extern "C" int sentai_cam_grabbed_id(void) { return g_cam_grabbed_id; }
+extern "C" int sentai_cam_grabbed_id(void) { return s_repl_last_grab_cam_id; }
 // g_camera_frame_seq snapshot at MUX switch time.  Now written by the CSI
 // ISR in libs/camera/camera_support.c immediately after the atomic GPIO
 // flip that selects the new sensor.  Because the ISR fires when a DMA
@@ -3298,6 +3290,38 @@ extern "C" volatile uint32_t g_sentai_pxp_deadline_ms = 50;
 // created, the old bounded poll is used.
 static StaticSemaphore_t s_pxp_done_storage;
 static SemaphoreHandle_t s_pxp_done = nullptr;
+// Cold-path PXP mutex: serialises REPL/HTTP/AIfES callers of DEMO_PXP and
+// shared cold-path scratch buffers (s_jpeg_rgb_buf, s_jpeg_*) when the
+// detection pipeline is idle.
+static StaticSemaphore_t s_cold_pxp_mutex_buf;
+static SemaphoreHandle_t s_cold_pxp_mutex = nullptr;
+
+static bool cold_pxp_try_lock(void) {
+  if (xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return true;
+  if (!s_cold_pxp_mutex) {
+    vTaskSuspendAll();
+    if (!s_cold_pxp_mutex) {
+      s_cold_pxp_mutex = xSemaphoreCreateMutexStatic(&s_cold_pxp_mutex_buf);
+    }
+    xTaskResumeAll();
+  }
+  if (!s_cold_pxp_mutex) return false;
+  return xSemaphoreTake(s_cold_pxp_mutex, pdMS_TO_TICKS(500)) == pdTRUE;
+}
+
+static void cold_pxp_unlock(void) {
+  if (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING && s_cold_pxp_mutex) {
+    xSemaphoreGive(s_cold_pxp_mutex);
+  }
+}
+
+struct ColdPxpGuard {
+  bool locked;
+  ColdPxpGuard() : locked(cold_pxp_try_lock()) {}
+  ~ColdPxpGuard() {
+    if (locked) cold_pxp_unlock();
+  }
+};
 extern "C" volatile uint32_t g_sentai_pxp_irq_waits = 0;   // conversions completed through the interrupt
 extern "C" volatile uint32_t g_sentai_pxp_poll_waits = 0;  // conversions that used the poll fallback
 
@@ -3976,19 +4000,22 @@ extern "C" int sentai_cam_get_packed420(void) { return g_sentai_cam_packed420; }
 // the host can reconstruct grayscale/chroma images and confirm the extraction
 // is clean.  Test buffers live in SDRAM (OCRAM is full); the production
 // placement is Phase 4.  Returns 0 ok, <0 on grab/PXP/write failure.
-extern "C" int sentai_cam_grab_latest(uint8_t** raw);
 extern "C" int sentai_fs_write(const char* path, const uint8_t* data, int size);
 extern "C" int sentai_pxp_xyuv_to_yuv420(const uint8_t* src, int src_w, int src_h,
                                          uint8_t* y_dst, uint8_t* uv_dst);
 extern "C" int sentai_yuv420_extract_test(const char* y_path, const char* uv_path) {
   static uint8_t s_y[640 * 480]      __attribute__((section(".sdram_bss"), aligned(32)));
   static uint8_t s_uv[320 * 240 * 2] __attribute__((section(".sdram_bss"), aligned(32)));
+  if (sentai_detection_is_running()) return -10;  // pipeline owns PXP
   // The plane buffers are VGA-sized and the PXP pass needs XYUV rows: refuse
   // any other source geometry instead of dumping interleaved half rows (W24-T20).
   if (cam_src_w() != 640 || cam_src_h() != 480) return -5;
   if (cam_src_packed()) return -7;
+  ColdPxpGuard pxp_guard;
+  if (!pxp_guard.locked) return -11;
+  if (sentai_detection_is_running()) return -10;
   uint8_t* raw = 0;
-  int idx = sentai_cam_grab_latest(&raw);
+  int idx = sentai_cam_get_raw_with_recovery(&raw, nullptr);
   if (idx < 0 || !raw) return -1;
   int rc = sentai_pxp_xyuv_to_yuv420(raw, 640, 480, s_y, s_uv);
   sentai_cam_return_raw(idx);
@@ -4936,11 +4963,11 @@ extern "C" int sentai_cam_rails_set(int on) {
 // HandleFrameRequest polls GetFullBuffer up to 40×100ms = 4 seconds.
 // So each call either succeeds quickly (~1ms) or blocks up to 4s.
 // We try ONCE per attempt, then do recovery if it fails.
-static int sentai_cam_get_raw_with_recovery(uint8_t** raw_out) {
+static int sentai_cam_get_raw_with_recovery(uint8_t** raw_out, int* cam_out) {
+  if (cam_out) *cam_out = -1;
   if (sentai_virtual_camera_active()) {
-    int idx = sentai_virtual_camera_grab_xrgb(raw_out);
+    int idx = sentai_virtual_camera_grab_xrgb_cam(raw_out, cam_out);
     if (idx >= 0) {
-      g_cam_grabbed_id = sentai_virtual_camera_grabbed_id();
       return idx;
     }
   }
@@ -5026,7 +5053,7 @@ static int sentai_cam_get_raw_with_recovery(uint8_t** raw_out) {
           cam->ReturnRawFrame(idx);
           // Fall through to recovery loop below.
         } else {
-          g_cam_grabbed_id = (int)g_cam_buf_id_task[idx];
+          if (cam_out) *cam_out = (int)g_cam_buf_id_task[idx];
           *raw_out = frame;
           return idx;
         }
@@ -5109,7 +5136,7 @@ static int sentai_cam_get_raw_with_recovery(uint8_t** raw_out) {
           }
         }
       }
-      g_cam_grabbed_id = (int)g_cam_buf_id_task[kept_idx];  // build #911 baseline
+      if (cam_out) *cam_out = (int)g_cam_buf_id_task[kept_idx];  // build #911 baseline
       *raw_out = kept_frame;
       return kept_idx;
     }
@@ -5131,7 +5158,7 @@ static int sentai_cam_get_raw_with_recovery(uint8_t** raw_out) {
         cam->ReturnRawFrame(idx);
         continue;
       }
-      g_cam_grabbed_id = (int)g_cam_buf_id_task[idx];  // build #911 baseline
+      if (cam_out) *cam_out = (int)g_cam_buf_id_task[idx];  // build #911 baseline
       *raw_out = frame;
       return idx;
     }
@@ -5165,11 +5192,16 @@ extern "C" int sentai_cam_capture_rgb(uint8_t* buf, int width, int height) {
   if (cam_src_packed()) return -7;   // frame is not XRGB (W24-T20)
   const int src_w = cam_src_w(), src_h = cam_src_h();   // runtime geometry
   if (width > src_w || height > src_h) return -5;
+  ColdPxpGuard pxp_guard;
+  if (!pxp_guard.locked) return -11;
+  if (sentai_detection_is_running()) return -10;
   uint8_t* raw = nullptr;
+  int cam_id = -1;
   TickType_t t0 = xTaskGetTickCount();
-  int idx = sentai_cam_get_raw_with_recovery(&raw);
+  int idx = sentai_cam_get_raw_with_recovery(&raw, &cam_id);
   TickType_t t1 = xTaskGetTickCount();
   if (idx < 0 || !raw) return -2;
+  s_repl_last_grab_cam_id = cam_id;
 
   int rc = pxp_scale_xrgb_to_rgb(raw, src_w, src_h,
                                   buf, width, height);
@@ -5180,9 +5212,10 @@ extern "C" int sentai_cam_capture_rgb(uint8_t* buf, int width, int height) {
   return rc;
 }
 
-// Persistent RGB buffer in SDRAM — avoids allocating 2.7MB on every call
+// Persistent RGB buffer in SDRAM — avoids allocating 2.7MB on every call.
+// 32-byte aligned for Cortex-M7 PXP DMA cache-line safety.
 static uint8_t s_jpeg_rgb_buf[DEMO_CAMERA_WIDTH * DEMO_CAMERA_HEIGHT * 3]
-    __attribute__((section(".sdram_noinit")));   // EXP-s279: pixel scratch, not zeroed at boot
+    __attribute__((section(".sdram_noinit"), aligned(32)));   // EXP-s279: pixel scratch, not zeroed at boot
 
 // ---- EXP-s256: YUV 4:2:0 path -------------------------------------------
 // The RT1176 PXP has no CSC2 (FSL_FEATURE_PXP_HAS_NO_CSC2), so RGB -> YCbCr
@@ -5231,11 +5264,16 @@ extern "C" int sentai_cam_capture_jpeg_yuv(uint8_t* jpeg_buf, int jpeg_buf_size,
   if (g_sentai_cam_packed420) return -7;          // W24-T20: [C,Y1,Y2,0] pairs, not XYUV
   const int w = DEMO_CAMERA_WIDTH, h = DEMO_CAMERA_HEIGHT;   // = sizeof the plane buffers
   if ((int)g_runtime_cam_w != w || (int)g_runtime_cam_h != h) return -5;   // SXGA: planes too small
+  ColdPxpGuard pxp_guard;
+  if (!pxp_guard.locked) return -11;
+  if (sentai_detection_is_running()) return -10;
   uint8_t* raw = nullptr;
+  int cam_id = -1;
   TickType_t t0 = xTaskGetTickCount();
-  int idx = sentai_cam_get_raw_with_recovery(&raw);
+  int idx = sentai_cam_get_raw_with_recovery(&raw, &cam_id);
   TickType_t t1 = xTaskGetTickCount();
   if (idx < 0 || !raw) return -2;
+  s_repl_last_grab_cam_id = cam_id;
   int rc = sentai_pxp_xyuv_to_yuv420(raw, w, h, s_jpeg_y, s_jpeg_cbcr);
   sentai_cam_return_raw(idx);
   if (rc != 0) return rc;
@@ -5271,11 +5309,16 @@ extern "C" int sentai_cam_capture_jpeg(uint8_t* jpeg_buf, int jpeg_buf_size,
   if ((size_t)width * (size_t)height * 3u > sizeof(s_jpeg_rgb_buf)) return -6;
   if (g_sentai_cam_packed420 && !sentai_virtual_camera_active()) return -7;  // frame is not XRGB
 
+  ColdPxpGuard pxp_guard;
+  if (!pxp_guard.locked) return -11;
+  if (sentai_detection_is_running()) return -10;
   uint8_t* raw = nullptr;
+  int cam_id = -1;
   TickType_t t0 = xTaskGetTickCount();
-  int idx = sentai_cam_get_raw_with_recovery(&raw);
+  int idx = sentai_cam_get_raw_with_recovery(&raw, &cam_id);
   TickType_t t1 = xTaskGetTickCount();
   if (idx < 0 || !raw) return -2;
+  s_repl_last_grab_cam_id = cam_id;
 
   // PXP hardware: XRGB8888 → packed RGB888 (with optional scaling)
   int rc = pxp_scale_xrgb_to_rgb(raw, src_w, src_h,
@@ -5313,15 +5356,24 @@ extern "C" int sentai_cam_to_tensor_ex(const char* save_path, int quality) {
   if (cam_src_packed()) return -7;   // frame is not XRGB (W24-T20)
   const int src_w = cam_src_w(), src_h = cam_src_h();   // runtime geometry
   TickType_t t_start = xTaskGetTickCount();
-  uint8_t* raw = nullptr;
-  int idx = sentai_cam_get_raw_with_recovery(&raw);
-  TickType_t t_frame = xTaskGetTickCount();
-  if (idx < 0 || !raw) return -2;
-  int rc = pxp_scale_xrgb_to_rgb(raw, src_w, src_h,
-                                  tensor_buf, w, h);
-  sentai_cam_return_raw(idx);
-  TickType_t t_pxp = xTaskGetTickCount();
-  if (rc != 0) return rc;
+  TickType_t t_frame = t_start;
+  TickType_t t_pxp = t_start;
+  {
+    ColdPxpGuard pxp_guard;
+    if (!pxp_guard.locked) return -11;
+    if (sentai_detection_is_running()) return -10;
+    uint8_t* raw = nullptr;
+    int cam_id = -1;
+    int idx = sentai_cam_get_raw_with_recovery(&raw, &cam_id);
+    t_frame = xTaskGetTickCount();
+    if (idx < 0 || !raw) return -2;
+    s_repl_last_grab_cam_id = cam_id;
+    int rc = pxp_scale_xrgb_to_rgb(raw, src_w, src_h,
+                                    tensor_buf, w, h);
+    sentai_cam_return_raw(idx);
+    t_pxp = xTaskGetTickCount();
+    if (rc != 0) return rc;
+  }
 
   // Save RGB frame for draw() BEFORE int8 quantization destroys the data.
   // Only copy when draw() has been called (sets g_draw_capture_pending).
@@ -6093,44 +6145,49 @@ extern "C" int sentai_cam_get_native_height(void) { return cam_src_h(); }
 
 // ===================== AIfES sensor capture functions =====================
 
-// Capture camera frame for AIfES, resize to w×h, output as RGB or grayscale
-// Returns: bytes written, or negative on error
+// Capture camera frame for AIfES, resize to w×h, output as RGB or grayscale.
+// Uses static 32-byte-aligned s_jpeg_rgb_buf under ColdPxpGuard (zero heap,
+// DMA cache-line safe) and refuses while the detection pipeline owns PXP.
+// Returns: bytes written, or negative on error.
 extern "C" int sentai_aifes_capture_camera(uint8_t* out, int w, int h, int grayscale) {
+  if (sentai_detection_is_running()) return -10;  // pipeline owns PXP
   if (!g_cam_initialized && !sentai_virtual_camera_active()) return -1;
   if (!out || w <= 0 || h <= 0) return -3;
   if (cam_src_packed()) return -7;   // frame is not XRGB (W24-T20)
   const int src_w = cam_src_w(), src_h = cam_src_h();   // runtime geometry
   if (w > src_w || h > src_h) return -5;
-  
+  const size_t rgb_bytes = (size_t)w * (size_t)h * 3u;
+  if (rgb_bytes > sizeof(s_jpeg_rgb_buf)) return -6;
+
+  ColdPxpGuard pxp_guard;
+  if (!pxp_guard.locked) return -11;
+  if (sentai_detection_is_running()) return -10;
+
   // Capture raw frame
   uint8_t* raw = nullptr;
-  int idx = sentai_cam_get_raw_with_recovery(&raw);
+  int idx = sentai_cam_get_raw_with_recovery(&raw, nullptr);
   if (idx < 0 || !raw) return -2;
-  
+
+  // Always scale into 32-byte-aligned static s_jpeg_rgb_buf so PXP DMA cache
+  // maintenance never touches caller's adjacent cache lines and uses zero heap.
+  int rc = pxp_scale_xrgb_to_rgb(raw, src_w, src_h,
+                                  s_jpeg_rgb_buf, w, h);
+  sentai_cam_return_raw(idx);
+  if (rc != 0) return rc;
+
   if (grayscale) {
-    // For grayscale: capture RGB, then convert
-    // Use temporary RGB buffer
-    std::vector<uint8_t> rgb_buf(w * h * 3);
-    int rc = pxp_scale_xrgb_to_rgb(raw, src_w, src_h,
-                                    rgb_buf.data(), w, h);
-    sentai_cam_return_raw(idx);
-    if (rc != 0) return rc;
-    
     // Convert RGB to grayscale: Y = 0.299R + 0.587G + 0.114B
-    for (int i = 0; i < w * h; i++) {
-      int r = rgb_buf[i * 3];
-      int g = rgb_buf[i * 3 + 1];
-      int b = rgb_buf[i * 3 + 2];
+    const int n = w * h;
+    for (int i = 0; i < n; i++) {
+      int r = s_jpeg_rgb_buf[i * 3];
+      int g = s_jpeg_rgb_buf[i * 3 + 1];
+      int b = s_jpeg_rgb_buf[i * 3 + 2];
       out[i] = (uint8_t)((r * 77 + g * 150 + b * 29) >> 8);
     }
-    return w * h;
+    return n;
   } else {
-    // RGB: direct PXP output
-    int rc = pxp_scale_xrgb_to_rgb(raw, src_w, src_h,
-                                    out, w, h);
-    sentai_cam_return_raw(idx);
-    if (rc != 0) return rc;
-    return w * h * 3;
+    memcpy(out, s_jpeg_rgb_buf, rgb_bytes);
+    return (int)rgb_bytes;
   }
 }
 // [end-sphinx-snippet:detect-image]

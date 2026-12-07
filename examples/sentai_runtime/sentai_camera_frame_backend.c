@@ -46,7 +46,6 @@ extern int sentai_virtual_camera_publish_xrgb(uint32_t seq, int cam_id,
                                               const uint8_t* xrgb);
 extern void sentai_virtual_camera_return_raw(int idx);
 extern int sentai_virtual_camera_is_frame_idx(int idx);
-extern int sentai_virtual_camera_grabbed_id(void);
 extern int sentai_virtual_camera_current_id(void);
 
 typedef struct {
@@ -61,8 +60,16 @@ typedef struct {
 
 static sim_flow_snapshot_t s_flow_snapshot;
 
+#if defined(SENTAI_PLATFORM_SIM)
+static uint8_t s_rgb_full_pub[2][SENTAI_CAMERA_FRAME_W * SENTAI_CAMERA_FRAME_H * 3]
+    SENTAI_CAMERA_FRAME_BSS;
+static volatile uint32_t s_rgb_full_pub_seq;
+static volatile uint32_t s_rgb_full_pub_wr_seq;
+static volatile uint32_t s_rgb_full_pub_frame_seq[2];
+#else
 static uint8_t s_rgb_full_pub[SENTAI_CAMERA_FRAME_W * SENTAI_CAMERA_FRAME_H * 3]
     SENTAI_CAMERA_FRAME_BSS;
+#endif
 static volatile uint32_t s_rgb_full_seq;
 static uint32_t s_last_grab_seq;
 
@@ -99,7 +106,6 @@ static rgb_frame_slot_t s_rgb_slots[SENTAI_VIRTUAL_CAMERA_FRAME_SLOTS];
 static int s_rgb_next_slot;
 static volatile uint32_t s_rgb_frame_seq;
 static volatile int s_rgb_current_id = SENTAI_VIRTUAL_CAMERA_ID;
-static volatile int s_rgb_grabbed_id = SENTAI_VIRTUAL_CAMERA_ID;
 
 static int rgb_slot_from_idx(int idx) {
     int slot = idx - SENTAI_CAMERA_RGB_FRAME_IDX;
@@ -226,9 +232,21 @@ extern int sentai_camera_backend_publish_rgb888(uint32_t seq,
     const size_t need = SENTAI_CAMERA_FRAME_W * SENTAI_CAMERA_FRAME_H * 3u;
     if (!rgb || bytes != need) return -1;
 
+    const uint32_t next_frame_seq = seq ? seq : (s_rgb_full_seq + 1u);
+#if defined(SENTAI_PLATFORM_SIM)
+    const uint32_t pub_seq = __atomic_load_n(&s_rgb_full_pub_seq, __ATOMIC_RELAXED) + 1u;
+    const uint32_t wr = pub_seq & 1u;
+    __atomic_store_n(&s_rgb_full_pub_wr_seq, pub_seq, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    memcpy(s_rgb_full_pub[wr], rgb, need);
+    s_rgb_full_pub_frame_seq[wr] = next_frame_seq;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&s_rgb_full_pub_seq, pub_seq, __ATOMIC_RELEASE);
+#else
     memcpy(s_rgb_full_pub, rgb, need);
     __sync_synchronize();
-    s_rgb_full_seq = seq ? seq : (s_rgb_full_seq + 1);
+#endif
+    s_rgb_full_seq = next_frame_seq;
     s_last_capture_id = s_current_id;
 
     rgb888_to_xrgb8888(rgb, s_xrgb_buf,
@@ -300,8 +318,6 @@ extern int sentai_cam_grab_latest_rgb888(uint8_t** raw, uint32_t* seq,
         }
     }
     s_rgb_slots[best].held = 1;
-    s_rgb_grabbed_id = s_rgb_slots[best].cam_id;
-    s_grabbed_id = s_rgb_grabbed_id;
     s_rgb_full_seq = best_seq;
     s_last_grab_seq = best_seq;
     *raw = s_rgb_frame[best];
@@ -387,6 +403,23 @@ extern size_t sim_camera_latest_rgb(uint8_t* dst, size_t max_bytes,
         if (out_seq) *out_seq = 0;
         return 0;
     }
+#if defined(SENTAI_PLATFORM_SIM)
+    for (int tries = 0; tries < 4; ++tries) {
+        const uint32_t s1 = __atomic_load_n(&s_rgb_full_pub_seq, __ATOMIC_ACQUIRE);
+        if (s1 == 0u) break;
+        const uint32_t rd = s1 & 1u;
+        memcpy(dst, s_rgb_full_pub[rd], need);
+        const uint32_t fseq = s_rgb_full_pub_frame_seq[rd];
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        const uint32_t w2 = __atomic_load_n(&s_rgb_full_pub_wr_seq, __ATOMIC_ACQUIRE);
+        if ((w2 - s1) < 2u) {
+            if (out_seq) *out_seq = fseq;
+            return need;
+        }
+    }
+    if (out_seq) *out_seq = 0;
+    return 0;
+#else
     uint32_t s0 = s_rgb_full_seq;
     memcpy(dst, s_rgb_full_pub, need);
     uint32_t s1 = s_rgb_full_seq;
@@ -396,6 +429,7 @@ extern size_t sim_camera_latest_rgb(uint8_t* dst, size_t max_bytes,
     }
     if (out_seq) *out_seq = s0;
     return need;
+#endif
 }
 
 extern int sentai_camera_backend_publish_prep_once(void) {
@@ -442,19 +476,24 @@ extern int sentai_cam_is_initialized(void) {
     return 1;
 }
 
-extern int sentai_cam_grab_latest(uint8_t** raw) {
+extern int sentai_cam_grab_latest_cam(uint8_t** raw, int* cam) {   /* EXP-s289: label returned with the frame */
+    if (cam) *cam = -1;
     if (!raw) return -1;
-    int idx = sentai_virtual_camera_grab_xrgb(raw);
+    int grabbed_cam = SENTAI_VIRTUAL_CAMERA_ID;
+    int idx = sentai_virtual_camera_grab_xrgb_cam(raw, &grabbed_cam);
     if (idx < 0 || !*raw) return -2;
     s_rgb_full_seq = sentai_virtual_camera_seq();
     s_last_grab_seq = s_rgb_full_seq;
-    s_grabbed_id = sentai_virtual_camera_grabbed_id();
+    if (cam) *cam = grabbed_cam;
     return idx;
 }
 
-extern int sentai_cam_grab_latest_cam(uint8_t** raw, int* cam) {   /* EXP-s289: label returned with the frame */
-    int idx = sentai_cam_grab_latest(raw);
-    if (cam) *cam = (idx >= 0) ? (int)s_grabbed_id : -1;
+extern int sentai_cam_grab_latest(uint8_t** raw) {
+    int cam_id = -1;
+    int idx = sentai_cam_grab_latest_cam(raw, &cam_id);
+    if (idx >= 0) {
+        s_grabbed_id = cam_id;
+    }
     return idx;
 }
 

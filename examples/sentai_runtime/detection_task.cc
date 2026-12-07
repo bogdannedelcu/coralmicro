@@ -125,7 +125,6 @@ extern "C" {
     uint32_t vPortGetRunTimeCounterValue(void);
     int  sentai_get_tensor_info(int* w, int* h, int* ch,
                                 uint8_t** buf, int* type, int* zp);
-    int  sentai_cam_grab_latest(uint8_t** raw);
     int  sentai_cam_grab_latest_cam(uint8_t** raw, int* cam);   // label of the grabbed buffer, no global (EXP-s289)
     int  sentai_cam_grab_latest_rgb888(uint8_t** raw, uint32_t* seq,
                                        int* cam_id) __attribute__((weak));
@@ -139,7 +138,6 @@ extern "C" {
                                       int raw_w, int raw_h,
                                       int cam_id);
     int  sentai_cam_current_id(void);
-    int  sentai_cam_grabbed_id(void);  // tag of the most recently grabbed buffer
     void sentai_cam_return_raw(int idx);
     uint32_t sentai_cam_get_frame_seq(void);
     int  sentai_cam_is_initialized(void);
@@ -790,11 +788,23 @@ static TickType_t s_start_tick      = 0;
 static volatile TickType_t s_last_prep_frame_tick  = 0;
 static volatile TickType_t s_last_infer_frame_tick = 0;
 
-// Staging metadata (written by PrepTask, read by InferTask after semaphore)
-// The semaphore handoff pattern ensures correct ordering:
-//   PrepTask: write metadata → give(prep_done)
-//   InferTask: take(prep_done) → read metadata
-static int      s_stg_cam_id = -1;
+// Staging metadata (ping-pong [2] indexed by direct ? (count & 1u) : 0u).
+// With s_bufs_free_cap == 2 (VGA/SXGA YUV420 ping-pong), PrepTask can prepare
+// slot 0 while InferTask is still finishing slot 0 and about to dequeue slot 1;
+// per-slot metadata prevents PrepTask from overwriting slot 1's cam_id/seq.
+struct StagingMeta {
+    int      w;
+    int      h;
+    int      ch;
+    int      total;
+    int      cam_id;
+    uint32_t frame_seq;
+};
+static StagingMeta s_stg[2] = {
+    {0, 0, 0, 0, -1, 0u},
+    {0, 0, 0, 0, -1, 0u},
+};
+static uint32_t s_mock_frame_seq = 0;
 
 // Force-parity flag.  When ON (default 0), PrepTask enforces strict
 // alternation of the per-buffer cam_id tag: if the freshly-grabbed
@@ -884,32 +894,32 @@ extern "C" void sentai_pipeline_force_parity_reset(void) {
  * Documented in agent/experiment.md.  No code added.
  */
 
-static int      s_stg_w  = 0;
-static int      s_stg_h  = 0;
-static int      s_stg_ch = 0;
-static int      s_stg_total = 0;
-static uint32_t s_stg_frame_seq = 0;
 static volatile bool s_prep_only_mode = false;
 
 extern "C" int sentai_camera_get_yuv_mode(void);
 
-// Per-camera tear-free 80x60 pure-Y snapshots populated directly from PrepTask
-// when camera.ratio(1,1) alternates cam0 & cam1 frame-by-frame with zero drain delay!
-static uint8_t  s_prep_gray_cam[2][80 * 60]
-    __attribute__((aligned(8), section(".sdram_bss")));
-static volatile uint32_t s_prep_gray_cam_seq[2] = {0, 0};
+// Per-camera ping-pong [cam][2] tear-free 80x60 pure-Y snapshots populated
+// directly from PrepTask.  Published bank is (seq & 1u); producer writes bank
+// ((seq + 1u) & 1u) after publishing wr_seq = seq + 1u + release fence.
+static uint8_t  s_prep_gray_cam[2][2][80 * 60]
+    __attribute__((aligned(32), section(".sdram_bss")));
+static volatile uint32_t s_prep_gray_cam_seq[2]    = {0, 0};
+static volatile uint32_t s_prep_gray_cam_wr_seq[2] = {0, 0};
 
-// EXP-s287 (debug capture only): per-camera 320x240 pure-Y snapshot of the SAME frame as the 80x60 one,
-// produced only while enabled (one extra PXP scale + 76.8 KB luma extraction per frame).  The sequence
-// number is the 80x60 snapshot's, so both resolutions of one frame can be matched on the host.
+// EXP-s287 (debug capture / relief / hirec): per-camera ping-pong [cam][2]
+// 320x240 pure-Y snapshot of the SAME frame as the 80x60 one, produced only
+// while enabled.  s_prep_gray_hi_rgb is ping-pong [2] and 32-byte aligned for
+// Cortex-M7 PXP DMA cache-line safety.
 #define SENTAI_GRAY_HI_W 320
 #define SENTAI_GRAY_HI_H 240
-static uint8_t  s_prep_gray_hi[2][SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H]
-    __attribute__((aligned(8), section(".sdram_bss")));
-static uint8_t  s_prep_gray_hi_rgb[SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H * 3]
-    __attribute__((aligned(8), section(".sdram_bss")));
-static volatile uint32_t s_prep_gray_hi_seq[2] = {0, 0};      // odd = being written
-static volatile uint32_t s_prep_gray_hi_frame[2] = {0, 0};    // 80x60 sequence of the frame held
+static uint8_t  s_prep_gray_hi[2][2][SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H]
+    __attribute__((aligned(32), section(".sdram_bss")));
+static uint8_t  s_prep_gray_hi_rgb[2][SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H * 3]
+    __attribute__((aligned(32), section(".sdram_bss")));
+static uint32_t s_prep_gray_hi_rgb_idx = 0;
+static volatile uint32_t s_prep_gray_hi_seq[2]      = {0, 0};          // monotonic; pub bank = seq & 1u
+static volatile uint32_t s_prep_gray_hi_wr_seq[2]   = {0, 0};          // seq + 1 set before writing next bank
+static volatile uint32_t s_prep_gray_hi_frame[2][2] = {{0, 0}, {0, 0}}; // 80x60 seq per [cam][bank]
 static volatile uint32_t s_prep_gray_hi_on = 0;
 
 // Recorder hook (sentai_hirec.cc, board build only; weak so that SIM / emulator builds link without it).
@@ -925,11 +935,13 @@ extern "C" int sentai_prep_copy_cam_gray_hi(int cam_id, uint8_t* dst, uint32_t* 
     if (cam_id < 0 || cam_id > 1 || !dst) return -1;
     for (int tries = 0; tries < 6; ++tries) {
         const uint32_t s1 = __atomic_load_n(&s_prep_gray_hi_seq[cam_id], __ATOMIC_ACQUIRE);
-        if (s1 == 0u || (s1 & 1u)) continue;
-        memcpy(dst, s_prep_gray_hi[cam_id], SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H);
-        const uint32_t fr = __atomic_load_n(&s_prep_gray_hi_frame[cam_id], __ATOMIC_ACQUIRE);
-        const uint32_t s2 = __atomic_load_n(&s_prep_gray_hi_seq[cam_id], __ATOMIC_ACQUIRE);
-        if (s1 == s2) {
+        if (s1 == 0u) return -2;
+        const uint32_t rd = s1 & 1u;
+        memcpy(dst, s_prep_gray_hi[cam_id][rd], SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H);
+        const uint32_t fr = __atomic_load_n(&s_prep_gray_hi_frame[cam_id][rd], __ATOMIC_ACQUIRE);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        const uint32_t w2 = __atomic_load_n(&s_prep_gray_hi_wr_seq[cam_id], __ATOMIC_ACQUIRE);
+        if ((w2 - s1) < 2u) {
             if (out_seq) *out_seq = fr;
             return 0;
         }
@@ -941,11 +953,13 @@ extern "C" int sentai_prep_copy_cam_gray(int cam_id, uint8_t* dst, uint32_t* out
     if (cam_id < 0 || cam_id > 1 || !dst) return -1;
     for (int tries = 0; tries < 6; ++tries) {
         const uint32_t s1 = __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_ACQUIRE);
-        if (s1 == 0u || (s1 & 1u)) continue;
-        memcpy(dst, s_prep_gray_cam[cam_id], 80 * 60);
-        const uint32_t s2 = __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_ACQUIRE);
-        if (s1 == s2) {
-            if (out_seq) *out_seq = s1 >> 1;
+        if (s1 == 0u) return -2;
+        const uint32_t rd = s1 & 1u;
+        memcpy(dst, s_prep_gray_cam[cam_id][rd], 80 * 60);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        const uint32_t w2 = __atomic_load_n(&s_prep_gray_cam_wr_seq[cam_id], __ATOMIC_ACQUIRE);
+        if ((w2 - s1) < 2u) {
+            if (out_seq) *out_seq = s1;
             return 0;
         }
     }
@@ -954,7 +968,7 @@ extern "C" int sentai_prep_copy_cam_gray(int cam_id, uint8_t* dst, uint32_t* out
 
 extern "C" uint32_t sentai_prep_cam_gray_seq(int cam_id) {
     if (cam_id < 0 || cam_id > 1) return 0u;
-    return __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_ACQUIRE) >> 1;
+    return __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_ACQUIRE);
 }
 
 static uint32_t publish_aux_slots_from_raw(uint8_t* raw, int cam_id) {
@@ -995,10 +1009,12 @@ static uint32_t publish_aux_slots_from_raw(uint8_t* raw, int cam_id) {
             // never rises, so the driver's unbounded busy-wait stalls PrepTask
             // -> watchdog reset (build 1562 root cause; sentai_pxp_scale RGB888
             // at the same 8:1 is fine, cf. sentai_flow_publish_frame).
-            static uint8_t s_flow_rgb_scratch[80 * 60 * 3]
-                __attribute__((aligned(8), section(".sdram_bss")));
-            if (sentai_pxp_scale(raw, cw, chh, s_flow_rgb_scratch, sw, sh) == 0) {
-                const uint8_t* p = s_flow_rgb_scratch;
+            static uint8_t s_flow_rgb_scratch[2][80 * 60 * 3]
+                __attribute__((aligned(32), section(".sdram_bss")));
+            static uint32_t s_flow_rgb_idx = 0;
+            uint8_t* flow_rgb = s_flow_rgb_scratch[s_flow_rgb_idx++ & 1u];
+            if (sentai_pxp_scale(raw, cw, chh, flow_rgb, sw, sh) == 0) {
+                const uint8_t* p = flow_rgb;
                 const int n = sw * sh;
                 if (sentai_camera_get_yuv_mode()) {
                     // XYUV8888 -> RGB888P preserves bytes [0=V, 1=U, 2=Y]: extract pure luma Y directly!
@@ -1013,28 +1029,37 @@ static uint32_t publish_aux_slots_from_raw(uint8_t* raw, int cam_id) {
                         sbuf[i] = (uint8_t)((r + (g << 1) + b) >> 2);  // Rec.601 approx
                     }
                 }
+                uint32_t cam_seq = 0u;
                 if (cam_id == 0 || cam_id == 1) {
-                    const uint32_t cur = __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_RELAXED);
-                    __atomic_store_n(&s_prep_gray_cam_seq[cam_id], cur + 1u, __ATOMIC_RELEASE);
-                    memcpy(s_prep_gray_cam[cam_id], sbuf, (size_t)n);
-                    __atomic_store_n(&s_prep_gray_cam_seq[cam_id], cur + 2u, __ATOMIC_RELEASE);
+                    const uint32_t next_seq = __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_RELAXED) + 1u;
+                    const uint32_t wr = next_seq & 1u;
+                    __atomic_store_n(&s_prep_gray_cam_wr_seq[cam_id], next_seq, __ATOMIC_RELEASE);
+                    __atomic_thread_fence(__ATOMIC_RELEASE);
+                    memcpy(s_prep_gray_cam[cam_id][wr], sbuf, (size_t)n);
+                    __atomic_thread_fence(__ATOMIC_RELEASE);
+                    __atomic_store_n(&s_prep_gray_cam_seq[cam_id], next_seq, __ATOMIC_RELEASE);
+                    cam_seq = next_seq;
                 }
                 if ((cam_id == 0 || cam_id == 1) && sentai_camera_get_yuv_mode() &&
-                    __atomic_load_n(&s_prep_gray_hi_on, __ATOMIC_ACQUIRE) != 0u &&
-                    sentai_pxp_scale(raw, cw, chh, s_prep_gray_hi_rgb, SENTAI_GRAY_HI_W, SENTAI_GRAY_HI_H) == 0) {
-                    const uint32_t hs = __atomic_load_n(&s_prep_gray_hi_seq[cam_id], __ATOMIC_RELAXED);
-                    __atomic_store_n(&s_prep_gray_hi_seq[cam_id], hs + 1u, __ATOMIC_RELEASE);
-                    const uint8_t* q = s_prep_gray_hi_rgb;
-                    uint8_t* d = s_prep_gray_hi[cam_id];
-                    for (int i = 0; i < SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H; ++i) d[i] = q[3 * i + 2];
-                    __atomic_store_n(&s_prep_gray_hi_frame[cam_id],
-                                     __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_RELAXED) >> 1, __ATOMIC_RELEASE);
-                    __atomic_store_n(&s_prep_gray_hi_seq[cam_id], hs + 2u, __ATOMIC_RELEASE);
-                    if (sentai_hirec_offer) {
-                        sentai_hirec_offer(cam_id, __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_RELAXED) >> 1, d);
-                    }
-                    if (sentai_relief_offer) {
-                        sentai_relief_offer(cam_id, __atomic_load_n(&s_prep_gray_cam_seq[cam_id], __ATOMIC_RELAXED) >> 1, d);
+                    __atomic_load_n(&s_prep_gray_hi_on, __ATOMIC_ACQUIRE) != 0u) {
+                    uint8_t* hi_rgb = s_prep_gray_hi_rgb[s_prep_gray_hi_rgb_idx++ & 1u];
+                    if (sentai_pxp_scale(raw, cw, chh, hi_rgb, SENTAI_GRAY_HI_W, SENTAI_GRAY_HI_H) == 0) {
+                        const uint32_t next_hs = __atomic_load_n(&s_prep_gray_hi_seq[cam_id], __ATOMIC_RELAXED) + 1u;
+                        const uint32_t wr = next_hs & 1u;
+                        __atomic_store_n(&s_prep_gray_hi_wr_seq[cam_id], next_hs, __ATOMIC_RELEASE);
+                        __atomic_thread_fence(__ATOMIC_RELEASE);
+                        const uint8_t* q = hi_rgb;
+                        uint8_t* d = s_prep_gray_hi[cam_id][wr];
+                        for (int i = 0; i < SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H; ++i) d[i] = q[3 * i + 2];
+                        __atomic_store_n(&s_prep_gray_hi_frame[cam_id][wr], cam_seq, __ATOMIC_RELEASE);
+                        __atomic_thread_fence(__ATOMIC_RELEASE);
+                        __atomic_store_n(&s_prep_gray_hi_seq[cam_id], next_hs, __ATOMIC_RELEASE);
+                        if (sentai_hirec_offer) {
+                            sentai_hirec_offer(cam_id, cam_seq, d);
+                        }
+                        if (sentai_relief_offer) {
+                            sentai_relief_offer(cam_id, cam_seq, d);
+                        }
                     }
                 }
                 sentai_prep_slot_commit(SENTAI_PREP_SLOT_FLOW_GRAY_80x60);
@@ -1049,6 +1074,7 @@ static uint32_t publish_aux_slots_from_raw(uint8_t* raw, int cam_id) {
 // both were linked into sentai_sim -> duplicate symbol).
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU)
 extern "C" int sentai_camera_backend_publish_prep_once(void) {
+    if (sentai_detection_is_running()) return -10;  // PrepTask owns PXP and aux buffers
     if (!sentai_cam_is_initialized()) return -1;
     uint8_t* raw = nullptr;
     int cam = -1;
@@ -1125,13 +1151,13 @@ static void prep_task_fn(void* /*param*/) {
             s_prep_stage_cam_grab_ms += (uint32_t)(t_cam_end - t_cam_start);
             s_prep_stage_total_ms +=
                 (uint32_t)(xTaskGetTickCount() - t_iter_start);
-            s_stg_w = cam_src_w();          // runtime geometry (W24-T20)
-            s_stg_h = cam_src_h();
-            s_stg_ch = used_rgb_fast_path ? 3 : 4;
-            s_stg_total = s_stg_w * s_stg_h * s_stg_ch;
-            s_stg_frame_seq = used_rgb_fast_path ? rgb_seq :
-                              sentai_cam_get_frame_seq();
-            s_stg_cam_id = prep_cam_id;
+            s_stg[0].w = cam_src_w();          // runtime geometry (W24-T20)
+            s_stg[0].h = cam_src_h();
+            s_stg[0].ch = used_rgb_fast_path ? 3 : 4;
+            s_stg[0].total = s_stg[0].w * s_stg[0].h * s_stg[0].ch;
+            s_stg[0].frame_seq = used_rgb_fast_path ? rgb_seq :
+                                 sentai_cam_get_frame_seq();
+            s_stg[0].cam_id = prep_cam_id;
             s_last_grabbed_cam_id = prep_cam_id;
             s_last_prep_frame_tick = xTaskGetTickCount();
 
@@ -1215,10 +1241,12 @@ static void prep_task_fn(void* /*param*/) {
             vTaskDelay(pdMS_TO_TICKS(20));
             s_prep_stage_frames++;
             s_prep_stage_total_ms += 20;
-            s_stg_w = mw; s_stg_h = mh; s_stg_ch = mch;
-            s_stg_total = mtotal;
-            s_stg_frame_seq++;
-            s_stg_cam_id = -1;  // mock mode: no real camera
+            const uint32_t stg_idx = direct ? (s_prep_count_dt & 1u) : 0u;
+            s_stg[stg_idx].w = mw; s_stg[stg_idx].h = mh; s_stg[stg_idx].ch = mch;
+            s_stg[stg_idx].total = mtotal;
+            s_stg[stg_idx].frame_seq = ++s_mock_frame_seq;
+            s_stg[stg_idx].cam_id = -1;  // mock mode: no real camera
+            __atomic_thread_fence(__ATOMIC_RELEASE);
             s_last_prep_frame_tick = xTaskGetTickCount();
             pipe_trace(6, (uint16_t)(s_prep_count_dt & 1u), s_prep_count_dt);
             if (direct) { s_prep_count_dt++; xSemaphoreGive(s_sem_prep_done_c); }
@@ -1366,10 +1394,12 @@ static void prep_task_fn(void* /*param*/) {
             s_prep_stage_frames++;
             s_prep_stage_cam_grab_ms += (uint32_t)(t_cam_end - t_cam_start);
             s_prep_stage_total_ms    += (uint32_t)(xTaskGetTickCount() - t_iter_start);
-            s_stg_w = w; s_stg_h = h; s_stg_ch = ch;
-            s_stg_total = total;
-            s_stg_frame_seq = sentai_cam_get_frame_seq();
-            s_stg_cam_id = prep_cam_id;  // CAM mode: source from per-buffer tag
+            const uint32_t stg_idx = direct ? (s_prep_count_dt & 1u) : 0u;
+            s_stg[stg_idx].w = w; s_stg[stg_idx].h = h; s_stg[stg_idx].ch = ch;
+            s_stg[stg_idx].total = total;
+            s_stg[stg_idx].frame_seq = sentai_cam_get_frame_seq();
+            s_stg[stg_idx].cam_id = prep_cam_id;  // CAM mode: source from per-buffer tag
+            __atomic_thread_fence(__ATOMIC_RELEASE);
             s_last_grabbed_cam_id = prep_cam_id;  // for force_parity tracking
             s_last_prep_frame_tick = xTaskGetTickCount();
             pipe_trace(6, (uint16_t)(s_prep_count_dt & 1u), s_prep_count_dt);
@@ -1419,9 +1449,13 @@ static void prep_task_fn(void* /*param*/) {
                 // signal block further down is skipped for this frame.
                 ring_streamed = true;
                 sentai_tpu_ring_begin_frame(dst_buf, (uint32_t)yuv_total_bytes());
-                s_stg_w = w; s_stg_h = h; s_stg_ch = ch; s_stg_total = total;
-                s_stg_frame_seq = sentai_cam_get_frame_seq();
-                s_stg_cam_id = prep_cam_id; s_last_grabbed_cam_id = prep_cam_id;
+                const uint32_t stg_idx = direct ? (s_prep_count_dt & 1u) : 0u;
+                s_stg[stg_idx].w = w; s_stg[stg_idx].h = h; s_stg[stg_idx].ch = ch;
+                s_stg[stg_idx].total = total;
+                s_stg[stg_idx].frame_seq = sentai_cam_get_frame_seq();
+                s_stg[stg_idx].cam_id = prep_cam_id;
+                __atomic_thread_fence(__ATOMIC_RELEASE);
+                s_last_grabbed_cam_id = prep_cam_id;
                 s_last_prep_frame_tick = xTaskGetTickCount();
                 s_prep_count_dt++;
                 if (direct) { xSemaphoreGive(s_sem_prep_done_c); }
@@ -1538,15 +1572,20 @@ static void prep_task_fn(void* /*param*/) {
         s_prep_stage_quant_ms    += (uint32_t)(t_quant_end - t_quant_start);
         s_prep_stage_total_ms    += (uint32_t)(t_quant_end - t_iter_start);
 
+        uint32_t signaled_seq = 0u;
         if (!ring_streamed) {
-        // Publish metadata (safe: InferTask won't read until we signal)
-        s_stg_w  = w;
-        s_stg_h  = h;
-        s_stg_ch = ch;
-        s_stg_total = total;
-        s_stg_frame_seq = sentai_cam_get_frame_seq();
+        // Publish per-slot metadata before signalling InferTask (safe with
+        // s_bufs_free_cap == 2 ping-pong: slot index matches dst_buf).
+        const uint32_t stg_idx = direct ? (s_prep_count_dt & 1u) : 0u;
+        signaled_seq = sentai_cam_get_frame_seq();
+        s_stg[stg_idx].w         = w;
+        s_stg[stg_idx].h         = h;
+        s_stg[stg_idx].ch        = ch;
+        s_stg[stg_idx].total     = total;
+        s_stg[stg_idx].frame_seq = signaled_seq;
         // Propagate per-buffer camera tag (full FULL/PXP path).
-        s_stg_cam_id = prep_cam_id;
+        s_stg[stg_idx].cam_id    = prep_cam_id;
+        __atomic_thread_fence(__ATOMIC_RELEASE);
         s_last_grabbed_cam_id = prep_cam_id;  // for force_parity tracking
 
         // Signal next stage: a buffer has a new prepared frame.
@@ -1563,10 +1602,11 @@ static void prep_task_fn(void* /*param*/) {
             xSemaphoreGive(s_sem_prep_done);
         }
         }   // !ring_streamed (EXP-s262: already signalled before producing)
+        (void)signaled_seq;
 #if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
         if (s_sim_prep_grab_logs <= 8) {
             sentai_logf("det_prep", "frame signaled seq=%lu",
-                        (unsigned long)s_stg_frame_seq);
+                        (unsigned long)signaled_seq);
         }
 #endif
 
@@ -1954,10 +1994,12 @@ static void infer_task_fn(void* /*param*/) {
         const uint32_t us_wait = t0_us - t_iwait_us;
         uint32_t t_inv0_us = t0_us;
 
-        // Read staging metadata
-        int total = s_stg_total;
-        uint32_t frame_seq = s_stg_frame_seq;
-        int frame_cam_id = s_stg_cam_id;  // source camera tag (-1 if unknown)
+        // Read per-slot staging metadata matching this ping-pong bank.
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        const uint32_t stg_idx = direct ? (s_infer_count_dt & 1u) : 0u;
+        int total = s_stg[stg_idx].total;
+        uint32_t frame_seq = s_stg[stg_idx].frame_seq;
+        int frame_cam_id = s_stg[stg_idx].cam_id;  // source camera tag (-1 if unknown)
 
         // Get tensor buffer pointer (legacy path memcpy target; direct path
         // only uses it for dimension validation).
@@ -2457,6 +2499,8 @@ extern "C" int sentai_detection_start(int conf_permil, int iou_permil, int max_d
     for (int k = 0; k < s_bufs_free_cap; ++k) xSemaphoreGive(s_sem_bufs_free);
     s_prep_count_dt  = 0;
     s_infer_count_dt = 0;
+    s_stg[0] = {0, 0, 0, 0, -1, 0u};
+    s_stg[1] = {0, 0, 0, 0, -1, 0u};
 
     s_frames_processed = 0;
     s_frames_dropped   = 0;

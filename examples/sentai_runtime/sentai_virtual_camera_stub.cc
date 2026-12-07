@@ -27,13 +27,16 @@ int sentai_virtual_camera_height(void) { return 0; }
 uint32_t sentai_virtual_camera_seq(void) { return 0; }
 const char* sentai_virtual_camera_path(void) { return ""; }
 
-int sentai_virtual_camera_grab_xrgb(uint8_t** out_raw) {
+int sentai_virtual_camera_grab_xrgb_cam(uint8_t** out_raw, int* out_cam_id) {
   if (out_raw) *out_raw = nullptr;
+  if (out_cam_id) *out_cam_id = SENTAI_VIRTUAL_CAMERA_ID;
   return -1;
+}
+int sentai_virtual_camera_grab_xrgb(uint8_t** out_raw) {
+  return sentai_virtual_camera_grab_xrgb_cam(out_raw, nullptr);
 }
 void sentai_virtual_camera_return_raw(int) {}
 int sentai_virtual_camera_is_frame_idx(int) { return 0; }
-int sentai_virtual_camera_grabbed_id(void) { return -1; }
 int sentai_virtual_camera_current_id(void) { return -1; }
 int sentai_virtual_camera_publish_xrgb(uint32_t, int, const uint8_t*) { return -1; }
 int sentai_virtual_camera_reserve_xrgb(uint8_t** out_raw, size_t* out_bytes) {

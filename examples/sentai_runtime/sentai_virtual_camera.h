@@ -24,10 +24,10 @@ int sentai_virtual_camera_height(void);
 uint32_t sentai_virtual_camera_seq(void);
 const char* sentai_virtual_camera_path(void);
 
+int sentai_virtual_camera_grab_xrgb_cam(uint8_t** out_raw, int* out_cam_id);
 int sentai_virtual_camera_grab_xrgb(uint8_t** out_raw);
 void sentai_virtual_camera_return_raw(int idx);
 int sentai_virtual_camera_is_frame_idx(int idx);
-int sentai_virtual_camera_grabbed_id(void);
 int sentai_virtual_camera_current_id(void);
 int sentai_virtual_camera_publish_xrgb(uint32_t seq, int cam_id,
                                        const uint8_t* xrgb);

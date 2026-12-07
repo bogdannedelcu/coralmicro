@@ -133,16 +133,13 @@ volatile uint8_t g_cam_buf_id[DEMO_CAMERA_BUFFER_COUNT] = {
  * (set by ISR at FB-done with the camera that filled the buffer that
  * just completed).  No DMASA snapshot dependency.
  *
- * Read by `sentai_cam_get_raw_with_recovery` to populate
- * `g_cam_grabbed_id`.  Single writer (CameraTask) + multiple readers
+ * Read directly by `sentai_cam_get_raw_with_recovery` to return the
+ * buffer's camera label via its `cam_out` out-parameter (no shared
+ * global scalar).  Single writer (CameraTask) + multiple readers
  * (sentai_runtime.cc, MP bindings) — single-store atomic on
  * Cortex-M7, no lock needed.  0xFF = never tagged.  */
 volatile uint8_t g_cam_buf_id_task[DEMO_CAMERA_BUFFER_COUNT] = {
     0xFF, 0xFF, 0xFF, 0xFF};
-
-/* Tag of the most recently grabbed buffer; updated by
- * sentai_cam_get_raw_with_recovery when it returns. */
-volatile int g_cam_grabbed_id = -1;
 
 /* Build #958 — runtime fps.  Replaces compile-time
  * DEMO_CAMERA_FRAME_RATE in BOARD_InitCamera so sentai_cam_set_fps
