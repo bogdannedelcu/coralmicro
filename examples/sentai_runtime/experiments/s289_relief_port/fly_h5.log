@@ -1,0 +1,158 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1985 (2026-12-07 02:55:15) board 58eb
+  [58eb pose stream] ['RLF (1, 56.7, 56.7, 10.9, 8, 8, 14, 1179648)']
+  [path] low start, to north the short way, home leg 3.0 m: worst margin +0.8 m (descent_36 at (0.1, -0.1) alt 4.0: 2.3 m over what stands within 1.0 m, tall structure 16.9 m away)
+  [58eb pose at start] ['RLF (1, -0.3884287, -0.04841588, -4.047716)']
+  start: ['RLF 0']
+  [PX4] Arming & taking off to 10.0m...
+  [PX4] Moving to (-0.4, -0.1, alt=10.0m, yaw=90 deg)...
+  t= 15 s ['RLF (1, 104, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=-0.4 y=-0.1 alt=14.1 yaw=90 AUTO.TAKEOFF
+      58eb pose ['RLF (1, -0.3707037, -0.05752955, -17.85601)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [0, 0, 0, 0, 76, -37, -6, 1404, 8992, 148, 30, 39, 54, 105]'] | host load 7.73 11.50 15.
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 668), ('flips_executed', 668), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [SETTLED] pos=(-0.41,-0.06) alt=10.15m yaw=89.9deg R=-0.2 P=-0.2
+  [goto] reached (-0.41, -0.06) alt 10.21
+  [lead-in] heading 357 deg at 10 m
+  [goto] reached (-0.37, -0.04) alt 5.20
+  [path] OFFBOARD engaged
+  t= 30 s ['RLF (1, 216, 0, 1, 262144, 2, 393744, 444087, 444087, 168304, 2, 17, 19, 49, 113, 9, 39970, 0, 8608, 0)'] | x=0.3 y=-0.1 alt=5.6 yaw=0 OFFBOARD
+      58eb pose ['RLF (1, 0.7141282, -0.03479553, -9.692803)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [2, 0, 0, 0, 167, 63, -5, 564, 6, 298, 39, 76, 125, 219]'] | host load 9.17 11.64 15.
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 1357), ('flips_executed', 1357), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t= 46 s ['RLF (1, 332, 0, 1, 327680, 31, 290155, 444306, 444306, 123283, 11, 85, 309, 284, 118, 5, 42563, 1, 0, 0)'] | x=3.6 y=-2.1 alt=5.8 yaw=255 OFFBOARD
+      58eb pose ['RLF (1, 3.571773, -2.449772, -9.86872)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [130, 96, 0, 0, 167, 358, -240, 582, -10543, 411, 44, 92, 234, 335]'] | host load 8.51 11.37 15.
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 2050), ('flips_executed', 2050), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t= 61 s ['RLF (1, 424, 17, 1, 524288, 54, 377619, 580774, 573947, 161683, 31, 278, 545, 1478, 158, 10, 46065, 0, 181746, 22683)'] | x=0.7 y=-3.8 alt=6.0 yaw=128 OFFBOARD
+      58eb pose ['RLF (1, 0.1077732, -3.351132, -10.1079)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [146, 120, 0, 0, 167, 17, -342, 606, 12836, 370, 44, 92, 303, 432]'] | host load 8.06 11.13 15.
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 2741), ('flips_executed', 2741), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t= 76 s ['RLF (1, 524, 37, 1, 524288, 79, 409332, 580774, 288026, 175942, 54, 487, 788, 2788, 104, 2, 0, 0, 0, 0)'] | x=1.2 y=-0.1 alt=6.3 yaw=1 OFFBOARD
+      58eb pose ['RLF (1, 1.48234, -0.05980099, -10.3443)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [166, 138, 0, 0, 167, 142, -7, 629, -16, 257, 44, 94, 377, 528]'] | host load 9.74 11.32 15.
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 3432), ('flips_executed', 3432), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t= 92 s ['RLF (1, 641, 37, 1, 524288, 108, 380397, 580774, 335332, 163109, 62, 555, 1079, 3013, 136, 1, 43620, 1, 0, 0)'] | x=3.3 y=-3.0 alt=6.5 yaw=232 OFFBOARD
+      58eb pose ['RLF (1, 3.236006, -3.188357, -10.58188)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [273, 252, 0, 0, 168, 328, -312, 653, -12729, 343, 44, 97, 465, 643]'] | host load 12.50 11.87 15
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 4127), ('flips_executed', 4127), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=107 s ['RLF (1, 725, 63, 1, 524288, 129, 400551, 580774, 475351, 172257, 82, 742, 1289, 4234, 166, 9, 46460, 1, 0, 0)'] | x=-0.8 y=-4.0 alt=7.0 yaw=180 OFFBOARD
+      58eb pose ['RLF (1, -1.056747, -4.037692, -11.21956)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [285, 261, 0, 0, 168, -97, -404, 710, -17999, 279, 45, 106, 524, 733]'] | host load 12.30 11.86 15
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 4820), ('flips_executed', 4820), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  cpu in flight: ["RLF [('mp_repl', 0), ('IDLE', 41), ('ctrlc', 0), ('DHCP thread', 0), ('link_tx', 0), ('link_rx', 0), ('nav', 0), ('health_led', 0), ('flow_pub', 21), ('tcpip_thread', 0), ('m7_console_task_tx', 0), ('sentai_relief', 19), ('hw_wdog', 0), ('camera_task', 0), ('ipc_rx_task', 0), ('pmic_task', 0), ('m4_console_task', 0), ('btn_usb', 0), ('edgetpu_dfu_task', 0), ('cdc_ncm_task', 0), ('edgetpu_task', 0), ('app_main', 0), ('cam_tune', 0), ('Tmr Svc', 0), ('UsbHostTask', 0), ('m7_console_task_rx', 1), ('det_prep', 14), ('usb_device_task', 0), ('ipc_tx_task', 0)]"]
+  dense evidence, last keyframe (us): ['RLF 107017']
+  t=123 s ['RLF (1, 845, 65, 1, 524288, 137, 398941, 580774, 379475, 171480, 90, 798, 1346, 4769, 124, 10, 0, 0, 0, 0)'] | x=-5.6 y=-4.0 alt=9.6 yaw=180 OFFBOARD
+      58eb pose ['RLF (1, -5.741067, -4.03735, -13.66517)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [287, 261, 0, 0, 212, -566, -404, 962, -18000, 230, 47, 134, 611, 847]'] | host load 11.21 11.64 15
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 5516), ('flips_executed', 5516), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 0 ] GT [-6.42, -4.08, -9.66]
+  t=138 s ['RLF (1, 961, 65, 1, 524288, 148, 397037, 580774, 408203, 170639, 101, 908, 1456, 5215, 106, 10, 38984, 4, 237295, 9412)'] | x=-7.7 y=-4.8 alt=9.1 yaw=245 OFFBOARD
+      58eb pose ['RLF (1, -7.695738, -4.853249, -13.16295)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [26, 125, 17, 0, 287, -767, -481, 913, -11502, 423, 56, 167, 703, 962]'] | host load 10.23 11.39 14
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 6202), ('flips_executed', 6202), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=153 s ['RLF (1, 1074, 65, 1, 524288, 162, 399426, 580774, 466000, 171768, 115, 1049, 1599, 5872, 128, 10, 39237, 1, 30652, 14217)'] | x=-6.5 y=-7.0 alt=8.1 yaw=360 OFFBOARD
+      58eb pose ['RLF (1, -6.083268, -7.041346, -12.18269)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [287, 262, 0, 0, 341, -614, -704, 814, -65, 456, 56, 175, 773, 1077]'] | host load 8.93 11.04 14.
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 6895), ('flips_executed', 6895), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 1 ] GT [-4.37, -7.06, -8.12]
+  t=169 s ['RLF (1, 1184, 65, 1, 524288, 176, 406522, 580774, 539594, 174824, 130, 1166, 1746, 6560, 147, 5, 42285, 2, 327221, 19628)'] | x=-3.5 y=-6.9 alt=8.1 yaw=34 OFFBOARD
+      58eb pose ['RLF (1, -3.117509, -6.647075, -12.18566)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [26, 157, 17, 0, 400, -316, -668, 814, 3369, 461, 65, 222, 853, 1193]'] | host load 8.07 10.75 14.
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 7592), ('flips_executed', 7592), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=184 s ['RLF (1, 1305, 65, 1, 524288, 196, 412210, 580774, 381060, 177382, 143, 1251, 1938, 7121, 143, 3, 44367, 0, 20830, 1994)'] | x=-2.4 y=-3.0 alt=8.1 yaw=139 OFFBOARD
+      58eb pose ['RLF (1, -2.722147, -2.698695, -12.18804)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [335, 352, 0, 0, 436, -268, -274, 814, 14094, 465, 65, 222, 919, 1309]'] | host load 7.38 10.46 14.
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 8287), ('flips_executed', 8287), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 2 ] GT [-4.43, -2.06, -8.12]
+  t=199 s ['RLF (1, 1419, 65, 1, 524288, 209, 415604, 580774, 443125, 178873, 157, 1351, 2076, 7853, 106, 10, 26122, 2, 238620, 9130)'] | x=-4.9 y=-2.1 alt=8.1 yaw=203 OFFBOARD
+      58eb pose ['RLF (1, -5.30023, -2.215385, -12.17807)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [26, 164, 17, 0, 496, -524, -219, 813, -15638, 318, 67, 246, 989, 1424]'] | host load 7.58 10.36 14.
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 8976), ('flips_executed', 8976), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=215 s ['RLF (1, 1538, 65, 1, 524288, 228, 417015, 580774, 363273, 179724, 175, 1514, 2256, 8701, 95, 9, 39287, 4, 198362, 7208)'] | x=-6.5 y=-5.8 alt=8.1 yaw=309 OFFBOARD
+      58eb pose ['RLF (1, -6.363875, -6.043107, -12.1728)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [354, 388, 0, 0, 541, -641, -598, 813, -5027, 269, 67, 246, 1045, 1539]'] | host load 8.24 10.35 14.
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 9667), ('flips_executed', 9667), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 3 ] GT [-4.34, -7.06, -8.14]
+  t=230 s ['RLF (1, 1653, 65, 1, 524288, 241, 417919, 580774, 518531, 180162, 187, 1609, 2386, 9126, 143, 6, 42425, 2, 306946, 30670)'] | x=-4.2 y=-7.0 alt=8.1 yaw=13 OFFBOARD
+      58eb pose ['RLF (1, -4.030414, -6.994624, -12.17874)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [374, 403, 0, 0, 605, -409, -700, 813, 1262, 326, 71, 283, 1126, 1654]'] | host load 8.23 10.23 14.
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 10352), ('flips_executed', 10352), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  dense evidence, last keyframe (us): ['RLF 104037']
+  t=245 s ['RLF (1, 1764, 65, 1, 524288, 260, 420211, 580774, 503246, 181175, 201, 1693, 2586, 9636, 136, 4, 25862, 1, 322268, 8833)'] | x=-2.1 y=-3.7 alt=8.1 yaw=118 OFFBOARD
+      58eb pose ['RLF (1, -2.154685, -3.500416, -12.18199)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [415, 478, 0, 0, 641, -213, -355, 813, 11814, 408, 71, 283, 1184, 1769]'] | host load 11.87 10.94 14
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 11043), ('flips_executed', 11043), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 4 ] GT [-4.43, -2.07, -8.12]
+  t=261 s ['RLF (1, 1882, 65, 1, 524288, 274, 422412, 580774, 446445, 182219, 213, 1769, 2716, 10284, 122, 8, 39154, 3, 271095, 20236)'] | x=-4.4 y=-2.0 alt=8.1 yaw=180 OFFBOARD
+      58eb pose ['RLF (1, -4.435513, -2.009146, -12.17976)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [424, 523, 0, 0, 704, -442, -200, 813, -17965, 227, 73, 306, 1255, 1883]'] | host load 12.42 11.13 14
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 11728), ('flips_executed', 11728), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=276 s ['RLF (1, 1993, 65, 1, 524288, 292, 424549, 580774, 529656, 183201, 231, 1938, 2903, 11119, 129, 8, 43616, 1, 157873, 23436)'] | x=-6.8 y=-5.1 alt=8.1 yaw=287 OFFBOARD
+      58eb pose ['RLF (1, -6.818016, -5.146973, -12.17837)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [434, 530, 0, 0, 740, -684, -505, 813, -7375, 371, 73, 307, 1313, 1997]'] | host load 10.76 10.83 14
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 12417), ('flips_executed', 12417), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=291 s ['RLF (1, 2111, 65, 1, 524288, 311, 425346, 580774, 424820, 183594, 30, 472, 2955, 1387, 85, 2, 0, 0, 0, 0)'] | x=-3.5 y=-7.2 alt=8.1 yaw=327 OFFBOARD
+      58eb pose ['RLF (1, -3.156783, -7.382067, -12.18276)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [452, 553, 1, 0, 782, -320, -736, 814, -3332, 341, 73, 313, 1381, 2113]'] | host load 12.15 11.15 14
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 13111), ('flips_executed', 13111), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=307 s ['RLF (1, 2225, 65, 1, 524288, 331, 424591, 580774, 454161, 183244, 267, 2212, 3289, 12663, 129, 7, 39625, 0, 59234, 3641)'] | x=-2.4 y=-11.0 alt=8.1 yaw=221 OFFBOARD
+      58eb pose ['RLF (1, -2.698122, -11.34379, -12.17912)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [473, 603, 1, 0, 816, -264, -1129, 813, -13915, 318, 73, 317, 1470, 2228]'] | host load 12.80 11.34 14
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 13802), ('flips_executed', 13802), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 5 ] GT [-4.43, -12.1, -8.14]
+  t=322 s ['RLF (1, 2342, 65, 1, 524288, 345, 423852, 580774, 386094, 182866, 30, 529, 3295, 1387, 137, 2, 28942, 1, 53366, 1725)'] | x=-5.0 y=-12.0 alt=8.1 yaw=153 OFFBOARD
+      58eb pose ['RLF (1, -5.405449, -11.84243, -12.18516)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [488, 627, 1, 0, 877, -535, -1186, 814, 15335, 372, 78, 357, 1580, 2344]'] | host load 11.77 11.19 14
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 14494), ('flips_executed', 14494), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=337 s ['RLF (1, 2457, 65, 1, 524288, 364, 426939, 580774, 491443, 184157, 30, 559, 3475, 1387, 156, 2, 0, 0, 0, 0)'] | x=-6.7 y=-8.6 alt=8.1 yaw=49 OFFBOARD
+      58eb pose ['RLF (1, -6.315738, -7.973072, -12.17937)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [498, 644, 1, 0, 918, -634, -801, 813, 4776, 310, 78, 359, 1670, 2459]'] | host load 10.43 10.92 14
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 15182), ('flips_executed', 15182), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 6 ] GT [-4.35, -7.06, -8.11]
+  t=353 s ['RLF (1, 2569, 65, 1, 524288, 376, 428317, 580774, 537284, 184764, 30, 577, 3595, 1387, 85, 1, 29723, 1, 15483, 906)'] | x=-4.2 y=-7.1 alt=8.1 yaw=346 OFFBOARD
+      58eb pose ['RLF (1, -3.933743, -7.098313, -12.18674)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [500, 658, 1, 0, 985, -401, -708, 814, -1446, 521, 86, 399, 1759, 2573]'] | host load 11.18 11.05 14
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 15869), ('flips_executed', 15869), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=368 s ['RLF (1, 2684, 65, 1, 524288, 396, 427352, 580774, 386431, 184410, 330, 2716, 3936, 15796, 105, 6, 41903, 3, 224891, 7690)'] | x=-2.1 y=-10.6 alt=8.1 yaw=240 OFFBOARD
+      58eb pose ['RLF (1, -2.200886, -10.68685, -12.17278)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [44, 234, 20, 0, 1011, -217, -1064, 813, -12041, 306, 86, 402, 1851, 2688]'] | host load 11.05 11.04 13
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 16558), ('flips_executed', 16558), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 7 ] GT [-4.43, -12.09, -8.11]
+  t=383 s ['RLF (1, 2801, 65, 1, 524288, 409, 427126, 580774, 288710, 184305, 30, 629, 3925, 1387, 99, 2, 28920, 1, 62130, 1785)'] | x=-4.4 y=-12.0 alt=8.1 yaw=178 OFFBOARD
+      58eb pose ['RLF (1, -4.465219, -12.02, -12.18393)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [537, 731, 1, 0, 1083, -444, -1201, 813, 17801, 267, 92, 438, 1962, 2802]'] | host load 14.33 11.78 14
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 17244), ('flips_executed', 17244), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=398 s ['RLF (1, 2916, 65, 1, 524288, 427, 428557, 580774, 511436, 184969, 359, 2940, 4246, 17296, 147, 10, 42582, 6, 275898, 25596)'] | x=-6.9 y=-9.3 alt=8.1 yaw=72 OFFBOARD
+      58eb pose ['RLF (1, -6.798677, -8.888542, -12.18604)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [552, 753, 1, 0, 1123, -683, -898, 814, 7213, 406, 92, 439, 2044, 2916]'] | host load 12.52 11.51 14
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 17931), ('flips_executed', 17931), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=414 s ['RLF (1, 3028, 65, 1, 524288, 445, 429995, 580774, 493181, 185688, 33, 701, 4265, 1556, 111, 10, 26519, 3, 200913, 22072)'] | x=-3.4 y=-7.0 alt=8.1 yaw=14 OFFBOARD
+      58eb pose ['RLF (1, -3.04614, -6.948677, -12.18331)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [46, 238, 20, 0, 1152, -312, -696, 814, 1408, 438, 92, 444, 2127, 3031]'] | host load 10.85 11.19 13
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 18621), ('flips_executed', 18621), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=429 s ['RLF (1, 3143, 65, 1, 524288, 462, 431782, 580774, 494570, 186454, 41, 747, 4445, 1910, 99, 1, 39683, 2, 74623, 19006)'] | x=-0.1 y=-4.1 alt=8.1 yaw=81 OFFBOARD
+      58eb pose ['RLF (1, 0.01510199, -3.822198, -12.18172)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [578, 830, 1, 0, 1210, 0, -388, 814, 8055, 262, 92, 466, 2232, 3147]'] | host load 10.15 11.03 13
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 19311), ('flips_executed', 19311), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 8 ] GT [0.1, -3.05, -8.1]
+  t=444 s ['RLF (1, 3258, 65, 1, 524288, 475, 431287, 580774, 329573, 186215, 400, 3284, 4731, 19360, 132, 2, 28785, 2, 84187, 6812)'] | x=0.1 y=-1.3 alt=8.1 yaw=90 OFFBOARD
+      58eb pose ['RLF (1, 0.1217655, -1.021999, -12.17984)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [592, 858, 1, 0, 1273, 11, -112, 813, 9000, 291, 114, 539, 2342, 3261]'] | host load 9.60 10.85 13.
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 20001), ('flips_executed', 20001), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=460 s ['RLF (1, 3375, 65, 1, 524288, 492, 428740, 580774, 287391, 185108, 51, 816, 4715, 2736, 55, 0, 28301, 0, 0, 0)'] | x=1.1 y=1.4 alt=7.2 yaw=345 OFFBOARD
+      58eb pose ['RLF (1, 1.90091, 1.434559, -11.19345)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [601, 949, 1, 0, 1324, 185, 144, 717, -1429, 319, 114, 549, 2439, 3376]'] | host load 9.47 10.76 13.
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 20688), ('flips_executed', 20688), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=475 s ['RLF (1, 3490, 65, 1, 524288, 506, 424089, 580774, 272182, 183034, 408, 3361, 5036, 19653, 92, 3, 42328, 2, 203501, 5337)'] | x=2.6 y=-1.1 alt=5.9 yaw=219 OFFBOARD
+      58eb pose ['RLF (1, 2.597016, -1.158495, -9.954767)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [638, 1036, 1, 0, 1381, 265, -111, 593, -14062, 236, 114, 555, 2543, 3490]'] | host load 8.46 10.46 13.
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 21375), ('flips_executed', 21375), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=490 s ['RLF (1, 3594, 69, 1, 524288, 529, 423319, 580774, 418862, 182674, 425, 3500, 5272, 20271, 110, 5, 37510, 1, 128079, 4281)'] | x=0.2 y=-0.5 alt=4.7 yaw=92 OFFBOARD
+      58eb pose ['RLF (1, 0.1283795, -0.1726574, -8.725031)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [48, 340, 59, 0, 1375, 13, -21, 469, 9142, 340, 114, 556, 2645, 3602]'] | host load 9.46 10.59 13.
+      camera ["RLF [('phase_us', 32), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 22066), ('flips_executed', 22066), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [goto] reached (-0.38, -0.06) alt 3.99
+  [land] PX4 height -0.0 m, at rest 20 polls: forced disarm
+  t=506 s ['RLF (1, 3716, 69, 1, 524288, 535, 421885, 580774, 307734, 182053, 428, 3517, 5318, 20328, 106, 5, 38665, 2, 131286, 28115)'] | x=-0.4 y=-0.0 alt=-0.0 yaw=90 AUTO.LAND
+      58eb pose ['RLF (1, -0.3972826, -0.0368203, -4.06085)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [718, 1082, 1, 0, 1408, -40, -4, 1, 9016, 42, 178, 623, 2722, 3717]'] | host load 9.80 10.63 13.
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 22754), ('flips_executed', 22754), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [land] armed=False PX4 height -0.04 m at (-0.40, -0.04)
+  t=506 s ['RLF (1, 3718, 69, 1, 524288, 535, 421885, 580774, 307734, 182053, 428, 3517, 5318, 20328, 106, 5, 38665, 2, 131286, 28115)'] | x=-0.4 y=-0.0 alt=-0.0 yaw=90 AUTO.LAND
+      58eb pose ['RLF (1, -0.3978358, -0.03697624, -4.061425)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [718, 1082, 1, 0, 1408, -40, -4, 1, 9016, 53, 180, 625, 2724, 3719]'] | host load 9.80 10.63 13.
+      camera ["RLF [('phase_us', 33), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 22770), ('flips_executed', 22770), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  cpu: ["RLF [('mp_repl', 0), ('IDLE', 23), ('ctrlc', 0), ('health_led', 0), ('nav', 0), ('link_rx', 0), ('det_prep', 19), ('flow_pub', 28), ('DHCP thread', 0), ('tcpip_thread', 0), ('hw_wdog', 0), ('sentai_relief', 25), ('link_tx', 0), ('pmic_task', 0), ('m4_console_task', 0), ('btn_usb', 0), ('edgetpu_dfu_task', 0), ('cdc_ncm_task', 0), ('edgetpu_task', 0), ('app_main', 0), ('cam_tune', 0), ('Tmr Svc', 0), ('UsbHostTask', 0), ('m7_console_task_rx', 1), ('camera_task', 0), ('usb_device_task', 0), ('m7_console_task_tx', 0), ('ipc_tx_task', 0), ('ipc_rx_task', 0)]"]
+  forward camera: ['RLF (3622, 167, 1, 515, 112957, 48975, 9094, 53, 839, 5117)']
+  stop: ['RLF 0'] final ['RLF (0, 3721, 69, 1, 524288, 535, 421885, 580774, 307734, 182053, 428, 3517, 5318, 20328, 106, 5, 38665, 2, 131286, 28115)']
+  heading correction -7.49 deg (error left -0.01 deg) | landing pad: side 1.5 m at north 0.75 east -4.25
+  board map: 820 cells (107 safe), grid corner (-32.50, -32.50)
+DONE, board reset to its mission script, USB closed
+ at 20/10/5 % false: 86/74/53 % | >= 0.4 m: found 86 %, false 17.4 % (away from obstacles  3.9 %) | >= 0.8 m: found 74 %, false  9.6 % (away from obstacles  0.0 %) | height error -0.35 m
+grid_r5_board_q90          cells  813 (27 %) | AUC 0.893 | found at 20/10/5 % false: 85/73/59 % | >= 0.4 m: found 88 %, false 20.3 % (away from obstacles  6.1 %) | >= 0.8 m: found 76 %, false 10.9 % (away from obstacles  0.0 %) | height error -0.30 m
+dense evidence: 707 cells seen, 255 flagged | map with the dense veto:
+grid_r5_board_fused        cells  813 (27 %) | AUC 0.909 | found at 20/10/5 % false: 90/74/53 % | >= 0.4 m: found 92 %, false 21.0 % (away from obstacles  5.6 %) | >= 0.8 m: found 74 %, false  9.6 % (away from obstacles  0.0 %) | height error -0.37 m
+grid_r5_board_fused.npz: 813 cells, 227 obstacle | AUC 0.909 | AUC without free cells touching an obstacle 0.962
+  obstacles 0.0-0.8 m:  14 cells, found  79 % (map median 0.58 m)
+  obstacles 0.8-1.4 m:  49 cells, found  84 % (map median 0.95 m)
+  obstacles 1.4-2.2 m: 157 cells, found  95 % (map median 1.35 m)
+  obstacles 2.2-99.0 m:   7 cells, found 100 % (map median 0.60 m)
+  free cells 1 cell(s) from an obstacle:  406, flagged 27.8 %
+  free cells 2 cell(s) from an obstacle:  145, flagged  6.2 %
+  free cells 3 cell(s) from an obstacle:   26, flagged  3.8 %
+  free cells > 3 cell(s) from an obstacle:    9, flagged  0.0 %
+  landing squares 1.0 m: truly free  356, map calls free  158:  151 right (42 % of the truly free), 7 with an obstacle inside (4.4 % of the calls)
+  landing squares 1.5 m: truly free  170, map calls free   33:   31 right (18 % of the truly free), 2 with an obstacle inside (6.1 % of the calls)
+  landing squares 2.0 m: truly free   70, map calls free    5:    5 right (7 % of the truly free), 0 with an obstacle inside (0.0 % of the calls)
+  squares 1.0 m of board-safe cells: 17, with a true obstacle inside: 0 (0.0 %)
+  squares 1.5 m of board-safe cells: 1, with a true obstacle inside: 0 (0.0 %)
+  squares 1.0 m of board-safe cells against the plaza scan: 17, with an obstacle (>= 0.4 m) inside: 0 (0.0 %)
+  squares 1.5 m of board-safe cells against the plaza scan: 1, with an obstacle (>= 0.4 m) inside: 0 (0.0 %)
+  board landing pad: side 1.5 m at north 0.75 east -4.25 | plaza scan: highest inside the pad -0.03 m, inside the central 1 m -0.03 m, nearest obstacle (>= 0.4 m) 1.1 m from the centre -> PAD OK

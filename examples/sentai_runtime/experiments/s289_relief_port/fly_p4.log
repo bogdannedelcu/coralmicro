@@ -1,0 +1,78 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1982 (2026-12-07 02:00:00) board 58eb
+  [58eb pose stream] ['RLF (1, 55.8, 56.8, 10.9, 5, 5, 36, 393216)']
+  [path] low start, to north the short way, home leg 6.0 m: worst margin +0.8 m (hop_home at (-0.1, -0.4) alt 4.0: 2.3 m over what stands within 1.0 m, tall structure 17.1 m away)
+  [58eb pose at start] ['RLF (1, -0.3670818, -0.06926534, -4.06629)']
+  start: ['RLF 0']
+  [PX4] Arming & taking off to 10.0m...
+  [PX4] Moving to (-0.4, -0.1, alt=10.0m, yaw=270 deg)...
+  t= 15 s ['RLF (1, 107, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=-0.4 y=-0.1 alt=14.2 yaw=270 AUTO.TAKEOFF
+  [SETTLED] pos=(-0.35,-0.07) alt=10.06m yaw=270.3deg R=0.1 P=0.1
+  [goto] reached (-0.37, -0.08) alt 10.22
+  [lead-in] heading 0 deg at 10 m
+  [goto] reached (-0.37, -0.07) alt 5.20
+  [path] OFFBOARD engaged
+  t= 30 s ['RLF (1, 220, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=0.0 y=-0.1 alt=6.9 yaw=360 OFFBOARD
+  t= 45 s ['RLF (1, 333, 0, 1, 262144, 25, 264502, 406275, 208518, 113254, 3, 56, 237, 95, 122, 1, 28622, 1, 22862, 12381)'] | x=3.5 y=1.4 alt=7.0 yaw=89 OFFBOARD
+  t= 60 s ['RLF (1, 446, 0, 1, 262144, 39, 248020, 406275, 247985, 106350, 12, 104, 344, 431, 87, 2, 39818, 0, 0, 0)'] | x=3.9 y=6.0 alt=9.0 yaw=47 OFFBOARD
+  t= 75 s ['RLF (1, 558, 0, 1, 262144, 53, 270134, 422701, 410523, 115856, 23, 177, 490, 904, 102, 10, 38823, 2, 115739, 19314)'] | x=7.5 y=5.6 alt=9.0 yaw=282 OFFBOARD
+  [snap 0 ] GT [7.64, 4.9, -8.99]
+  t= 90 s ['RLF (1, 673, 0, 1, 262144, 64, 285588, 422701, 339810, 122672, 34, 281, 594, 1418, 83, 10, 42993, 2, 157533, 19250)'] | x=7.0 y=3.5 alt=9.0 yaw=208 OFFBOARD
+  t=105 s ['RLF (1, 786, 0, 1, 262144, 78, 296605, 422701, 239103, 127532, 46, 391, 734, 1852, 83, 3, 37132, 1, 178404, 19601)'] | x=3.6 y=4.8 alt=9.0 yaw=85 OFFBOARD
+  cpu in flight: ["RLF [('mp_repl', 0), ('IDLE', 35), ('link_tx', 0), ('ctrlc', 0), ('nav', 0), ('link_rx', 0), ('flow_pub', 27), ('health_led', 0), ('m7_console_task_tx', 0), ('DHCP thread', 0), ('tcpip_thread', 0), ('hw_wdog', 0), ('sentai_relief', 15), ('camera_task', 0), ('ipc_rx_task', 0), ('pmic_task', 0), ('m4_console_task', 0), ('btn_usb', 0), ('edgetpu_dfu_task', 0), ('edgetpu_task', 0), ('cdc_ncm_task', 0), ('app_main', 0), ('cam_tune', 0), ('Tmr Svc', 0), ('UsbHostTask', 0), ('m7_console_task_rx', 1), ('det_prep', 18), ('usb_device_task', 0), ('ipc_tx_task', 0)]"]
+  dense evidence, last keyframe (us): ['RLF 0']
+  t=121 s ['RLF (1, 900, 0, 1, 262144, 92, 297645, 422701, 353322, 127819, 54, 454, 874, 2143, 82, 9, 11551, 2, 189975, 21609)'] | x=6.8 y=7.6 alt=9.0 yaw=346 OFFBOARD
+  t=136 s ['RLF (1, 1013, 0, 1, 262144, 105, 308479, 429219, 382605, 132708, 66, 563, 1004, 2724, 102, 10, 42117, 3, 197274, 24065)'] | x=9.2 y=4.9 alt=9.0 yaw=270 OFFBOARD
+  [snap 1 ] GT [9.13, 4.9, -8.98]
+  t=151 s ['RLF (1, 1126, 0, 1, 262144, 118, 316314, 429219, 401788, 136318, 79, 693, 1134, 3408, 107, 10, 38851, 2, 233405, 11497)'] | x=7.2 y=2.3 alt=9.0 yaw=187 OFFBOARD
+  t=166 s ['RLF (1, 1239, 0, 1, 262144, 132, 321255, 464690, 225949, 138603, 89, 780, 1274, 3803, 80, 0, 41831, 2, 146445, 18252)'] | x=3.6 y=4.7 alt=9.0 yaw=89 OFFBOARD
+  t=181 s ['RLF (1, 1351, 0, 1, 262144, 146, 316876, 464690, 271264, 136758, 95, 832, 1420, 4054, 70, 10, 39161, 1, 27796, 27626)'] | x=6.2 y=8.3 alt=9.0 yaw=13 OFFBOARD
+  [snap 2 ] GT [7.17, 8.46, -9.02]
+  t=196 s ['RLF (1, 1465, 0, 1, 262144, 157, 314330, 464690, 311085, 135660, 103, 897, 1524, 4320, 67, 10, 0, 0, 0, 0)'] | x=8.3 y=8.2 alt=9.0 yaw=333 OFFBOARD
+  t=211 s ['RLF (1, 1579, 0, 1, 262144, 172, 313428, 464690, 314584, 135367, 118, 1041, 1674, 4959, 78, 10, 38466, 3, 145068, 10588)'] | x=10.6 y=4.6 alt=9.0 yaw=258 OFFBOARD
+  t=226 s ['RLF (1, 1692, 0, 1, 262144, 186, 314319, 464690, 311006, 135859, 132, 1177, 1814, 5595, 69, 8, 38704, 4, 98953, 41315)'] | x=7.6 y=1.5 alt=9.0 yaw=184 OFFBOARD
+  [snap 3 ] GT [7.09, 1.43, -8.97]
+  dense evidence, last keyframe (us): ['RLF 0']
+  t=241 s ['RLF (1, 1805, 0, 1, 262144, 197, 314647, 464690, 378734, 136061, 5, 305, 1937, 155, 110, 2, 44923, 1, 27829, 2424)'] | x=5.3 y=1.9 alt=9.0 yaw=140 OFFBOARD
+  t=256 s ['RLF (1, 1918, 0, 1, 262144, 211, 315492, 464690, 359463, 136499, 150, 1298, 2064, 6185, 90, 4, 43721, 0, 0, 0)'] | x=3.9 y=5.9 alt=9.0 yaw=48 OFFBOARD
+  t=271 s ['RLF (1, 2030, 0, 1, 262144, 225, 317504, 464690, 383662, 137397, 163, 1397, 2211, 6737, 105, 10, 42870, 2, 101376, 31263)'] | x=7.5 y=5.6 alt=9.0 yaw=283 OFFBOARD
+  [snap 4 ] GT [7.65, 4.97, -9.01]
+  t=287 s ['RLF (1, 2145, 0, 1, 262144, 234, 318806, 464690, 354870, 137970, 172, 1477, 2294, 7150, 77, 10, 10651, 3, 173731, 19512)'] | x=7.5 y=4.3 alt=9.0 yaw=236 OFFBOARD
+  t=302 s ['RLF (1, 2258, 0, 1, 262144, 249, 320378, 464690, 402872, 138666, 186, 1610, 2444, 7662, 103, 9, 38975, 1, 237447, 6870)'] | x=4.0 y=3.9 alt=9.0 yaw=111 OFFBOARD
+  t=317 s ['RLF (1, 2371, 0, 1, 262144, 263, 316076, 464690, 206649, 136822, 188, 1643, 2584, 7742, 78, 2, 38917, 2, 157931, 4709)'] | x=2.0 y=6.4 alt=9.0 yaw=194 OFFBOARD
+  t=332 s ['RLF (1, 2483, 0, 1, 262144, 277, 312156, 464690, 228783, 135113, 7, 375, 2727, 279, 113, 4, 0, 0, 0, 0)'] | x=0.6 y=3.7 alt=8.6 yaw=270 OFFBOARD
+  t=347 s ['RLF (1, 2590, 2, 1, 524288, 297, 313538, 464690, 405030, 135847, 21, 467, 2908, 1374, 107, 5, 44900, 0, 0, 0)'] | x=0.6 y=-1.0 alt=7.5 yaw=270 OFFBOARD
+  [snap 5 ] GT [0.66, -1.11, -7.46]
+  [goto] reached (-0.37, -0.12) alt 4.00
+  t=362 s ['RLF (1, 2702, 3, 1, 524288, 307, 313619, 464690, 327043, 135896, 27, 503, 2999, 1673, 137, 5, 24273, 5, 222184, 5298)'] | x=-0.4 y=-0.1 alt=4.0 yaw=270 OFFBOARD
+  [land] PX4 height -0.0 m, at rest 20 polls: forced disarm
+  [land] armed=False PX4 height -0.02 m at (-0.37, -0.09)
+  t=375 s ['RLF (1, 2809, 3, 1, 524288, 308, 313622, 464690, 314460, 135895, 208, 1813, 3027, 8409, 83, 6, 26276, 3, 84175, 41149)'] | x=-0.4 y=-0.1 alt=-0.0 yaw=270 AUTO.LAND
+  cpu: ["RLF [('mp_repl', 0), ('IDLE', 27), ('link_tx', 0), ('nav', 0), ('link_rx', 0), ('det_prep', 21), ('health_led', 0), ('flow_pub', 30), ('DHCP thread', 0), ('tcpip_thread', 0), ('hw_wdog', 0), ('sentai_relief', 18), ('ctrlc', 0), ('pmic_task', 0), ('m4_console_task', 0), ('btn_usb', 0), ('edgetpu_dfu_task', 0), ('edgetpu_task', 0), ('cdc_ncm_task', 0), ('app_main', 0), ('cam_tune', 0), ('m7_console_task_rx', 1), ('Tmr Svc', 0), ('UsbHostTask', 0), ('camera_task', 0), ('usb_device_task', 0), ('m7_console_task_tx', 0), ('ipc_tx_task', 0), ('ipc_rx_task', 0)]"]
+  forward camera: ['RLF (2795, 17, 2, 305, 111334, 48176, 7849, 28, 512, 3009)']
+  stop: ['RLF 0'] final ['RLF (0, 2811, 3, 1, 524288, 308, 313622, 464690, 314460, 135895, 208, 1813, 3027, 8409, 83, 6, 26276, 3, 84175, 41149)']
+  heading correction -8.29 deg (error left 0.06 deg) | landing pad: side 1.0 m at north 1.50 east -6.50
+  board map: 517 cells (58 safe), grid corner (-32.50, -32.50)
+DONE, board reset to its mission script, USB closed
+fe
+grid_p4_board_q85          cells  515 (15 %) | AUC 0.867 | found at 20/10/5 % false: 76/59/36 % | >= 0.4 m: found 85 %, false 23.9 % (away from obstacles  5.3 %) | >= 0.8 m: found 63 %, false 13.3 % (away from obstacles  0.0 %) | height error -0.38 m
+grid_p4_board_q90          cells  515 (15 %) | AUC 0.858 | found at 20/10/5 % false: 74/61/38 % | >= 0.4 m: found 87 %, false 28.0 % (away from obstacles  6.8 %) | >= 0.8 m: found 67 %, false 16.3 % (away from obstacles  0.0 %) | height error -0.33 m
+dense evidence: 424 cells seen, 162 flagged | map with the dense veto:
+grid_p4_board_fused        cells  515 (15 %) | AUC 0.867 | found at 20/10/5 % false: 76/59/36 % | >= 0.4 m: found 89 %, false 28.5 % (away from obstacles  6.8 %) | >= 0.8 m: found 63 %, false 13.3 % (away from obstacles  0.0 %) | height error -0.35 m
+grid_p4_board_fused.npz: 515 cells, 147 obstacle | AUC 0.867 | AUC without free cells touching an obstacle 0.952
+  obstacles 0.0-0.8 m:   5 cells, found 100 % (map median 0.60 m)
+  obstacles 0.8-1.4 m:  42 cells, found  76 % (map median 0.62 m)
+  obstacles 1.4-2.2 m:  96 cells, found  96 % (map median 1.25 m)
+  obstacles 2.2-99.0 m:   4 cells, found  50 % (map median 0.80 m)
+  free cells 1 cell(s) from an obstacle:  235, flagged 40.9 %
+  free cells 2 cell(s) from an obstacle:  118, flagged  5.9 %
+  free cells 3 cell(s) from an obstacle:   15, flagged 13.3 %
+  landing squares 1.0 m: truly free  249, map calls free   84:   80 right (32 % of the truly free), 4 with an obstacle inside (4.8 % of the calls)
+  landing squares 1.5 m: truly free  133, map calls free   13:   12 right (9 % of the truly free), 1 with an obstacle inside (7.7 % of the calls)
+  landing squares 2.0 m: truly free   62, map calls free    0:    0 right (0 % of the truly free), 0 with an obstacle inside (0.0 % of the calls)
+  squares 1.0 m of board-safe cells: 3, with a true obstacle inside: 0 (0.0 %)
+  squares 1.5 m of board-safe cells: 0, with a true obstacle inside: 0 (0.0 %)
+  squares 1.0 m of board-safe cells against the plaza scan: 3, with an obstacle (>= 0.4 m) inside: 0 (0.0 %)
+  squares 1.5 m of board-safe cells against the plaza scan: 0, with an obstacle (>= 0.4 m) inside: 0 (0.0 %)
+  board landing pad: side 1.0 m at north 1.50 east -6.50 | plaza scan: highest inside the pad -0.03 m, inside the central 1 m -0.03 m, nearest obstacle (>= 0.4 m) 1.3 m from the centre -> PAD OK

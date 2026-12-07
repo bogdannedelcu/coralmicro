@@ -7,6 +7,11 @@ import glob, json, math, os, subprocess, sys, threading, time
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); S287 = os.path.join(os.path.dirname(HERE), "s287_local_map_forgetting")
 TAG = sys.argv[1]; DIV = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[1] != "check" else 3
+# A tag is used once: a second flight under the same tag overwrites the truth snapshots, the board map and the
+# log of the first (it happened on 2026-12-07 with r1 .. r7, see README).
+if TAG != "check" and (os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fly_%s.log" % TAG)) and os.environ.get("TAG_REUSE", "0") != "1"
+                       and os.path.getsize(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fly_%s.log" % TAG)) > 200):
+    sys.exit("tag %s was already flown (fly_%s.log exists): choose a new tag" % (TAG, TAG))
 CHECK_YAW = float(sys.argv[2]) if TAG == "check" and len(sys.argv) > 2 else 170.0   # fly_relief.py check <heading deg>: path check only
 LOOP_ALT = float(os.environ.get("LOOP_ALT", "7.0"))
 PATH = os.environ.get("PATH_KIND", "eight")     # eight: short figure-eight at 5-7.5 m; shark: spirals and double laps, 5-9 m; wide: the facade path at 11 m
@@ -106,6 +111,8 @@ def main():
             if ncpu == 8: show("  cpu in flight: " + str(q("sentai.rtos.cpu_usage()", 6.0))[:900])
             if ncpu in (8, 16): show("  dense evidence, last keyframe (us): " + str(q("sentai.flow.gray_snap(16395, 1, 10)", 6.0))[:60])
             show("  t=%3.0f s %s | x=%.1f y=%.1f alt=%.1f yaw=%.0f %s" % (time.time() - t0, q("sentai.flow.gray_snap(0, 1, 9)"), s["x"], s["y"], s["alt_rel"], s["yaw_deg"], s["mode"]))
+            show("      58eb pose %s | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1: %s" % (str(q("sentai.link.pose()[:4]"))[:70], str(q("[sentai.flow.gray_snap(16390 + k, 1, 10) for k in range(9, 27)]"))[:170] + " | host load " + open("/proc/loadavg").read()[:14]))
+            show("      camera " + str(q("(lambda d: [(k, d[k]) for k in ('phase_us', 'stale_skips', 'phase_drift', 'csi_queue_faults', 'flips_deferred', 'flips_executed', 'switch_fallback', 'grab_retry', 'stall_count', 'autotrims', 'genlock_ok', 'pretrim_lines')])(sentai.camera.stats())"))[:420])
         show("  cpu: " + str(q("sentai.rtos.cpu_usage()", 6.0))[:900])
         if FWD: show("  forward camera: " + str(q("sentai.flow.gray_snap(1, 1, 9)")))
         show("  stop: " + str(q("sentai.flow.gray_snap(0, 1, 8)")) + " final " + str(q("sentai.flow.gray_snap(0, 1, 9)")))

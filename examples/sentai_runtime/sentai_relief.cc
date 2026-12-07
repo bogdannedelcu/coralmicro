@@ -58,11 +58,22 @@ constexpr float BASE_MIN = 0.04f, BASE_MAX = 0.18f;
 constexpr float STEP_MIN = SENTAI_RELIEF_STEP_MIN;   // least move between kept frames, as a share of the height (0 = keep all)
 constexpr float FB_MAX = 0.20f;                    // forward-backward tracking error (px); 0.5 let tracks straddling an obstacle edge through (EXP-s289)
 constexpr float RANSAC_PX = 0.7f;
+// Dropping whole pairs on that sign is OFF.  On the recordings it adds only flight f2 (0.798 -> 0.818) and, by
+// AgentNeon's count, drops 26 % of the pairs over empty ground (corners off the model are then noise, as often
+// below as above).  It was never judged on the board: the two flights flown with it (m3, n4) lost their pairs
+// to exchanged camera labels, not to this gate (see swap_guard in sentai_relief_task.cc).  The weighted fit
+// below stays on.  Candidate replacement: agent2/safe_neg_gate (G1_B5), reproduced on the host, not flown.
 #ifndef SENTAI_RELIEF_NEG_GATE
-#define SENTAI_RELIEF_NEG_GATE 1
+#define SENTAI_RELIEF_NEG_GATE 0
 #endif
 constexpr bool NEG_GATE = SENTAI_RELIEF_NEG_GATE != 0;
-constexpr float NEG_SHARE = 0.08f, NEG_RATIO = 0.7f;   // pair dropped: corners below the ground > 8 % of all and > 0.7 x those above
+#ifndef SENTAI_RELIEF_NEG_WEIGHT
+#define SENTAI_RELIEF_NEG_WEIGHT 2
+#endif
+constexpr int NEG_WEIGHT = SENTAI_RELIEF_NEG_WEIGHT;            // ground fit: each corner below the model costs this many inliers (0 = off)
+// Pair dropped when corners below the ground are more than NEG_SHARE of all and more than NEG_RATIO x those
+// above it (0.08 / 0.7 without the weighted fit, 0.10 / 1.0 with it; AgentNeon, agent2/f2_diag).
+constexpr float NEG_SHARE = NEG_WEIGHT > 0 ? 0.10f : 0.08f, NEG_RATIO = NEG_WEIGHT > 0 ? 1.0f : 0.7f;
 constexpr float INLIER_MIN = 0.42f;
 constexpr float SCALE_MIN = 0.72f, SCALE_MAX = 1.25f;
 constexpr float EIG_RATIO = 20.0f;
@@ -527,7 +538,10 @@ inline bool plane_fit(const float (*src)[2], const float (*dst)[2], const int16_
     return PLANE_DOF == 4 ? sim_fit(src, dst, idx, n, out) : hom_fit(src, dst, idx, n, out);
 }
 
-int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, Hom* out, uint8_t* inl) {
+// (ux, uy): unit vector of the baseline in the image.  A corner off the model AGAINST the baseline would lie
+// below the ground; a model with such corners sits on something above the ground (a crowd) and is scored
+// down, so the fit prefers the lowest plane (NEG_WEIGHT 0: plain inlier count).
+int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, float ux, float uy, Hom* out, uint8_t* inl) {
     float src[MAXC][2], dst[MAXC][2];
     int16_t idx[MAXC];
     const double sc = 1.0 / 80.0;
@@ -537,9 +551,10 @@ int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, Hom* o
     }
     const double thr2 = (RANSAC_PX * sc) * (RANSAC_PX * sc);
     uint32_t rng = 0x1234567u;
-    int best = 0;
+    int best = 0, best_sv = -1000000;
     Hom hb;
     memset(&hb, 0, sizeof(hb));
+    const double neg_thr = RANSAC_PX * sc;
     const int early_thr = static_cast<int>(0.72f * static_cast<float>(n));
     for (int it = 0; it < RANSAC_ITERS; ++it) {
         int16_t pick[4];
@@ -551,16 +566,18 @@ int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, Hom* o
         }
         Hom hc;
         if (!ok || !plane_fit(src, dst, pick, PLANE_PICK, &hc)) continue;
-        int cnt = 0;
+        int cnt = 0, n_neg = 0;
         for (int i = 0; i < n; ++i) {
             double u, v;
             hom_apply(hc, src[i][0], src[i][1], &u, &v);
             const double du = u - dst[i][0], dv = v - dst[i][1];
-            cnt += (du * du + dv * dv < thr2) ? 1 : 0;
+            if (du * du + dv * dv < thr2) ++cnt;
+            else if (du * ux + dv * uy < -neg_thr) ++n_neg;
         }
-        if (cnt > best) {
-            best = cnt; hb = hc;
-            if (best >= early_thr && it >= 12) break;
+        const int sv = cnt - NEG_WEIGHT * n_neg;
+        if (cnt >= PLANE_MIN && sv > best_sv) {
+            best_sv = sv; best = cnt; hb = hc;
+            if (sv >= early_thr && it >= 12) break;
         }
     }
     if (best < PLANE_MIN) return 0;
@@ -678,7 +695,8 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     if (n_ok < 20) { g->st.pairs_lk_fail++; return false; }
     Hom hr;
     uint8_t inl[MAXC];
-    const int n_in = hom_ransac(a, q0, n_ok, &hr, inl);
+    const float bnu = hypotf(bpx, bpy) + 1e-6f;
+    const int n_in = hom_ransac(a, q0, n_ok, bpx / bnu, bpy / bnu, &hr, inl);
     g->st.us_plane += now_us() - t_c;
     if (n_in == 0 || static_cast<float>(n_in) < INLIER_MIN * static_cast<float>(n_ok)) { g->st.pairs_h_fail++; return false; }
     // Scale check: image shift of the ground between the two frames against the pose baseline.  hr maps the

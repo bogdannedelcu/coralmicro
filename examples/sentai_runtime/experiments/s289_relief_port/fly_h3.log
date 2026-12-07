@@ -1,0 +1,104 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1985 (2026-12-07 02:55:15) board 58eb
+  [58eb pose stream] ['RLF (1, 56.3, 57.3, 10.8, 16, 19, 38, 327680)']
+  [path] low start, to north the short way, home leg 3.0 m: worst margin +0.8 m (descent_36 at (0.2, -0.1) alt 4.0: 2.3 m over what stands within 1.0 m, tall structure 16.8 m away)
+  [58eb pose at start] ['RLF (1, -0.3001748, -0.07194448, -4.052969)']
+  start: ['RLF 0']
+  [PX4] Arming & taking off to 10.0m...
+  [PX4] Moving to (-0.3, -0.1, alt=10.0m, yaw=90 deg)...
+  t= 15 s ['RLF (1, 111, 0, 2, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=-0.3 y=-0.1 alt=14.1 yaw=90 AUTO.TAKEOFF
+      58eb pose ['RLF (1, -0.2846162, -0.08038418, -18.14804)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [0, 0, 0, 0, 75, -28, -8, 1416, 8997, 126, 38, 48, 62, 111]'] | host load 14.17 18.34 20
+  [SETTLED] pos=(-0.31,-0.07) alt=10.30m yaw=89.9deg R=0.2 P=-0.1
+  [goto] reached (-0.29, -0.08) alt 10.29
+  [lead-in] heading 355 deg at 10 m
+  [goto] reached (-0.31, -0.06) alt 5.55
+  [path] OFFBOARD engaged
+  t= 30 s ['RLF (1, 225, 0, 2, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=-0.3 y=-0.1 alt=6.0 yaw=0 OFFBOARD
+      58eb pose ['RLF (1, -0.2450768, -0.06333023, -9.966645)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [0, 0, 0, 0, 189, -27, -6, 594, 16, 171, 65, 103, 141, 226]'] | host load 13.55 18.00 20
+  t= 45 s ['RLF (1, 339, 0, 2, 262144, 26, 260027, 406240, 230279, 111983, 9, 82, 243, 308, 92, 0, 0, 0, 0, 0)'] | x=3.5 y=-1.3 alt=5.8 yaw=284 OFFBOARD
+      58eb pose ['RLF (1, 3.600988, -1.487383, -9.870741)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [115, 88, 0, 0, 191, 358, -143, 581, -7672, 278, 65, 119, 249, 340]'] | host load 14.41 17.97 20
+  t= 61 s ['RLF (1, 432, 13, 2, 524288, 49, 355794, 596017, 596017, 153011, 26, 209, 491, 1168, 168, 10, 30761, 0, 257026, 21455)'] | x=1.1 y=-4.0 alt=6.0 yaw=157 OFFBOARD
+      58eb pose ['RLF (1, 1.033917, -3.93797, -10.11875)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [149, 132, 0, 0, 191, 113, -398, 605, 15772, 357, 65, 119, 304, 440]'] | host load 15.17 17.95 20
+  t= 76 s ['RLF (1, 523, 39, 2, 524288, 72, 407605, 596017, 460083, 175599, 9, 136, 703, 308, 57, 0, 39773, 0, 8096, 919)'] | x=0.3 y=-0.7 alt=6.3 yaw=31 OFFBOARD
+      58eb pose ['RLF (1, 0.5860129, -0.4279433, -10.34235)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [154, 135, 0, 0, 191, 52, -47, 628, 3070, 306, 65, 120, 360, 529]'] | host load 18.22 18.46 20
+  t= 91 s ['RLF (1, 640, 40, 2, 524288, 101, 372533, 596017, 248983, 160232, 53, 488, 1005, 2823, 116, 2, 38790, 1, 9963, 15322)'] | x=3.7 y=-1.8 alt=6.5 yaw=264 OFFBOARD
+      58eb pose ['RLF (1, 3.681041, -2.160621, -10.58525)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [242, 277, 0, 0, 191, 368, -208, 652, -9581, 270, 66, 127, 463, 642]'] | host load 20.95 19.05 20
+  t=106 s ['RLF (1, 732, 55, 2, 524288, 124, 386646, 596017, 506291, 166563, 68, 653, 1243, 3770, 187, 10, 37917, 2, 278620, 33666)'] | x=0.6 y=-4.0 alt=7.2 yaw=180 OFFBOARD
+      58eb pose ['RLF (1, 0.2728854, -4.064517, -11.28633)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [274, 315, 0, 0, 191, 45, -406, 716, -17993, 347, 67, 133, 525, 740]'] | host load 21.04 19.19 20
+  cpu in flight: ["RLF [('sentai_relief', 26), ('mp_repl', 0), ('link_tx', 0), ('IDLE', 23), ('ctrlc', 0), ('nav', 0), ('link_rx', 0), ('health_led', 0), ('flow_pub', 27), ('DHCP thread', 0), ('tcpip_thread', 0), ('hw_wdog', 0), ('camera_task', 0), ('ipc_rx_task', 0), ('pmic_task', 0), ('m4_console_task', 0), ('btn_usb', 0), ('edgetpu_dfu_task', 0), ('cdc_ncm_task', 0), ('edgetpu_task', 0), ('app_main', 0), ('cam_tune', 0), ('Tmr Svc', 0), ('UsbHostTask', 0), ('usb_device_task', 0), ('m7_console_task_tx', 0), ('m7_console_task_rx', 1), ('det_prep', 18), ('ipc_tx_task', 0)]"]
+  dense evidence, last keyframe (us): ['RLF 131122']
+  t=122 s ['RLF (1, 836, 73, 2, 524288, 145, 399434, 596017, 516767, 172463, 89, 851, 1445, 5368, 166, 10, 45059, 2, 88637, 16817)'] | x=-3.7 y=-4.1 alt=8.2 yaw=180 OFFBOARD
+      58eb pose ['RLF (1, -4.388764, -4.085999, -12.23691)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [274, 319, 0, 0, 211, -431, -409, 818, 17999, 376, 68, 148, 594, 839]'] | host load 18.90 18.81 20
+  [snap 0 ] GT [-6.31, -4.1, -8.16]
+  t=137 s ['RLF (1, 953, 73, 2, 524288, 158, 404329, 596017, 352833, 174534, 26, 312, 1520, 983, 134, 0, 28887, 0, 0, 0)'] | x=-6.8 y=-4.2 alt=8.2 yaw=208 OFFBOARD
+      58eb pose ['RLF (1, -6.960341, -4.222705, -12.2292)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [22, 109, 77, 0, 277, -692, -420, 817, -15103, 431, 90, 195, 683, 954]'] | host load 18.65 18.75 20
+  t=152 s ['RLF (1, 1067, 73, 2, 524288, 172, 406578, 596017, 428092, 175428, 116, 1089, 1711, 6680, 110, 9, 24419, 3, 239918, 7333)'] | x=-7.1 y=-6.8 alt=8.2 yaw=335 OFFBOARD
+      58eb pose ['RLF (1, -7.010717, -6.879446, -12.24627)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [302, 320, 0, 0, 335, -707, -685, 819, -2563, 373, 90, 195, 745, 1067]'] | host load 16.57 18.29 20
+  [snap 1 ] GT [-4.28, -7.07, -8.2]
+  t=167 s ['RLF (1, 1180, 73, 2, 524288, 185, 408096, 596017, 444883, 176009, 129, 1212, 1841, 7302, 145, 8, 42936, 2, 250389, 18291)'] | x=-4.4 y=-7.1 alt=8.2 yaw=0 OFFBOARD
+      58eb pose ['RLF (1, -4.311284, -7.11937, -12.24181)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [306, 323, 0, 0, 395, -433, -712, 818, 3, 173, 96, 238, 830, 1181]'] | host load 15.54 17.98 19
+  t=182 s ['RLF (1, 1293, 73, 2, 524288, 203, 411683, 596017, 510125, 177532, 140, 1302, 2023, 7835, 148, 7, 42366, 0, 10300, 15713)'] | x=-1.8 y=-4.4 alt=8.2 yaw=104 OFFBOARD
+      58eb pose ['RLF (1, -1.849007, -4.086123, -12.23607)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [336, 384, 0, 0, 436, -183, -417, 818, 10407, 488, 96, 240, 891, 1295]'] | host load 15.37 17.80 19
+  t=198 s ['RLF (1, 1406, 73, 2, 524288, 218, 415718, 596017, 441981, 179303, 153, 1401, 2178, 8575, 140, 5, 39433, 1, 167958, 34169)'] | x=-4.2 y=-2.1 alt=8.2 yaw=180 OFFBOARD
+      58eb pose ['RLF (1, -4.221608, -2.060167, -12.24614)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [341, 438, 0, 0, 489, -422, -208, 819, 17990, 194, 97, 253, 948, 1409]'] | host load 16.19 17.84 19
+  [snap 2 ] GT [-4.34, -2.1, -8.16]
+  t=213 s ['RLF (1, 1519, 73, 2, 524288, 235, 417289, 596017, 485363, 180001, 171, 1555, 2351, 9381, 139, 7, 39559, 5, 292754, 18844)'] | x=-6.8 y=-4.4 alt=8.2 yaw=271 OFFBOARD
+      58eb pose ['RLF (1, -6.775558, -4.516691, -12.23505)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [29, 143, 77, 0, 532, -677, -445, 818, -8814, 505, 98, 264, 1003, 1524]'] | host load 14.97 17.49 19
+  t=228 s ['RLF (1, 1634, 73, 2, 524288, 253, 418151, 596017, 496942, 180514, 188, 1689, 2524, 10039, 136, 6, 41320, 0, 37109, 31792)'] | x=-4.1 y=-7.1 alt=8.2 yaw=343 OFFBOARD
+      58eb pose ['RLF (1, -3.693853, -7.127823, -12.23731)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [371, 463, 0, 0, 577, -375, -712, 818, -1724, 332, 98, 264, 1068, 1638]'] | host load 14.23 17.20 19
+  dense evidence, last keyframe (us): ['RLF 132940']
+  t=243 s ['RLF (1, 1751, 73, 2, 524288, 272, 418019, 596017, 430108, 180463, 34, 485, 2610, 1462, 73, 2, 23377, 0, 0, 0)'] | x=-2.0 y=-10.5 alt=8.2 yaw=238 OFFBOARD
+      58eb pose ['RLF (1, -2.149712, -10.81295, -12.24859)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [392, 484, 0, 0, 620, -211, -1073, 819, -12220, 379, 98, 267, 1161, 1752]'] | host load 14.83 17.20 19
+  [snap 3 ] GT [-4.36, -12.11, -8.17]
+  t=259 s ['RLF (1, 1865, 73, 2, 524288, 284, 417558, 596017, 291414, 180246, 216, 1915, 2831, 11307, 100, 3, 42316, 3, 200976, 28636)'] | x=-4.3 y=-12.0 alt=8.2 yaw=174 OFFBOARD
+      58eb pose ['RLF (1, -4.429475, -12.04024, -12.24082)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [407, 509, 0, 0, 686, -439, -1203, 818, 17524, 364, 106, 301, 1270, 1866]'] | host load 14.13 16.93 19
+  t=274 s ['RLF (1, 1979, 73, 2, 524288, 303, 420323, 596017, 534004, 181503, 235, 2064, 3021, 12446, 162, 10, 39601, 4, 319002, 40242)'] | x=-6.7 y=-9.0 alt=8.2 yaw=69 OFFBOARD
+      58eb pose ['RLF (1, -6.678624, -8.830696, -12.22871)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [31, 169, 77, 0, 721, -670, -889, 817, 6961, 393, 106, 302, 1362, 1980]'] | host load 13.46 16.64 19
+  t=289 s ['RLF (1, 2091, 73, 2, 524288, 321, 422619, 596017, 486216, 182581, 251, 2211, 3206, 13294, 127, 8, 12376, 2, 111839, 4755)'] | x=-3.3 y=-7.0 alt=8.2 yaw=14 OFFBOARD
+      58eb pose ['RLF (1, -2.85556, -6.945521, -12.23786)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [431, 566, 0, 0, 762, -291, -696, 818, 1592, 358, 106, 309, 1441, 2095]'] | host load 15.01 16.80 19
+  t=304 s ['RLF (1, 2208, 73, 2, 524288, 338, 423670, 596017, 492595, 183066, 262, 2305, 3371, 13845, 139, 9, 12298, 3, 297934, 24459)'] | x=0.0 y=-4.2 alt=8.2 yaw=81 OFFBOARD
+      58eb pose ['RLF (1, 0.1114787, -3.792988, -12.24588)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [443, 623, 0, 0, 811, 10, -387, 819, 8114, 311, 106, 328, 1543, 2209]'] | host load 14.72 16.63 19
+  t=319 s ['RLF (1, 2320, 73, 2, 524288, 353, 423198, 596017, 382000, 182825, 272, 2393, 3529, 14300, 142, 5, 42646, 1, 131038, 35898)'] | x=0.2 y=-0.0 alt=8.2 yaw=90 OFFBOARD
+      58eb pose ['RLF (1, 0.1740258, -0.1385825, -12.2372)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [457, 681, 0, 0, 863, 17, -12, 818, 9001, 152, 116, 393, 1655, 2324]'] | host load 16.16 16.85 19
+  [snap 4 ] GT [0.21, -0.03, -8.16]
+  t=335 s ['RLF (1, 2435, 73, 2, 524288, 364, 421959, 596017, 290650, 182226, 279, 2435, 3637, 14626, 100, 2, 39213, 0, 121641, 17972)'] | x=1.6 y=1.4 alt=7.3 yaw=354 OFFBOARD
+      58eb pose ['RLF (1, 1.761296, 1.420498, -11.33282)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [31, 293, 79, 0, 929, 171, 142, 729, -566, 330, 120, 419, 1753, 2438]'] | host load 17.26 17.04 19
+  t=350 s ['RLF (1, 2551, 73, 2, 524288, 379, 416469, 596017, 245289, 179805, 280, 2459, 3780, 14648, 81, 2, 23955, 2, 206822, 4056)'] | x=2.9 y=-0.9 alt=6.1 yaw=228 OFFBOARD
+      58eb pose ['RLF (1, 2.849289, -1.008667, -10.11724)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [484, 837, 0, 0, 991, 288, -97, 607, -13191, 269, 120, 422, 1854, 2552]'] | host load 18.10 17.20 19
+  t=365 s ['RLF (1, 2651, 79, 2, 524288, 399, 415528, 596017, 472204, 179418, 295, 2562, 3990, 15152, 132, 5, 12641, 1, 299952, 5931)'] | x=0.4 y=-0.8 alt=4.8 yaw=103 OFFBOARD
+      58eb pose ['RLF (1, 0.2558615, -0.4502326, -8.876381)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [31, 294, 106, 0, 1005, 27, -50, 484, 10142, 309, 120, 426, 1954, 2660]'] | host load 16.96 17.01 19
+  [goto] reached (-0.28, -0.10) alt 3.99
+  t=380 s ['RLF (1, 2772, 80, 2, 524288, 407, 414455, 596017, 337544, 178955, 299, 2586, 4055, 15228, 113, 5, 38422, 1, 161691, 16449)'] | x=-0.3 y=-0.1 alt=-0.0 yaw=90 AUTO.LAND
+      58eb pose ['RLF (1, -0.3186595, -0.07193193, -4.071331)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [583, 886, 0, 0, 1027, -32, -7, 1, 9006, 56, 172, 487, 2041, 2773]'] | host load 18.19 17.27 19
+  [land] PX4 height -0.0 m, at rest 20 polls: forced disarm
+  [land] armed=False PX4 height -0.04 m at (-0.32, -0.07)
+  t=383 s ['RLF (1, 2795, 80, 2, 524288, 407, 414455, 596017, 337544, 178955, 299, 2586, 4055, 15228, 113, 5, 38422, 1, 161691, 16449)'] | x=-0.3 y=-0.1 alt=-0.0 yaw=90 AUTO.LAND
+      58eb pose ['RLF (1, -0.3191115, -0.07009378, -4.056008)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames: ['RLF [583, 886, 0, 0, 1027, -32, -7, 0, 9002, 66, 195, 510, 2064, 2796]'] | host load 18.19 17.27 19
+  cpu: ["RLF [('m7_console_task_rx', 1), ('mp_repl', 0), ('IDLE', 18), ('ctrlc', 0), ('link_tx', 0), ('det_prep', 20), ('nav', 0), ('link_rx', 0), ('health_led', 0), ('flow_pub', 30), ('DHCP thread', 0), ('sentai_relief', 27), ('hw_wdog', 0), ('tcpip_thread', 0), ('pmic_task', 0), ('m4_console_task', 0), ('btn_usb', 0), ('edgetpu_dfu_task', 0), ('cdc_ncm_task', 0), ('edgetpu_task', 0), ('app_main', 0), ('cam_tune', 0), ('Tmr Svc', 0), ('UsbHostTask', 0), ('camera_task', 0), ('usb_device_task', 0), ('m7_console_task_tx', 0), ('ipc_tx_task', 0), ('ipc_rx_task', 0)]"]
+  forward camera: ['RLF (2737, 140, 1, 394, 123914, 53425, 9378, 53, 715, 3919)']
+  stop: ['RLF 0'] final ['RLF (0, 2798, 80, 2, 524288, 407, 414455, 596017, 337544, 178955, 299, 2586, 4055, 15228, 113, 5, 38422, 1, 161691, 16449)']
+  heading correction -7.56 deg (error left 0.01 deg) | landing pad: side 1.0 m at north 1.00 east -4.00
+  board map: 817 cells (99 safe), grid corner (-32.50, -32.50)
+DONE, board reset to its mission script, USB closed
+ at 20/10/5 % false: 86/70/44 % | >= 0.4 m: found 86 %, false 19.7 % (away from obstacles  5.9 %) | >= 0.8 m: found 72 %, false 10.8 % (away from obstacles  1.0 %) | height error -0.34 m
+grid_r3_board_q90          cells  791 (28 %) | AUC 0.874 | found at 20/10/5 % false: 86/70/49 % | >= 0.4 m: found 87 %, false 22.2 % (away from obstacles  7.8 %) | >= 0.8 m: found 74 %, false 12.4 % (away from obstacles  1.0 %) | height error -0.29 m
+dense evidence: 674 cells seen, 246 flagged | map with the dense veto:
+grid_r3_board_fused        cells  791 (28 %) | AUC 0.883 | found at 20/10/5 % false: 78/70/44 % | >= 0.4 m: found 92 %, false 24.1 % (away from obstacles  8.3 %) | >= 0.8 m: found 72 %, false 10.8 % (away from obstacles  1.0 %) | height error -0.34 m
+grid_r3_board_fused.npz: 791 cells, 201 obstacle | AUC 0.883 | AUC without free cells touching an obstacle 0.941
+  obstacles 0.0-0.8 m:  11 cells, found  91 % (map median 0.60 m)
+  obstacles 0.8-1.4 m:  35 cells, found  77 % (map median 0.60 m)
+  obstacles 1.4-2.2 m: 147 cells, found  96 % (map median 1.35 m)
+  obstacles 2.2-99.0 m:   8 cells, found  75 % (map median 0.60 m)
+  free cells 1 cell(s) from an obstacle:  385, flagged 32.5 %
+  free cells 2 cell(s) from an obstacle:  148, flagged  8.1 %
+  free cells 3 cell(s) from an obstacle:   36, flagged 13.9 %
+  free cells > 3 cell(s) from an obstacle:   21, flagged  0.0 %
+  landing squares 1.0 m: truly free  362, map calls free  134:  127 right (35 % of the truly free), 7 with an obstacle inside (5.2 % of the calls)
+  landing squares 1.5 m: truly free  188, map calls free   23:   23 right (12 % of the truly free), 0 with an obstacle inside (0.0 % of the calls)
+  landing squares 2.0 m: truly free   79, map calls free    4:    4 right (5 % of the truly free), 0 with an obstacle inside (0.0 % of the calls)
+  squares 1.0 m of board-safe cells: 15, with a true obstacle inside: 0 (0.0 %)
+  squares 1.5 m of board-safe cells: 0, with a true obstacle inside: 0 (0.0 %)
+  squares 1.0 m of board-safe cells against the plaza scan: 15, with an obstacle (>= 0.4 m) inside: 0 (0.0 %)
+  squares 1.5 m of board-safe cells against the plaza scan: 0, with an obstacle (>= 0.4 m) inside: 0 (0.0 %)
+  board landing pad: side 1.0 m at north 1.00 east -4.00 | plaza scan: highest inside the pad -0.03 m, inside the central 1 m -0.03 m, nearest obstacle (>= 0.4 m) 1.1 m from the centre -> PAD OK

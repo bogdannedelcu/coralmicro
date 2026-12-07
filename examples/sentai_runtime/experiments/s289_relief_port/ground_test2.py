@@ -16,6 +16,7 @@ try:
     while time.time() - t0 < secs:
         time.sleep(5.0)
         print("t=%2.0f cam0 %s\n     cam1 %s" % (time.time() - t0, q("sentai.flow.gray_snap(0, 1, 9)"), q("sentai.flow.gray_snap(1, 1, 9)")))
+        print("     picture change x100 / frames < 1.5, 2.5, 4 levels / frames:", q("[sentai.flow.gray_snap(16390 + k, 1, 10) for k in range(18, 23)]"))
     print("cpu:", str(q("sentai.rtos.cpu_usage()", 6.0))[:900])
     print("heap during:", q("sentai.rtos.heap_free() if hasattr(sentai.rtos,'heap_free') else -1"))
     print("stop:", q("sentai.flow.gray_snap(0, 1, 8)"))

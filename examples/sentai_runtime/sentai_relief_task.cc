@@ -86,6 +86,13 @@ volatile uint32_t s_pushed1 = 0, s_drops1 = 0, s_no_pose1 = 0, s_solves1 = 0, s_
 pose_rec_t s_hist[kPoseHist];
 uint32_t s_hist_n = 0;                             // poses written (PrepTask only)
 uint32_t s_frame_no = 0, s_div = 3;
+constexpr uint32_t kSwapMinTried = 4, kSwapKeys0 = 6, kSwapKeys1 = 2;   // camera label guard (see swap_guard)
+volatile uint32_t s_swap = 0;                      // 1: labels of the two cameras exchanged on the way in
+uint32_t s_swaps = 0, s_fail0 = 0, s_fail1 = 0;    // times exchanged; keyframes in a row without a usable pair
+constexpr int kChgN = 300;                         // 20 x 15 samples of the 160 x 120 frame
+uint8_t s_chg_prev[kChgN];
+uint32_t s_chg_last = 0, s_chg_frames = 0, s_chg_lt[3] = {0, 0, 0};   // mean change x 100; frames below 1.5 / 2.5 / 4 grey levels
+sentai_relief_pose_t s_last_pose = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};   // last pose given to the solver (debug read-out)
 float s_yaw0 = -0.126f;                            // start value of the heading correction (rad)
 
 volatile uint32_t s_pushed = 0, s_drops = 0, s_no_pose = 0, s_errors = 0;
@@ -102,6 +109,21 @@ uint32_t own_cpu_us() {
     memset(&ts, 0, sizeof(ts));
     vTaskGetInfo(nullptr, &ts, pdFALSE, eRunning);
     return static_cast<uint32_t>(ts.ulRunTimeCounter);
+}
+
+// Camera label guard.  The two sensors share one CSI through a multiplexer and every frame carries a label
+// (0 nadir, 1 forward) set by the camera driver.  On this board the labels were seen exchanged for minutes at
+// a time (EXP-s289, 2026-12-07: six of fourteen flights; recorded flight g2 shows the forward view under label
+// 0 and the vignette of each lens moving with the picture; cf. EXP-s246 / s251).  With exchanged labels no
+// pair of either camera can be tracked, which is how it is recognised here: after kSwapKeys0 keyframes of
+// camera 0 in a row without a single usable pair (and kSwapKeys1 of the forward camera, when it is on) the
+// two labels are exchanged for the frames that follow.  A wrong guess corrects itself the same way.  This is
+// a guard in the consumer, not a repair of the labels: the count is reported so that it is seen.
+void swap_guard() {
+    if (s_fail0 < kSwapKeys0 || (s_div1 != 0u && s_fail1 < kSwapKeys1)) return;
+    __atomic_store_n(&s_swap, s_swap ^ 1u, __ATOMIC_RELEASE);
+    s_swaps = s_swaps + 1u;
+    s_fail0 = 0; s_fail1 = 0;
 }
 
 void process_one(uint32_t slot) {
@@ -122,6 +144,10 @@ void process_one(uint32_t slot) {
         s_cpu_us_sum = s_cpu_us_sum + (own_cpu_us() - c0);
         s_solve_us_last = us;
         if (us > s_solve_us_max) s_solve_us_max = us;
+    }
+    if (rc >= 0 && after.pairs_tried >= before.pairs_tried + kSwapMinTried) {
+        s_fail0 = (after.pairs_used == before.pairs_used) ? s_fail0 + 1u : 0u;
+        swap_guard();
     }
     s_pushed = s_pushed + 1u;
 }
@@ -148,6 +174,9 @@ void process_fwd(uint32_t slot) {
         s_solves1 = s_solves1 + 1u;
         s_solve_us_sum1 = s_solve_us_sum1 + us;
         s_cpu_us_sum1 = s_cpu_us_sum1 + (own_cpu_us() - c0);
+    }
+    if (rc >= 0 && after.pairs_tried >= before.pairs_tried + kSwapMinTried) {
+        s_fail1 = (after.pairs_used == before.pairs_used) ? s_fail1 + 1u : 0u;
     }
     s_pushed1 = s_pushed1 + 1u;
     (void)sentai_relief_select(0);
@@ -267,6 +296,8 @@ int sentai_relief_task_start(int div_arg) {
     s_div = (div < 1) ? 1u : static_cast<uint32_t>(div);
     s_frame_no = 0; s_hist_n = 0;
     s_pushed = 0; s_drops = 0; s_no_pose = 0; s_errors = 0;
+    s_chg_frames = 0; s_chg_lt[0] = 0; s_chg_lt[1] = 0; s_chg_lt[2] = 0;
+    s_swaps = 0; s_fail0 = 0; s_fail1 = 0;      // (s_swap is kept: the labels stay as they were found)
     s_solves = 0; s_solve_us_sum = 0; s_solve_us_max = 0; s_solve_us_last = 0; s_cpu_us_sum = 0; s_queue_max = 0;
     __atomic_store_n(&s_put, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&s_get, 0u, __ATOMIC_RELEASE);
@@ -306,6 +337,23 @@ __attribute__((section(".sdram_text"), noinline)) int sentai_relief_task_info(in
     if (what == 5) {                                // time of the dense evidence, last keyframe (us), camera 0
         return sentai_relief_get_stats(&st) == SENTAI_RELIEF_OK ? static_cast<int>(st.us_dense) : 0;   // (0 while the forward camera is being solved)
     }
+    if (what >= 9 && what <= 13) {                  // why pairs were dropped (camera being solved): tracking, plane, scale, below-ground, frames skipped
+        if (sentai_relief_get_stats(&st) != SENTAI_RELIEF_OK) return -1;
+        const uint32_t v[5] = {st.pairs_lk_fail, st.pairs_h_fail, st.pairs_scale_fail, st.pairs_neg_fail, st.frames_skipped};
+        return static_cast<int>(v[what - 9]);
+    }
+    if (what >= 23 && what <= 26) {                 // camera label guard: times exchanged, exchanged now, failed keyframes in a row (0, 1)
+        const uint32_t v[4] = {s_swaps, __atomic_load_n(&s_swap, __ATOMIC_ACQUIRE), s_fail0, s_fail1};
+        return static_cast<int>(v[what - 23]);
+    }
+    if (what >= 18 && what <= 22) {                 // picture change between frames: last (x100), frames below 1.5 / 2.5 / 4 levels, frames
+        const uint32_t v[5] = {s_chg_last, s_chg_lt[0], s_chg_lt[1], s_chg_lt[2], s_chg_frames};
+        return static_cast<int>(v[what - 18]);
+    }
+    if (what >= 14 && what <= 17) {                 // last pose given to the solver: north, east, height (cm), yaw (0.01 deg); torn reads possible
+        const float v[4] = {s_last_pose.n * 100.0f, s_last_pose.e * 100.0f, s_last_pose.alt * 100.0f, s_last_pose.yaw * 5729.578f};
+        return static_cast<int>(lrintf(v[what - 14]));
+    }
     if (what == 6) return s_dense_on ? 1 : 0;
     if (what == 7 || what == 8) { s_dense_on = (what == 8); return s_dense_on ? 1 : 0; }
     if (what >= 1000 && what < 1000 + SENTAI_RELIEF_GRID * SENTAI_RELIEF_GRID) {     // dense evidence of a cell: mean margin * 1000, -1 = not seen
@@ -337,6 +385,7 @@ void sentai_relief_offer(int cam, uint32_t seq, const uint8_t* luma) {
     (void)seq;
     if ((cam != 0 && cam != 1) || !luma) return;
     if (__atomic_load_n(&s_active, __ATOMIC_ACQUIRE) == 0u) return;
+    if (__atomic_load_n(&s_swap, __ATOMIC_ACQUIRE) != 0u) cam = 1 - cam;   // camera label guard (swap_guard)
     const uint32_t now_ms = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     if (cam == 1) {                                  // forward camera: raw frame into its queue (pose history is fed by camera 0)
         if (s_div1 == 0u) return;
@@ -374,6 +423,23 @@ void sentai_relief_offer(int cam, uint32_t seq, const uint8_t* luma) {
     if (!pose_at_lag(now_ms, &pose)) { s_no_pose = s_no_pose + 1u; return; }
     sentai_relief_downsample2(luma, s_in + (put % kQueue) * kFrame);
     s_in_pose[put % kQueue] = pose;
+    s_last_pose = pose;
+    {   // Rig health: how much the picture changed since the last frame given to the solver (300 samples).
+        // A picture that stands still while the pose moves means the display did not follow (stuttering
+        // simulator on the optical rig), and no pair of such frames can be tracked.
+        const uint8_t* d = s_in + (put % kQueue) * kFrame;
+        uint32_t sad = 0;
+        for (int i = 0; i < kChgN; ++i) {
+            const uint8_t v = d[(4 + 8 * (i / 20)) * SENTAI_RELIEF_W + 4 + 8 * (i % 20)];
+            sad += static_cast<uint32_t>(v > s_chg_prev[i] ? v - s_chg_prev[i] : s_chg_prev[i] - v);
+            s_chg_prev[i] = v;
+        }
+        s_chg_last = sad * 100u / static_cast<uint32_t>(kChgN);
+        s_chg_frames = s_chg_frames + 1u;
+        if (s_chg_last < 150u) s_chg_lt[0] = s_chg_lt[0] + 1u;
+        if (s_chg_last < 250u) s_chg_lt[1] = s_chg_lt[1] + 1u;
+        if (s_chg_last < 400u) s_chg_lt[2] = s_chg_lt[2] + 1u;
+    }
     if (fill + 1u > s_queue_max) s_queue_max = fill + 1u;
     __atomic_store_n(&s_put, put + 1u, __ATOMIC_RELEASE);
     (void)xSemaphoreGive(s_sem);                     // fails only when already given: the task is about to run

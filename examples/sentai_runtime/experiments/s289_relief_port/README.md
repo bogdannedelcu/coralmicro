@@ -170,3 +170,91 @@ and repeats it). The second flight's recording was lost: the USB network link of
 496 files and the recovery script emptied the card (`HR.board_prep`). `hirec.download` now stops at the
 first dead file and re-raises the link; the card is cleaned only after a complete download; `recover_sd.py`
 fetches a recording without touching the card. The USB network drop itself is not explained.
+
+## Landing map on the board: night of 2026-12-06/07 (builds 1969-1982)
+
+Goal of the night: a map made on the board that is good enough to choose a landing place, on at least three
+different flights. Both cameras, recorder off, the board scored against the simulator (truth for scoring
+only). Second agent (AgentNeon, host only, `s287.../agent2/`) proposed several of the methods below; each was
+reproduced with the harness of this folder before it went into the firmware.
+
+### What changed in the solver (`sentai_relief.cc`), in the order it was found
+
+| Change | Source | Effect (host, both cameras, 85th percentile, unless said) |
+|---|---|---|
+| Ground model with 4 parameters (similarity, 2-point RANSAC) instead of the 8-parameter homography | AgentNeon, reproduced | better on all six recordings: r4 0.886 -> 0.893, f1 0.757 -> 0.807, s3 0.910 -> 0.921 |
+| Heading error of the pose estimated from the image (nadir camera only) | this folder | the pose heading is 7.1-7.4 deg off (PX4 yaw bias 7.6 deg in the simulator); nadir alone r4 0.863 -> 0.902, r7 0.825 -> 0.884. On the forward view the same correction hurts (s2 0.893 -> 0.841) |
+| Stripe test on corners (largest / smallest eigenvalue <= 20) | AgentNeon, reproduced | small gain, fewer false points on pavement joints |
+| Dense obstacle evidence: plane sweep along the baseline on top of the ground model (Collins 1996, Gallup 2007), 3 pairs, 9 taps, heights -0.5 .. 2.2 m | AgentNeon (M4), ported and rewritten pixel by pixel | people without corners are found: s4 0.894 -> 0.911, r4 0.913 -> 0.921; people 1.4-2.2 m found 91 -> 96 % |
+| Frame selection by distance flown (`STEP_MIN` 0.5 % of the height) | this folder (same cause found by AgentNeon) | in high flight the ring of 32 frames spanned too little baseline: f1 0.813 -> 0.853; r4 0.913 -> 0.922 |
+| Ground fit prefers the plane with nothing below it (`NEG_WEIGHT` 2) | AgentNeon (F3), reproduced | over a dense crowd the fit settled on heads and shoulders (11 m, f2): 0.764 -> 0.798; s4 0.899 -> 0.918 |
+| Dropping pairs with many corners below the ground (`NEG_GATE`) | AgentNeon (F2), reproduced on the recordings | f2 0.833 on the host; by his later count it also drops 26 % of the pairs over empty ground. Not judged on the board (flights m3 and n4 were spoiled by exchanged camera labels, see below). OFF; his safer variant G1_B5 is reproduced on the host (f2 0.823, others unchanged) and not flown |
+
+Not adopted: my first dense test (difference after the ground warp at height 0: at chance, AUC 0.45-0.63),
+heading self-calibration on the forward camera, keyframes twice as dense (more cells, same quality),
+`STEP_MIN` 0.8 % (hurts low flights).
+
+### Landing rule (`sentai_relief_cell_safe`, `sentai_relief_pick_pad`)
+
+A cell is safe when it has at least 5 points, its 90th percentile is below 0.3 m, the dense evidence does
+not flag it, and each of its 4 neighbours was seen and is below 0.5 m (85th percentile). The pad is the
+largest square of safe cells (dynamic programme), the nearest to the drone among equals.
+
+- 5 points: cells with fewer are near chance (s4 by points per cell: 2-5 0.646, 5-10 0.640, 10-20 0.875,
+  20-40 0.926, 40+ 0.958).
+- Neighbours seen ("unknown is not free"): board flight z1 chose a 1.5 m pad whose corner touched an unseen
+  cell with a person in it, the only wrong pad of the night. On seven board maps, 1 m squares of safe cells
+  that hold an obstacle in the plaza scan: 35 of 252 without the condition, 2 of 83 with it.
+- The flight snapshots do not cover everything the map covers; `board_eval.py` therefore also checks the
+  safe squares and the pad against the plaza scan (`truth_plaza.npz`).
+
+### Cost on the board
+
+Dense evidence: 290 ms per keyframe as first ported (whole image per height, 6 MB of SDRAM traffic), 75-130 ms
+after the rewrite (all pairs and heights of one pixel together, work area 213 KB), same result bit for bit.
+Moving its code from SDRAM text to OCRAM did not change the time. Frame drops with it: 0-7 % on camera 0.
+The host-to-board time ratio for this code is about 120 (the second agent's estimates assumed 10-15).
+His faster variant (stride 3, 2 pairs, early exit; `agent2/s3p2_rebase/`) is not in yet.
+
+### Board flights (recorder off unless said; AUC of the map with the dense flags, in brackets without the
+free cells that touch an obstacle)
+
+| flight | build | path | cells | AUC | people 1.4-2.2 m found | pad chosen by the board vs plaza scan |
+|---|---|---|---:|---|---:|---|
+| v1 | 1972 | figure-eight 5-7.5 m | 991 | 0.867 (0.919), no dense | 91 % | 1.5 m, clear, nearest obstacle 1.1 m |
+| v2 | 1972 | spirals 5-9 m | 1023 | 0.821 (0.889), no dense | 86 % | 1.0 m, clear, 0.8 m |
+| v3 | 1972 | wide 11 m at 0.6 m/s | 1410 | (truth of this flight misaligned, not scored) | - | 1.5 m, clear, 1.1 m |
+| w1 | 1973 | figure-eight | 862 | 0.901 (0.953) | 96 % | 1.5 m, clear, 1.1 m (25 % of frames dropped) |
+| w2 | 1974 | figure-eight | 999 | 0.868 (0.945) | 95 % | 1.5 m, clear, 1.4 m |
+| x2 | 1975 | spirals | 922 | 0.885 (0.935) | 95 % | 1.0 m, clear, 1.3 m |
+| x3 | 1976 | wide 11 m | 1252 | 0.769 (0.869) | 83 % | 1.0 m, clear, 1.1 m |
+| f2 | 1976 | wide 11 m, recorded | 1272 | 0.793; host on the same frames 0.764 | - | 1.0 m, clear, 0.8 m |
+| y1 | 1976 | survey loop 7 m, straight passes | 623 | 0.794 (0.914) | 89 % | 1.5 m, clear, 1.1 m |
+| z1 | 1977 | rings 7 m | 684 | 0.859 (0.921) | 82 % | **1.5 m, NOT clear** (person at its corner) |
+| q1 | 1978 | rings 7 m | 620 | 0.819 (0.898) | 89 % | 1.0 m, clear, 1.3 m |
+| k1 | 1979 | figure-eight | 843 | 0.865 (0.945) | 94 % | 1.0 m, clear, 0.8 m |
+| m3 | 1980 | wide 11 m, pair gate | 492 | 0.840 (0.962) | 96 % | 0.5 m only (no 1 m square; camera labels exchanged from 196 s on) |
+| n3 | 1981 | wide 11 m | 1202 | 0.807 (0.921) | 92 % | 0.5 m only, clear |
+| n1 | 1981 | figure-eight | 782 | 0.901 (0.938) | 94 % | 1.5 m, clear, 1.1 m; 21 safe 1 m squares, 0 wrong |
+| n2 | 1981 | spirals | 805 | 0.888 (0.954) | 96 % | 1.0 m, clear, 0.8 m; 8 safe squares, 0 wrong |
+| n4 | 1981 | rings 7 m | 196 | 0.793 (0.875) | 83 % | 1.0 m, clear, 1.1 m (camera labels exchanged from 110 s on) |
+
+### Findings
+
+- The board equals the host: on the recorded flight f2 the board map scores 0.793 and the host on the same
+  frames 0.764. Differences between flights are differences between flights.
+- Paths that circle over the same ground (figure-eight, spirals) give 0.87-0.90 with 94-96 % of the people
+  found. Single straight passes (survey loop) and the 11 m flight give 0.79-0.81: fewer points per cell and
+  one baseline direction. This supports the "shark" rule: look at the landing area on a small circle.
+- From 11 m the board does not certify a 1 m pad with the present rule (0.5 m only). It finds 92 % of the
+  people there; the landing decision needs a lower look.
+- The flight snapshots and the plaza scan disagree by half a cell in places (z1 pad). Open.
+- Incident: the download of recording f2 stopped at file 233 of 512 (USB network link, same as for f1); the
+  card kept the files and `recover_sd.py` fetched all 545. Cause still unknown.
+
+### Files added
+
+`board_eval.py` (score of a board map for landing, incl. plaza scan), `err_breakdown.py`, `landing_rules.py`,
+`pad_pick.py`, `dense_check/fuse.py` (independent check of the dense evidence and of solver variants on the
+recordings), `fly_relief.py` paths `eight / shark / wide / loop / rings` (each checked against the plaza scan
+before arming), logs `fly_*.log`.
