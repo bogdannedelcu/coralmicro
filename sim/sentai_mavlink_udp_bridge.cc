@@ -27,6 +27,7 @@
  *   - All returns checked
  *   - Reader task has a stop flag + bounded join
  */
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -37,7 +38,9 @@
 #include "third_party/freertos_kernel/include/task.h"
 
 extern "C" {
-/* UART backend (sim/sentai_uart_serial_udp.c) — same ABI as ARM */
+/* UART backend (sim/sentai_uart_serial_udp.c + sentai_platform_sim_backend.c) */
+extern int  sentai_uart_claim(int owner);
+extern void sentai_uart_release(int owner);
 extern int  sentai_uart_serial_open(void);
 extern void sentai_uart_serial_close(void);
 extern int  sentai_uart_serial_is_open(void);
@@ -98,6 +101,29 @@ static float                 s_link_pose_x   = 0.0f;
 static float                 s_link_pose_y   = 0.0f;
 static float                 s_link_pose_z   = 0.0f;
 static float                 s_link_pose_yaw = 0.0f;
+
+/* Cached PX4 vehicle pose matching examples/sentai_runtime/sentai_link.h
+ * (sentai_link_pose_t) and bindings/modsentai_link.c (mp_sentai_link_pose_t). */
+typedef struct {
+    float x, y, z;
+    float vx, vy, vz;
+    float roll, pitch, yaw;
+    float rel_alt;
+    float amsl;
+    float home_x, home_y;
+    float home_z;
+    uint32_t t_ms;
+    uint32_t disarmed_ms;
+    uint32_t landed_ms;
+    uint32_t gcs_rx_ms;
+    uint8_t have_lpos;
+    uint8_t have_att;
+    uint8_t have_gpos;
+    uint8_t home_set;
+} sentai_link_pose_t;
+
+static sentai_link_pose_t    s_px4_pose{};
+static std::atomic<int>      s_rx_filter_telem{0};
 
 /* Seqlock pattern (embeded.md §3.4):
  *   Writer: seq++ → odd ("in-flight"), write fields, seq++ → even.
@@ -252,6 +278,13 @@ static void link_reader_task(void* arg) {
         mavlink_status_t  st;
         for (int i = 0; i < n; ++i) {
             if (mavlink_parse_char(MAVLINK_COMM_0, rxbuf[i], &msg, &st)) {
+                const uint32_t now_ms =
+                    (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+                if (msg.sysid == 255u) {
+                    taskENTER_CRITICAL();
+                    s_px4_pose.gcs_rx_ms = now_ms;
+                    taskEXIT_CRITICAL();
+                }
                 if (msg.msgid == MAVLINK_MSG_ID_HEARTBEAT) {
                     s_stats.rx_heartbeat.fetch_add(1);
                     s_stats.last_peer_sysid.store(msg.sysid);
@@ -321,11 +354,35 @@ static void link_reader_task(void* arg) {
                     float z_up  = -lp.z;
                     // Keep the previous yaw — ATTITUDE handler below refreshes it.
                     link_pose_publish(x_enu, y_enu, z_up, s_link_pose_yaw);
+                    taskENTER_CRITICAL();
+                    s_px4_pose.x = lp.x;
+                    s_px4_pose.y = lp.y;
+                    s_px4_pose.z = lp.z;
+                    s_px4_pose.vx = lp.vx;
+                    s_px4_pose.vy = lp.vy;
+                    s_px4_pose.vz = lp.vz;
+                    s_px4_pose.t_ms = now_ms;
+                    s_px4_pose.have_lpos = 1u;
+                    taskEXIT_CRITICAL();
                 } else if (msg.msgid == MAVLINK_MSG_ID_ATTITUDE) {
                     mavlink_attitude_t at;
                     mavlink_msg_attitude_decode(&msg, &at);
                     link_pose_publish(s_link_pose_x, s_link_pose_y,
                                        s_link_pose_z, at.yaw);
+                    taskENTER_CRITICAL();
+                    s_px4_pose.roll = at.roll;
+                    s_px4_pose.pitch = at.pitch;
+                    s_px4_pose.yaw = at.yaw;
+                    s_px4_pose.have_att = 1u;
+                    taskEXIT_CRITICAL();
+                } else if (msg.msgid == MAVLINK_MSG_ID_GLOBAL_POSITION_INT) {
+                    mavlink_global_position_int_t gp;
+                    mavlink_msg_global_position_int_decode(&msg, &gp);
+                    taskENTER_CRITICAL();
+                    s_px4_pose.rel_alt = (float)gp.relative_alt * 0.001f;
+                    s_px4_pose.amsl = (float)gp.alt * 0.001f;
+                    s_px4_pose.have_gpos = 1u;
+                    taskEXIT_CRITICAL();
                 } else {
                     s_stats.rx_other.fetch_add(1);
                     if (s_debug_level >= 2) {
@@ -373,8 +430,13 @@ static void link_heartbeat_task(void* arg) {
 /* ---- Public C ABI (matches sentai_link.cc symbols) ---- */
 extern "C" int sentai_link_init(uint32_t baudrate, uint8_t sysid, uint8_t compid) {
     if (s_open.load()) return 1;       /* already up */
-    sentai_uart_set_baudrate(baudrate);     /* no-op in SIM, but ABI compat */
+    if (sentai_uart_claim(2) != 0) {
+        return -4;                     /* owned by another UART consumer */
+    }
+    sentai_uart_set_baudrate(baudrate);     /* tracked for ABI compat */
     if (!sentai_uart_serial_open()) {
+        sentai_uart_restore_baudrate();
+        sentai_uart_release(2);
         return 0;
     }
     s_sysid = sysid;
@@ -390,6 +452,8 @@ extern "C" int sentai_link_init(uint32_t baudrate, uint8_t sysid, uint8_t compid
             (void*)s_reader_task);
     if (ok != pdPASS) {
         sentai_uart_serial_close();
+        sentai_uart_restore_baudrate();
+        sentai_uart_release(2);
         return 0;
     }
     s_open.store(true);
@@ -427,6 +491,7 @@ extern "C" int sentai_link_stop(void) {
     }
     sentai_uart_serial_close();
     sentai_uart_restore_baudrate();
+    sentai_uart_release(2);
     s_open.store(false);
     return 1;
 }
@@ -865,6 +930,33 @@ extern "C" int sentai_link_send_obstacles_from_points(
 }
 
 typedef struct { uint8_t _opaque[296]; } link_rx_msg_t;
+static_assert(sizeof(mavlink_message_t) <= sizeof(link_rx_msg_t),
+              "link_rx_msg_t must hold mavlink_message_t");
+
+extern "C" int sentai_link_send_position_target_local_ned(
+    uint8_t target_sys, uint8_t target_comp,
+    uint8_t coord_frame, uint16_t type_mask,
+    float x, float y, float z,
+    float vx, float vy, float vz,
+    float yaw, float yaw_rate) {
+    if (!s_open.load()) return -1;
+    const uint32_t time_boot_ms =
+        (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    mavlink_message_t msg;
+    mavlink_msg_set_position_target_local_ned_pack(
+        s_sysid, s_compid, &msg,
+        time_boot_ms,
+        target_sys, target_comp,
+        coord_frame, type_mask,
+        x, y, z,
+        vx, vy, vz,
+        0.0f, 0.0f, 0.0f,
+        yaw, yaw_rate);
+    uint8_t wire[MAVLINK_MAX_PACKET_LEN];
+    const int wlen = mavlink_msg_to_send_buffer(wire, &msg);
+    const int w = sentai_uart_serial_write(wire, wlen);
+    return (w > 0) ? w : -1;
+}
 
 extern "C" int sentai_link_available(void) {
     return 0;
@@ -879,35 +971,195 @@ extern "C" int sentai_link_receive_wait(link_rx_msg_t*, int timeout_ms) {
     return 0;
 }
 
-extern "C" uint32_t sentai_link_rx_msgid(const link_rx_msg_t*) { return 0; }
-extern "C" uint8_t sentai_link_rx_sysid(const link_rx_msg_t*) { return 0; }
-extern "C" uint8_t sentai_link_rx_compid(const link_rx_msg_t*) { return 0; }
-extern "C" uint8_t sentai_link_rx_seq(const link_rx_msg_t*) { return 0; }
-extern "C" uint8_t sentai_link_rx_len(const link_rx_msg_t*) { return 0; }
+static inline mavlink_message_t link_rx_unpack(const link_rx_msg_t* m) {
+    mavlink_message_t msg;
+    memset(&msg, 0, sizeof(msg));
+    if (m) memcpy(&msg, m, sizeof(msg));
+    return msg;
+}
+
+extern "C" uint32_t sentai_link_rx_msgid(const link_rx_msg_t* m) {
+    return m ? link_rx_unpack(m).msgid : 0u;
+}
+extern "C" uint8_t sentai_link_rx_sysid(const link_rx_msg_t* m) {
+    return m ? link_rx_unpack(m).sysid : 0u;
+}
+extern "C" uint8_t sentai_link_rx_compid(const link_rx_msg_t* m) {
+    return m ? link_rx_unpack(m).compid : 0u;
+}
+extern "C" uint8_t sentai_link_rx_seq(const link_rx_msg_t* m) {
+    return m ? link_rx_unpack(m).seq : 0u;
+}
+extern "C" uint8_t sentai_link_rx_len(const link_rx_msg_t* m) {
+    return m ? link_rx_unpack(m).len : 0u;
+}
 
 extern "C" void sentai_link_rx_local_pos(
-    const link_rx_msg_t*, uint32_t* time_boot_ms,
+    const link_rx_msg_t* m, uint32_t* time_boot_ms,
     float* x, float* y, float* z, float* vx, float* vy, float* vz) {
-    if (time_boot_ms) *time_boot_ms = 0;
-    if (x) *x = 0.0f;
-    if (y) *y = 0.0f;
-    if (z) *z = 0.0f;
-    if (vx) *vx = 0.0f;
-    if (vy) *vy = 0.0f;
-    if (vz) *vz = 0.0f;
+    mavlink_local_position_ned_t pos{};
+    if (m) {
+        const mavlink_message_t msg = link_rx_unpack(m);
+        mavlink_msg_local_position_ned_decode(&msg, &pos);
+    }
+    if (time_boot_ms) *time_boot_ms = pos.time_boot_ms;
+    if (x) *x = pos.x;
+    if (y) *y = pos.y;
+    if (z) *z = pos.z;
+    if (vx) *vx = pos.vx;
+    if (vy) *vy = pos.vy;
+    if (vz) *vz = pos.vz;
 }
 
 extern "C" void sentai_link_rx_global_pos(
-    const link_rx_msg_t*, uint32_t* time_boot_ms,
+    const link_rx_msg_t* m, uint32_t* time_boot_ms,
     int32_t* lat, int32_t* lon, int32_t* alt, int32_t* relative_alt,
     int16_t* vx, int16_t* vy, int16_t* vz, uint16_t* hdg) {
-    if (time_boot_ms) *time_boot_ms = 0;
-    if (lat) *lat = 0;
-    if (lon) *lon = 0;
-    if (alt) *alt = 0;
-    if (relative_alt) *relative_alt = 0;
-    if (vx) *vx = 0;
-    if (vy) *vy = 0;
-    if (vz) *vz = 0;
-    if (hdg) *hdg = 0;
+    mavlink_global_position_int_t gpos{};
+    if (m) {
+        const mavlink_message_t msg = link_rx_unpack(m);
+        mavlink_msg_global_position_int_decode(&msg, &gpos);
+    }
+    if (time_boot_ms) *time_boot_ms = gpos.time_boot_ms;
+    if (lat) *lat = gpos.lat;
+    if (lon) *lon = gpos.lon;
+    if (alt) *alt = gpos.alt;
+    if (relative_alt) *relative_alt = gpos.relative_alt;
+    if (vx) *vx = gpos.vx;
+    if (vy) *vy = gpos.vy;
+    if (vz) *vz = gpos.vz;
+    if (hdg) *hdg = gpos.hdg;
+}
+
+extern "C" void sentai_link_rx_statustext(
+    const link_rx_msg_t* m,
+    uint8_t* severity,
+    char text_out[51],
+    uint16_t* id,
+    uint8_t* chunk_seq) {
+    mavlink_statustext_t st{};
+    if (m) {
+        const mavlink_message_t msg = link_rx_unpack(m);
+        mavlink_msg_statustext_decode(&msg, &st);
+    }
+    if (severity) *severity = st.severity;
+    if (id) *id = st.id;
+    if (chunk_seq) *chunk_seq = st.chunk_seq;
+    if (text_out) {
+        memcpy(text_out, st.text, 50);
+        text_out[50] = '\0';
+    }
+}
+
+extern "C" void sentai_link_rx_command_long(
+    const link_rx_msg_t* m,
+    uint8_t* target_sys, uint8_t* target_comp,
+    uint16_t* command, uint8_t* confirmation,
+    float* p1, float* p2, float* p3, float* p4,
+    float* p5, float* p6, float* p7) {
+    mavlink_command_long_t cmd{};
+    if (m) {
+        const mavlink_message_t msg = link_rx_unpack(m);
+        mavlink_msg_command_long_decode(&msg, &cmd);
+    }
+    if (target_sys) *target_sys = cmd.target_system;
+    if (target_comp) *target_comp = cmd.target_component;
+    if (command) *command = cmd.command;
+    if (confirmation) *confirmation = cmd.confirmation;
+    if (p1) *p1 = cmd.param1;
+    if (p2) *p2 = cmd.param2;
+    if (p3) *p3 = cmd.param3;
+    if (p4) *p4 = cmd.param4;
+    if (p5) *p5 = cmd.param5;
+    if (p6) *p6 = cmd.param6;
+    if (p7) *p7 = cmd.param7;
+}
+
+extern "C" void sentai_link_rx_attitude(
+    const link_rx_msg_t* m,
+    uint32_t* time_boot_ms,
+    float* roll, float* pitch, float* yaw,
+    float* rollspeed, float* pitchspeed, float* yawspeed) {
+    mavlink_attitude_t att{};
+    if (m) {
+        const mavlink_message_t msg = link_rx_unpack(m);
+        mavlink_msg_attitude_decode(&msg, &att);
+    }
+    if (time_boot_ms) *time_boot_ms = att.time_boot_ms;
+    if (roll) *roll = att.roll;
+    if (pitch) *pitch = att.pitch;
+    if (yaw) *yaw = att.yaw;
+    if (rollspeed) *rollspeed = att.rollspeed;
+    if (pitchspeed) *pitchspeed = att.pitchspeed;
+    if (yawspeed) *yawspeed = att.yawspeed;
+}
+
+extern "C" int sentai_link_get_pose(sentai_link_pose_t* out) {
+    if (!out) return 0;
+    taskENTER_CRITICAL();
+    *out = s_px4_pose;
+    taskEXIT_CRITICAL();
+    return (out->have_lpos && out->have_att) ? 1 : 0;
+}
+
+extern "C" void sentai_link_anchor_home(void) {
+    taskENTER_CRITICAL();
+    if (s_px4_pose.have_lpos) {
+        s_px4_pose.home_x = s_px4_pose.x;
+        s_px4_pose.home_y = s_px4_pose.y;
+        if (!s_px4_pose.home_set ||
+            (s_px4_pose.rel_alt > -2.0f && s_px4_pose.rel_alt < 2.0f)) {
+            const float ra = (s_px4_pose.rel_alt > 0.0f) ? s_px4_pose.rel_alt : 0.0f;
+            s_px4_pose.home_z = s_px4_pose.z + ra;
+            s_px4_pose.home_set = 1u;
+        }
+    }
+    taskEXIT_CRITICAL();
+}
+
+extern "C" void sentai_link_set_rx_filter(int enable) {
+    s_rx_filter_telem.store(enable ? 1 : 0, std::memory_order_relaxed);
+}
+
+/* ---- LinkTxTask ABI shims (ARM sentai_link_tx_task.cc) ----
+ * SIM auto-runs link_heartbeat_task in sentai_link_init() and has no
+ * ARM geom/obstacle TX worker.  say_async forwards directly to
+ * sentai_link_send_statustext (bounded); unsupported stream knobs
+ * return -ENOSYS / no-op honestly. */
+extern "C" int sentai_link_tx_start(int auto_hb_type) {
+    (void)auto_hb_type;
+    return -ENOSYS;
+}
+
+extern "C" int sentai_link_tx_stop(void) {
+    return 0;
+}
+
+extern "C" int sentai_link_tx_running(void) {
+    return 0;
+}
+
+extern "C" int sentai_link_say_async(const char* text, uint8_t severity, int rep) {
+    if (!text || !text[0]) return 0;
+    if (rep < 1) rep = 1;
+    if (rep > 4) rep = 4;
+    int last_rc = 0;
+    for (int i = 0; i < rep; ++i) {
+        last_rc = sentai_link_send_statustext(severity, text);
+    }
+    return last_rc;
+}
+
+extern "C" void sentai_link_set_map_stream(int enable) {
+    (void)enable;
+}
+
+extern "C" int sentai_link_trigger_map_dump(void) {
+    return -ENOSYS;
+}
+
+extern "C" void sentai_link_set_obs_stream(int mode, uint16_t cm, int dur_s) {
+    (void)mode;
+    (void)cm;
+    (void)dur_s;
 }

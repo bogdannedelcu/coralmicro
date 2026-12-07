@@ -32,6 +32,7 @@
 #include "py/builtin.h"
 #include "py/objmodule.h"
 #include "py/gc.h"
+#include "py/stackctrl.h"
 #include "port/micropython_embed.h"
 
 /* Provided by modsentai_sim.c — same path resolver `sentai.fs.*` uses. */
@@ -234,6 +235,12 @@ static void repl_task(void *param) {
      * stack. */
     int dummy;
     mp_embed_init(&s_mp_heap[0], MP_HEAP_SIZE, &dummy);
+#if MICROPY_STACK_CHECK
+    /* Reserve 8 KB headroom below the 64 KB FreeRTOS POSIX pthread stack
+     * (configMINIMAL_STACK_SIZE * 8 * sizeof(StackType_t)) so MicroPython
+     * raises RecursionError cleanly instead of overflowing the stack. */
+    mp_stack_set_limit((configMINIMAL_STACK_SIZE * 8 * sizeof(StackType_t)) - 8192);
+#endif
 
     /* Auto-import sentai so the REPL can use sentai.* without an explicit
      * `import sentai` first.  Mirrors examples/sentai_runtime/

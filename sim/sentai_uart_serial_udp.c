@@ -205,12 +205,19 @@ int sentai_uart_serial_available(void) {
 }
 
 
-void sentai_uart_set_baudrate(uint32_t baudrate) {
-    /* No-op on UDP — kept for ABI compatibility with ARM build. */
-    (void)baudrate;
+static volatile uint32_t s_uart_baudrate = 115200u;
+
+uint32_t sentai_uart_get_baudrate(void) {
+    return s_uart_baudrate;
 }
 
+void sentai_uart_set_baudrate(uint32_t baudrate) {
+    /* UDP ignores physical baudrate; track value for ABI parity with ARM. */
+    if (baudrate > 0u) {
+        s_uart_baudrate = baudrate;
+    }
+}
 
 void sentai_uart_restore_baudrate(void) {
-    /* No-op. */
+    s_uart_baudrate = 115200u;
 }

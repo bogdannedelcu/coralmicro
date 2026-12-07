@@ -33,6 +33,56 @@ void sentai_health_init(void) {}
 void sentai_health_success(SubsystemId_t subsys) { (void)subsys; }
 void sentai_health_fail(SubsystemId_t subsys) { (void)subsys; }
 void sentai_health_timeout(SubsystemId_t subsys) { (void)subsys; }
+void sentai_health_periph(PeripheralId_t id, int present) {
+    (void)id;
+    (void)present;
+}
+uint32_t sentai_health_periph_missing_mask(void) { return 0u; }
+uint32_t sentai_health_periph_known_mask(void) { return 0u; }
+uint32_t sentai_health_led_remaining_ms(void) { return 0u; }
+
+/* Centralized UART ownership arbitration (matches ARM modsentai_hal.cc):
+ *   0 = none, 1 = uart, 2 = link, 3 = mesh, 4 = crazy */
+static volatile int s_uart_owner = 0;
+
+int sentai_uart_claim(int owner) {
+    if (owner < 1 || owner > 4) return -2;
+    int rc = -1;
+    taskENTER_CRITICAL();
+    if (s_uart_owner == 0 || s_uart_owner == owner) {
+        s_uart_owner = owner;
+        rc = 0;
+    }
+    taskEXIT_CRITICAL();
+    return rc;
+}
+
+void sentai_uart_release(int owner) {
+    taskENTER_CRITICAL();
+    if (s_uart_owner == owner) {
+        s_uart_owner = 0;
+    }
+    taskEXIT_CRITICAL();
+}
+
+int sentai_uart_owner(void) {
+    int owner;
+    taskENTER_CRITICAL();
+    owner = s_uart_owner;
+    taskEXIT_CRITICAL();
+    return owner;
+}
+
+const char* sentai_uart_owner_name(int owner) {
+    switch (owner) {
+        case 0:  return "none";
+        case 1:  return "uart";
+        case 2:  return "link";
+        case 3:  return "mesh";
+        case 4:  return "crazy";
+        default: return "unknown";
+    }
+}
 
 void sentai_led_set(int on) {
     printf("[LED] %s\n", on ? "ON" : "OFF");
@@ -102,8 +152,29 @@ int sentai_help_read(char* buf, int max_size) {
     return to_copy;
 }
 
+const char* sentai_help_data(int* out_len) {
+    if (out_len) *out_len = (int)strlen(sentai_help_builtin_text);
+    return sentai_help_builtin_text;
+}
+
 int sentai_imu_init(void) {
     return 0;
+}
+
+int sentai_imu_i2c_probe(int addr) {
+    (void)addr;
+    return -ENOSYS;
+}
+
+int sentai_imu_reg_read(int reg) {
+    (void)reg;
+    return -ENOSYS;
+}
+
+int sentai_imu_reg_write(int reg, int val) {
+    (void)reg;
+    (void)val;
+    return -ENOSYS;
 }
 
 int sentai_imu_read_accel(float* x_mg, float* y_mg, float* z_mg, float* temp_c) {

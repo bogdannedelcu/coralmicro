@@ -52,6 +52,11 @@
 int sentai_console_get_target(void);
 int sentai_console_set_target(int target);
 void sentai_console_write(const char* buf, int size);
+int sentai_uart_claim(int owner);
+void sentai_uart_release(int owner);
+int sentai_uart_owner(void);
+const char* sentai_uart_owner_name(int owner);
+uint32_t sentai_uart_get_baudrate(void);
 void sentai_uart_set_baudrate(uint32_t baudrate);
 void sentai_uart_restore_baudrate(void);
 int sentai_uart_serial_open(void);
@@ -207,6 +212,29 @@ void sentai_link_rx_global_pos(
     int32_t* alt, int32_t* relative_alt,
     int16_t* vx, int16_t* vy, int16_t* vz,
     uint16_t* hdg);
+void sentai_link_rx_statustext(
+    const link_rx_msg_t* m,
+    uint8_t* severity,
+    char text_out[51],
+    uint16_t* id,
+    uint8_t* chunk_seq);
+void sentai_link_rx_command_long(
+    const link_rx_msg_t* m,
+    uint8_t* target_sys, uint8_t* target_comp,
+    uint16_t* command, uint8_t* confirmation,
+    float* p1, float* p2, float* p3, float* p4,
+    float* p5, float* p6, float* p7);
+void sentai_link_rx_attitude(
+    const link_rx_msg_t* m,
+    uint32_t* time_boot_ms,
+    float* roll, float* pitch, float* yaw,
+    float* rollspeed, float* pitchspeed, float* yawspeed);
+int sentai_link_send_position_target_local_ned(
+    uint8_t target_sys, uint8_t target_comp,
+    uint8_t coord_frame, uint16_t type_mask,
+    float x, float y, float z,
+    float vx, float vy, float vz,
+    float yaw, float yaw_rate);
 void sentai_link_set_debug(int level);
 
 static void _fs_check_usb(void) {

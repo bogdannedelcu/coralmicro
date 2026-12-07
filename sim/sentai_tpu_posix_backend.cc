@@ -910,6 +910,18 @@ extern "C" uint32_t sentai_tpu_output_hash_slot(int slot) {
   return h;
 }
 
+extern "C" int sentai_get_input_bytes(int idx) {
+  if (idx < 0) return -1;
+  if (using_host_pycoral()) {
+    if (idx != 0 || !g_host_ready[0]) return -1;
+    return g_host_input[0].bytes;
+  }
+  if (!g_interpreter) return -1;
+  if (static_cast<size_t>(idx) >= g_interpreter->inputs().size()) return -1;
+  const auto* t = g_interpreter->input_tensor(idx);
+  return t ? static_cast<int>(t->bytes) : -1;
+}
+
 extern "C" int sentai_get_tensor_info(int* w, int* h, int* ch,
                                       uint8_t** buf, int* type, int* zp) {
   if (using_host_pycoral()) {
