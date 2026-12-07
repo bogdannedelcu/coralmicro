@@ -145,9 +145,11 @@ history: `git log -- third_party/nxp/rt1176-sdk`.  The changes that matter most:
 | EHCI connect debounce overridable | 101 ms debounce paid twice per Edge TPU bring-up |
 | SD polling busy bound, FlexSPI NAND busy timeout (audit C6) | unbounded waits |
 
-`scripts/apply_sdk_patches.sh` still applies `patches/filex/` onto `third_party/eclipse-threadx/filex` (`0001-fault-tolerant-enable-trust-clean-fsinfo.patch` — without it every SD mount re-reads the whole FAT, +0.5 s, OP-S10-W27-T4) and `patches/micropython/` onto `third_party/micropython` (currently `0001-objint-longlong-from-str-len-honour-len.patch` — without it any int literal > 2^30 fails to parse when a longer token precedes it on the line). The ARM build compiles the embed copy under `examples/sentai_runtime/micropython_embed/py/`, which `/qstr-regen` regenerates from the patched submodule — keep both in sync.
-
-`git status` ALWAYS shows the MicroPython and FileX submodules as dirty (` m third_party/micropython`, ` m third_party/eclipse-threadx/filex`) — **this is intentional**, the dirty state means patches are live. After any `git submodule update --init --recursive`, re-run `bash scripts/apply_sdk_patches.sh` (or just re-run cmake configure). Bypass with `-DSENTAI_SKIP_SDK_PATCHES=ON` only for CI sanity checks.
+MicroPython (`third_party/micropython/`: py, extmod, shared, tools, ports/embed) and FileX
+(`third_party/eclipse-threadx/filex/`) are vendored the same way, each with a `VENDOR.md`; there is no
+`patches/` folder and no configure-time patching any more.  The ARM build compiles the embed copy under
+`examples/sentai_runtime/micropython_embed/`, which `/qstr-regen` regenerates from `third_party/micropython`;
+keep both in sync.
 
 The other knob in the top-level `CMakeLists.txt` is `-DSENTAI_TPU_MULTI_EP=ON` to select the experimental multi-endpoint EdgeTPU firmware blob (default OFF = single-EP).
 

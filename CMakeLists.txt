@@ -53,28 +53,8 @@ if (NOT DEFINED WIFI_PSK)
 endif()
 add_definitions(-DWIFI_PSK="${WIFI_PSK}")
 
-# sentai: apply local patches to the MicroPython and FileX submodules
-# at configure time (patches/micropython/, patches/filex/), applied by
-# scripts/apply_sdk_patches.sh (idempotent).  The NXP SDK is vendored
-# with our changes as commits since 2026-12-07 (third_party/nxp/
-# rt1176-sdk/VENDOR.md) and is no longer patched here.
-# Set SENTAI_SKIP_SDK_PATCHES=ON to bypass.  Skipped in SIM builds.
-option(SENTAI_SKIP_SDK_PATCHES "Skip auto-applying patches in patches/micropython/ and patches/filex/" OFF)
-if(NOT SENTAI_SKIP_SDK_PATCHES AND NOT SENTAI_SIM)
-    execute_process(
-        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/scripts/apply_sdk_patches.sh
-        RESULT_VARIABLE _sentai_patch_rc
-        OUTPUT_VARIABLE _sentai_patch_out
-        ERROR_VARIABLE  _sentai_patch_out
-    )
-    message(STATUS "sentai sdk-patches:\n${_sentai_patch_out}")
-    if(NOT _sentai_patch_rc EQUAL 0)
-        message(FATAL_ERROR
-            "sentai: apply_sdk_patches.sh failed (rc=${_sentai_patch_rc}). "
-            "Inspect output above or rerun manually: "
-            "bash scripts/apply_sdk_patches.sh")
-    endif()
-endif()
+# sentai: third-party code we change (NXP SDK, MicroPython, FileX) is vendored with our changes as
+# ordinary commits since 2026-12-07 (VENDOR.md in each folder); nothing is patched at configure time.
 
 # sentai: EdgeTPU firmware blob selector.  Top-level so every target that
 # includes libs/tpu/apex_firmware.h (including main_freertos_m7.cc which
