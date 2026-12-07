@@ -16,11 +16,20 @@ extern PerformanceMode g_tpu_mode;
 }  // namespace coralmicro
 
 extern volatile int g_sentai_cam_packed420;
+extern volatile int g_cam_current_id;
+extern volatile uint32_t g_cam_ratio_packed;
+extern volatile uint32_t g_cam_switch_drain_threshold;
 
 extern "C" {
 extern volatile uint32_t g_sentai_pxp_deadline_ms;
 extern volatile uint32_t g_runtime_cam_w;
 extern volatile uint32_t g_runtime_cam_h;
+extern volatile uint32_t g_cam_flog_head;
+extern volatile uint32_t g_cam_ratio_unit;
+extern volatile uint32_t g_cam_dirty_consecutive_n;
+extern volatile uint32_t g_cam_flip_delay_us;
+extern volatile uint32_t g_cam_flips_deferred;
+extern volatile uint32_t g_cam_flips_executed;
 
 int sentai_verbose_get(void);
 
@@ -37,7 +46,16 @@ int sentai_cam_is_initialized(void);
 int sentai_cam_grab_latest(uint8_t** raw);
 int sentai_cam_grab_latest_cam(uint8_t** raw, int* cam);
 void sentai_cam_return_raw(int idx);
+int sentai_cam_frame_log(int n, uint32_t* ts, uint8_t* idx,
+                         uint8_t* cam, uint16_t* seq);
+int sentai_cam_switch(int id);
+int sentai_cam_ratio_set(uint32_t a, uint32_t b);
 int sentai_detection_is_running(void);
+
+// Internal hooks into sentai_cam_tuning.cc (called from sentai_cam_runtime.cc).
+void sentai_cam_genlock_on_init(void);
+void sentai_cam_apply_module_regs(void);
+void sentai_cam_note_stale_skip(void);
 
 int sentai_get_tensor_info(int* w, int* h, int* ch,
                            uint8_t** buf, int* type, int* zp);
