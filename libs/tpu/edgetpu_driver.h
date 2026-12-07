@@ -18,6 +18,7 @@
 #define LIBS_TPU_EDGETPU_DRIVER_H_
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "libs/tpu/darwinn/driver/config/beagle/beagle_chip_config.h"
@@ -52,6 +53,11 @@ class TpuDriver {
   TpuDriver& operator=(const TpuDriver&) = delete;
   bool Initialize(usb_host_edgetpu_instance_t* usb_instance,
                   PerformanceMode mode);
+  // C-18: Atomically clear usb_instance_ on USB detach so concurrent callers
+  // fail cleanly without dereferencing a detached/freed instance.
+  void InvalidateUsbInstance() {
+    __atomic_store_n(&usb_instance_, nullptr, __ATOMIC_RELEASE);
+  }
   bool SendParameters(const uint8_t* data, uint32_t length) const;
   bool SendInputs(const uint8_t* data, uint32_t length) const;
   bool SendInstructions(const uint8_t* data, uint32_t length) const;
@@ -74,7 +80,7 @@ class TpuDriver {
   // invoke causes (CDC REPL dies, but M7 RAM is JTAG-readable). Called from
   // the invoke fault path.
   void LatchErrorCsrs(uint16_t code) const;
-  float GetTemperature();
+  std::optional<float> GetTemperature();
 
  private:
   enum class RegisterSize {
@@ -104,12 +110,17 @@ class TpuDriver {
   static void PrepareHeaderInto(DescriptorTag tag, uint32_t length,
                                 uint8_t out[8]);
 
-  bool CSRTransfer(uint64_t reg, void* data, bool read, RegisterSize reg_size);
-  bool Read32(uint64_t reg, uint32_t* val);
-  bool Read64(uint64_t reg, uint64_t* val);
+  bool CSRTransfer(uint64_t reg, void* data, bool read, RegisterSize reg_size,
+                   uint32_t timeout_ms = 2000);
+  bool Read32(uint64_t reg, uint32_t* val, uint32_t timeout_ms = 2000);
+  bool Read64(uint64_t reg, uint64_t* val, uint32_t timeout_ms = 2000);
   bool Write32(uint64_t reg, uint32_t val);
   bool Write64(uint64_t reg, uint64_t val);
   bool DoRunControl(platforms::darwinn::driver::RunControl run_state);
+
+  usb_host_edgetpu_instance_t* GetUsbInstance() const {
+    return __atomic_load_n(&usb_instance_, __ATOMIC_ACQUIRE);
+  }
 
   platforms::darwinn::driver::config::BeagleChipConfig chip_config_;
   usb_host_edgetpu_instance_t* usb_instance_ = nullptr;

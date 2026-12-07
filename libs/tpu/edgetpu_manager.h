@@ -138,6 +138,9 @@ class EdgeTpuManager {
   // @cond Do not generate docs
   void NotifyError();
   void NotifyConnected(usb_host_edgetpu_instance_t* usb_instance);
+  // Non-blocking detach notification called synchronously from UsbHostTask
+  // before USB_HostEdgeTpuDeinit() tears down pipes / frees tpuInstance (C-18).
+  void NotifyDetached();
   // @endcond
 
   // Gets the current Edge TPU junction temperature.

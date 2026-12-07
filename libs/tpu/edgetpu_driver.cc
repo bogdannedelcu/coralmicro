@@ -29,6 +29,7 @@
 #include "third_party/freertos_kernel/include/task.h"
 #ifndef SENTAI_PLATFORM_SIM
 #include "fsl_common.h"
+#include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/cm7/fsl_cache.h"
 #include "third_party/nxp/rt1176-sdk/components/osa/fsl_os_abstraction.h"
 #include "third_party/nxp/rt1176-sdk/middleware/usb/include/usb_spec.h"
 #else
@@ -538,10 +539,47 @@ static void SimInitTrace(const char* msg) {
   printf("[TPU init] %s\r\n", msg);
   fflush(stdout);
 }
+
+static bool TpuCheckFail(const char* fn, int line) {
+  printf("[TPU] %s USB/CSR error at line %d\r\n", fn, line);
+  return false;
+}
 #else
 static void SimInitTrace(const char*) {}
+
+__attribute__((noinline, cold, section(".sdram_text")))
+static bool TpuCheckFail(const char* fn, int line) {
+  printf("[TPU] %s USB/CSR error at line %d\r\n", fn, line);
+  return false;
+}
 #endif
+
+// RAII reference around each USB_HostEdgeTpu* submit call (C-18).
+// Holds a refcount on the active usb_host_edgetpu_instance_t strictly for the
+// duration of submission (never across blocking semaphore waits).
+class TpuUsbRef {
+ public:
+  explicit TpuUsbRef(usb_host_edgetpu_instance_t* expected)
+      : inst_(USB_HostEdgeTpuTryAcquire(expected)) {}
+  ~TpuUsbRef() {
+    if (inst_) USB_HostEdgeTpuRelease(inst_);
+  }
+  TpuUsbRef(const TpuUsbRef&) = delete;
+  TpuUsbRef& operator=(const TpuUsbRef&) = delete;
+  usb_host_edgetpu_instance_t* get() const { return inst_; }
+  explicit operator bool() const { return inst_ != nullptr; }
+
+ private:
+  usb_host_edgetpu_instance_t* inst_;
+};
+
+constexpr uint32_t kMaxPollWallUs = 3000000u;  // 3 s wall-clock cap on CSR polls
 }  // namespace
+
+#define TPU_TRY(expr)                                      \
+  do {                                                     \
+    if (!(expr)) return TpuCheckFail(__func__, __LINE__);  \
+  } while (0)
 
 namespace registers = platforms::darwinn::driver::config::registers;
 
@@ -550,7 +588,7 @@ bool TpuDriver::Initialize(usb_host_edgetpu_instance_t *usb_instance,
   if (usb_instance == nullptr) {
     return false;
   }
-  usb_instance_ = usb_instance;
+  __atomic_store_n(&usb_instance_, usb_instance, __ATOMIC_RELEASE);
 
   // Check chip id and test write
   SimInitTrace("read omc0_00");
@@ -570,68 +608,67 @@ bool TpuDriver::Initialize(usb_host_edgetpu_instance_t *usb_instance,
 
   omc0_00.set_test_reg0(0xAA);
   SimInitTrace("write test reg");
-  CHECK(Write32(chip_config_.GetApexCsrOffsets().omc0_00, omc0_00.raw()));
+  TPU_TRY(Write32(chip_config_.GetApexCsrOffsets().omc0_00, omc0_00.raw()));
 
   omc0_00_reg = 0;
   SimInitTrace("read test reg");
-  CHECK(Read32(chip_config_.GetApexCsrOffsets().omc0_00, &omc0_00_reg));
+  TPU_TRY(Read32(chip_config_.GetApexCsrOffsets().omc0_00, &omc0_00_reg));
   omc0_00.set_raw(omc0_00_reg);
-  CHECK(0xAA == omc0_00.test_reg0());
+  TPU_TRY(0xAA == omc0_00.test_reg0());
 
   // Disable inactive mode
   SimInitTrace("disable inactive mode");
   uint32_t scu_ctrl_0_reg;
-  CHECK(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_0, &scu_ctrl_0_reg));
+  TPU_TRY(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_0, &scu_ctrl_0_reg));
   registers::ScuCtrl0 scu_ctrl_0(scu_ctrl_0_reg);
   scu_ctrl_0.set_rg_pcie_inact_phy_mode(0);
   scu_ctrl_0.set_rg_usb_inact_phy_mode(0);
-  CHECK(Write32(chip_config_.GetScuCsrOffsets().scu_ctrl_0, scu_ctrl_0.raw()));
-  CHECK(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_0, &scu_ctrl_0_reg));
+  TPU_TRY(Write32(chip_config_.GetScuCsrOffsets().scu_ctrl_0, scu_ctrl_0.raw()));
+  TPU_TRY(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_0, &scu_ctrl_0_reg));
 
   // Disable clock gating
   SimInitTrace("disable clock gating");
   uint32_t scu_ctrl_2_reg;
-  CHECK(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_2, &scu_ctrl_2_reg));
+  TPU_TRY(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_2, &scu_ctrl_2_reg));
   registers::ScuCtrl2 scu_ctrl_2(scu_ctrl_2_reg);
   scu_ctrl_2.set_rg_gated_gcb(0x2);
-  CHECK(Write32(chip_config_.GetScuCsrOffsets().scu_ctrl_2, scu_ctrl_2.raw()));
-  CHECK(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_2, &scu_ctrl_2_reg));
+  TPU_TRY(Write32(chip_config_.GetScuCsrOffsets().scu_ctrl_2, scu_ctrl_2.raw()));
+  TPU_TRY(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_2, &scu_ctrl_2_reg));
 
-  // Bounded iteration count for all TPU register polls below.  At
-  // 800 MHz CPU, even if a single register read costs 500 cycles,
-  // 10 000 iterations = 6 ms worst case — comfortably below our
-  // 30 s WDOG.  If any of these poll loops hits the cap, the TPU
-  // is in an unexpected state and Initialize() must fail loudly
-  // instead of hanging.
+  // Bounded iteration count AND 3 s wall-clock deadline for all TPU register
+  // polls below.  Each Read32/Read64 performs a USB control transfer, so a
+  // pure iteration bound alone could stall for hours on slow/failing USB.
   constexpr int kMaxPollIter = 10000;
 
   // Go into reset, if we're not there
   SimInitTrace("enter reset");
   uint32_t scu_ctrl_3_reg;
-  CHECK(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_3, &scu_ctrl_3_reg));
+  TPU_TRY(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_3, &scu_ctrl_3_reg));
   registers::ScuCtrl3 scu_ctrl_3(scu_ctrl_3_reg);
   if (scu_ctrl_3.rg_force_sleep() != 0x3) {
     scu_ctrl_3.set_rg_force_sleep(0x3);
-    CHECK(
+    TPU_TRY(
         Write32(chip_config_.GetScuCsrOffsets().scu_ctrl_3, scu_ctrl_3.raw()));
     int iter = 0;
+    const uint32_t t0_us = TpuUrbMicrosNow();
     do {
-      CHECK(
+      TPU_TRY(
           Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_3, &scu_ctrl_3_reg));
       scu_ctrl_3.set_raw(scu_ctrl_3_reg);
-      if (++iter >= kMaxPollIter) {
-        printf("[TPU] poll timeout: rg_force_sleep→sleep (cur_pwr_state=%u)\r\n",
+      if (++iter >= kMaxPollIter ||
+          TpuUrbDelta(TpuUrbMicrosNow(), t0_us) >= kMaxPollWallUs) {
+        printf("[TPU] poll timeout: rg_force_sleep->sleep (cur_pwr_state=%u)\r\n",
                (unsigned)scu_ctrl_3.cur_pwr_state());
         return false;
       }
     } while (scu_ctrl_3.cur_pwr_state() != 0x2);
-    CHECK(Write32(chip_config_.GetCbBridgeCsrOffsets().gcbb_credit0, 0xF));
-    CHECK(Write32(chip_config_.GetCbBridgeCsrOffsets().gcbb_credit0, 0x0));
+    TPU_TRY(Write32(chip_config_.GetCbBridgeCsrOffsets().gcbb_credit0, 0xF));
+    TPU_TRY(Write32(chip_config_.GetCbBridgeCsrOffsets().gcbb_credit0, 0x0));
   }
 
   // Set performance mode and exit reset.
   SimInitTrace("exit reset");
-  CHECK(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_3, &scu_ctrl_3_reg));
+  TPU_TRY(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_3, &scu_ctrl_3_reg));
   scu_ctrl_3.set_raw(scu_ctrl_3_reg);
   scu_ctrl_3.set_rg_force_sleep(0x2);
   switch (mode) {
@@ -660,14 +697,16 @@ bool TpuDriver::Initialize(usb_host_edgetpu_instance_t *usb_instance,
           registers::ScuCtrl3::Usb8051Clock::k250MHZ);
       break;
   }
-  CHECK(Write32(chip_config_.GetScuCsrOffsets().scu_ctrl_3, scu_ctrl_3.raw()));
+  TPU_TRY(Write32(chip_config_.GetScuCsrOffsets().scu_ctrl_3, scu_ctrl_3.raw()));
 
   {
     int iter = 0;
+    const uint32_t t0_us = TpuUrbMicrosNow();
     do {
-      CHECK(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_3, &scu_ctrl_3_reg));
+      TPU_TRY(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_3, &scu_ctrl_3_reg));
       scu_ctrl_3.set_raw(scu_ctrl_3_reg);
-      if (++iter >= kMaxPollIter) {
+      if (++iter >= kMaxPollIter ||
+          TpuUrbDelta(TpuUrbMicrosNow(), t0_us) >= kMaxPollWallUs) {
         printf("[TPU] poll timeout: exit reset (cur_pwr_state=%u)\r\n",
                (unsigned)scu_ctrl_3.cur_pwr_state());
         return false;
@@ -680,10 +719,12 @@ bool TpuDriver::Initialize(usb_host_edgetpu_instance_t *usb_instance,
   uint64_t scalar_core_run_control;
   {
     int iter = 0;
+    const uint32_t t0_us = TpuUrbMicrosNow();
     do {
-      CHECK(Read64(chip_config_.GetScalarCoreCsrOffsets().scalarCoreRunControl,
-                   &scalar_core_run_control));
-      if (++iter >= kMaxPollIter) {
+      TPU_TRY(Read64(chip_config_.GetScalarCoreCsrOffsets().scalarCoreRunControl,
+                     &scalar_core_run_control));
+      if (++iter >= kMaxPollIter ||
+          TpuUrbDelta(TpuUrbMicrosNow(), t0_us) >= kMaxPollWallUs) {
         printf("[TPU] poll timeout: scalarCoreRunControl (=0x%llx)\r\n",
                (unsigned long long)scalar_core_run_control);
         return false;
@@ -695,21 +736,23 @@ bool TpuDriver::Initialize(usb_host_edgetpu_instance_t *usb_instance,
   registers::IdleRegister idle_reg;
   idle_reg.set_enable();
   idle_reg.set_counter(1);
-  CHECK(Write64(chip_config_.GetMiscCsrOffsets().idleRegister, idle_reg.raw()));
+  TPU_TRY(Write64(chip_config_.GetMiscCsrOffsets().idleRegister, idle_reg.raw()));
 
   SimInitTrace("write tile config");
   registers::TileConfig<7> tile_config;
   tile_config.set_broadcast();
-  CHECK(Write64(chip_config_.GetTileConfigCsrOffsets().tileconfig0,
-                tile_config.raw()));
+  TPU_TRY(Write64(chip_config_.GetTileConfigCsrOffsets().tileconfig0,
+                  tile_config.raw()));
 
   uint64_t tile_config_reg;
   {
     int iter = 0;
+    const uint32_t t0_us = TpuUrbMicrosNow();
     do {
-      CHECK(Read64(chip_config_.GetTileConfigCsrOffsets().tileconfig0,
-                   &tile_config_reg));
-      if (++iter >= kMaxPollIter) {
+      TPU_TRY(Read64(chip_config_.GetTileConfigCsrOffsets().tileconfig0,
+                     &tile_config_reg));
+      if (++iter >= kMaxPollIter ||
+          TpuUrbDelta(TpuUrbMicrosNow(), t0_us) >= kMaxPollWallUs) {
         printf("[TPU] poll timeout: tileconfig0 write-back\r\n");
         return false;
       }
@@ -720,19 +763,19 @@ bool TpuDriver::Initialize(usb_host_edgetpu_instance_t *usb_instance,
   registers::DeepSleep deep_sleep_reg;
   deep_sleep_reg.set_to_sleep_delay(2);
   deep_sleep_reg.set_to_wake_delay(30);
-  CHECK(Write64(chip_config_.GetTileCsrOffsets().deepSleep,
-                deep_sleep_reg.raw()));
+  TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().deepSleep,
+                  deep_sleep_reg.raw()));
 
   // Enable clock gating
   SimInitTrace("enable clock gating");
-  CHECK(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_2, &scu_ctrl_2_reg));
+  TPU_TRY(Read32(chip_config_.GetScuCsrOffsets().scu_ctrl_2, &scu_ctrl_2_reg));
   scu_ctrl_2.set_raw(scu_ctrl_2_reg);
   scu_ctrl_2.set_rg_gated_gcb(1);
-  CHECK(Write32(chip_config_.GetScuCsrOffsets().scu_ctrl_2, scu_ctrl_2.raw()));
+  TPU_TRY(Write32(chip_config_.GetScuCsrOffsets().scu_ctrl_2, scu_ctrl_2.raw()));
 
   SimInitTrace("configure usb csr");
-  CHECK(Write64(chip_config_.GetUsbCsrOffsets().descr_ep, 0xF0));
-  CHECK(Write64(chip_config_.GetUsbCsrOffsets().multi_bo_ep, 0));
+  TPU_TRY(Write64(chip_config_.GetUsbCsrOffsets().descr_ep, 0xF0));
+  TPU_TRY(Write64(chip_config_.GetUsbCsrOffsets().multi_bo_ep, 0));
   // NB: 0x20 (256 B) is required on NXP RT1176 EHCI — empirically tested
   // 0x80 (1 KB) which broke bulk-in reads entirely (0 frames through
   // pipeline).  libedgetpu (driver/usb/usb_driver.cc:349-374) documents
@@ -744,33 +787,33 @@ bool TpuDriver::Initialize(usb_host_edgetpu_instance_t *usb_instance,
   if (outfeed_chunk_length != 0x20 && outfeed_chunk_length != 0x80) {
     outfeed_chunk_length = 0x20;
   }
-  CHECK(Write64(chip_config_.GetUsbCsrOffsets().outfeed_chunk_length,
-                outfeed_chunk_length));
+  TPU_TRY(Write64(chip_config_.GetUsbCsrOffsets().outfeed_chunk_length,
+                  outfeed_chunk_length));
 #else
-  CHECK(Write64(chip_config_.GetUsbCsrOffsets().outfeed_chunk_length, 0x20));
+  TPU_TRY(Write64(chip_config_.GetUsbCsrOffsets().outfeed_chunk_length, 0x20));
 #endif
 
   uint32_t omc0_d0_reg, omc0_d8_reg, omc0_dc_reg;
 
   // Enables tempsense clock.
   SimInitTrace("enable tempsense clock");
-  CHECK(Read32(chip_config_.GetApexCsrOffsets().omc0_d0, &omc0_d0_reg));
+  TPU_TRY(Read32(chip_config_.GetApexCsrOffsets().omc0_d0, &omc0_d0_reg));
   registers::Omc0D0 omc0_d0(omc0_d0_reg);
   omc0_d0.set_clk_en(0x1);
   omc0_d0.set_adr(0xC);
   omc0_d0.set_tref(0);
   omc0_d0.set_tslope(0);
   omc0_d0.set_t_setting(0);
-  CHECK(Write32(chip_config_.GetApexCsrOffsets().omc0_d0, omc0_d0.raw()));
+  TPU_TRY(Write32(chip_config_.GetApexCsrOffsets().omc0_d0, omc0_d0.raw()));
 
   // Enables tempsense input ports.
   SimInitTrace("enable tempsense input ports");
-  CHECK(Read32(chip_config_.GetApexCsrOffsets().omc0_d8, &omc0_d8_reg));
+  TPU_TRY(Read32(chip_config_.GetApexCsrOffsets().omc0_d8, &omc0_d8_reg));
   registers::Omc0D8 omc0_d8(omc0_d8_reg);
   omc0_d8.set_enbg(0x1);
   omc0_d8.set_envr(0x1);
   omc0_d8.set_enad(0x1);
-  CHECK(Write32(chip_config_.GetApexCsrOffsets().omc0_d8, omc0_d8.raw()));
+  TPU_TRY(Write32(chip_config_.GetApexCsrOffsets().omc0_d8, omc0_d8.raw()));
 
   // Wait 100 us before enabling tempsense flow.
 #ifdef SENTAI_PLATFORM_SIM
@@ -781,68 +824,95 @@ bool TpuDriver::Initialize(usb_host_edgetpu_instance_t *usb_instance,
 
   // Enables tempsense flow.
   SimInitTrace("enable tempsense flow");
-  CHECK(Read32(chip_config_.GetApexCsrOffsets().omc0_dc, &omc0_dc_reg));
+  TPU_TRY(Read32(chip_config_.GetApexCsrOffsets().omc0_dc, &omc0_dc_reg));
   registers::Omc0DC omc0_dc(omc0_dc_reg);
   omc0_dc.set_enthmc(0x1);
-  CHECK(Write32(chip_config_.GetApexCsrOffsets().omc0_dc, omc0_dc.raw()));
+  TPU_TRY(Write32(chip_config_.GetApexCsrOffsets().omc0_dc, omc0_dc.raw()));
 
   SimInitTrace("move to run");
-  CHECK(DoRunControl(platforms::darwinn::driver::RunControl::kMoveToRun));
+  TPU_TRY(DoRunControl(platforms::darwinn::driver::RunControl::kMoveToRun));
 
   SimInitTrace("done");
   return true;
 }
 
 bool TpuDriver::CSRTransfer(uint64_t reg, void *data, bool read,
-                            RegisterSize reg_size) {
+                            RegisterSize reg_size, uint32_t timeout_ms) {
+  if (data == nullptr) return false;
   usb_status_t control_status;
   usb_setup_struct_t setup_packet;
   setup_packet.bmRequestType =
       USB_REQUEST_TYPE_TYPE_VENDOR | USB_REQUEST_TYPE_RECIPIENT_DEVICE;
   setup_packet.bmRequestType |=
       read ? USB_REQUEST_TYPE_DIR_IN : USB_REQUEST_TYPE_DIR_OUT;
+  uint16_t xfer_len = 0;
   switch (reg_size) {
     case RegisterSize::kRegSize32:
       setup_packet.bRequest = 1;
-      setup_packet.wLength = 4;
+      xfer_len = 4;
       break;
     case RegisterSize::kRegSize64:
       setup_packet.bRequest = 0;
-      setup_packet.wLength = 8;
+      xfer_len = 8;
       break;
   }
-
+  setup_packet.wLength = xfer_len;
   setup_packet.wValue = 0xFFFF & reg;
   setup_packet.wIndex = 0xFFFF & (reg >> 16);
 
 #ifdef SENTAI_PLATFORM_SIM
+  (void)timeout_ms;
+  TpuUsbRef usb(GetUsbInstance());
+  if (!usb) return false;
   control_status = USB_HostEdgeTpuControl(
-      usb_instance_, &setup_packet, (uint8_t *)data, nullptr, nullptr);
+      usb.get(), &setup_packet, (uint8_t *)data, nullptr, nullptr);
   return control_status == kStatus_USB_Success;
 #else
   bool ret = false;
-  // Static slot + token (see s_ctrl_slot above): no heap, no dangling
-  // semaphore after a timeout.  Counters rather than printf to avoid the
-  // USB-CDC feedback loop documented above (printf -> CDC -> USB device
-  // task -> more contention -> more timeouts).
+  // Static slot + token + static 32-byte aligned DMA buffer (C-20): no heap,
+  // no dangling semaphore, and no caller-stack DMA UAF if a control URB times
+  // out and completes late.  Serialized by s_ctrl_mutex.
+  static uint8_t s_csr_dma_buf[32] __attribute__((aligned(32)));
   InitCtrlSync();
-  if (xSemaphoreTake(s_ctrl_mutex, pdMS_TO_TICKS(2500)) != pdTRUE) {
+  const uint32_t mutex_wait_ms = timeout_ms + 500u;
+  if (xSemaphoreTake(s_ctrl_mutex, pdMS_TO_TICKS(mutex_wait_ms)) != pdTRUE) {
     g_sentai_tpu_csr_mutex_timeouts++;
     return false;
   }
   {
+    if (!read) {
+      memcpy(s_csr_dma_buf, data, xfer_len);
+      DCACHE_CleanByRange((uint32_t)s_csr_dma_buf, sizeof(s_csr_dma_buf));
+    } else {
+      memset(s_csr_dma_buf, 0, xfer_len);
+      DCACHE_CleanInvalidateByRange((uint32_t)s_csr_dma_buf,
+                                    sizeof(s_csr_dma_buf));
+    }
     void *tok = UrbArm(s_ctrl_slot, s_ctrl_sema, DescriptorTag::kUnknown,
-                       setup_packet.wLength);
+                       xfer_len);
     (void)xSemaphoreTake(s_ctrl_sema, 0);
-    control_status = USB_HostEdgeTpuControl(
-        usb_instance_, &setup_packet, (uint8_t *)data, UrbCtrlCallback, tok);
+    {
+      TpuUsbRef usb(GetUsbInstance());
+      if (!usb) {
+        control_status = kStatus_USB_InvalidHandle;
+      } else {
+        control_status = USB_HostEdgeTpuControl(
+            usb.get(), &setup_packet, s_csr_dma_buf, UrbCtrlCallback, tok);
+      }
+    }
     if (control_status != kStatus_USB_Success) {
       ret = false;
-    } else if (xSemaphoreTake(s_ctrl_sema, pdMS_TO_TICKS(2000)) == pdFALSE) {
+    } else if (xSemaphoreTake(s_ctrl_sema, pdMS_TO_TICKS(timeout_ms)) == pdFALSE) {
       g_sentai_tpu_csr_timeouts++;
-      ret = false;   // URB left in flight; its late completion is token-filtered
+      ret = false;   // URB left in flight; static DMA buf + token filter keep memory safe
+    } else if (s_ctrl_slot.meta.status != kStatus_USB_Success) {
+      ret = false;
     } else {
-      ret = true;    // completion observed (status not checked: legacy semantics)
+      if (read) {
+        DCACHE_InvalidateByRange((uint32_t)s_csr_dma_buf, sizeof(s_csr_dma_buf));
+        memcpy(data, s_csr_dma_buf, xfer_len);
+      }
+      ret = true;
     }
   }
   xSemaphoreGive(s_ctrl_mutex);
@@ -1065,9 +1135,14 @@ static bool BulkOutTransferPipelined(usb_host_edgetpu_instance_t *usb,
 
   // Prime slot 0.
   uint32_t n0 = std::min<uint32_t>(kChunk, remain);
-  usb_status_t st0 = USB_HostEdgeTpuBulkOutSendAsync(
-      usb, endpoint, const_cast<uint8_t *>(src), n0,
-      AsyncSlotCallback, &s_async_slots[0]);
+  usb_status_t st0;
+  {
+    TpuUsbRef ref(usb);
+    st0 = ref ? USB_HostEdgeTpuBulkOutSendAsync(
+                    ref.get(), endpoint, const_cast<uint8_t *>(src), n0,
+                    AsyncSlotCallback, &s_async_slots[0])
+              : kStatus_USB_InvalidHandle;
+  }
   if (st0 != kStatus_USB_Success) {
       printf("BulkOutPipelined prime submit failed (%d)\r\n", st0);
       return false;
@@ -1083,9 +1158,14 @@ static bool BulkOutTransferPipelined(usb_host_edgetpu_instance_t *usb,
       // Submit the NEXT chunk BEFORE waiting on the current one.
       // EHCI appends it to the QH tail; it starts the moment the
       // current QTD's IOC fires.
-      usb_status_t st = USB_HostEdgeTpuBulkOutSendAsync(
-          usb, endpoint, const_cast<uint8_t *>(src), nn,
-          AsyncSlotCallback, &s_async_slots[nxt]);
+      usb_status_t st;
+      {
+        TpuUsbRef ref(usb);
+        st = ref ? USB_HostEdgeTpuBulkOutSendAsync(
+                       ref.get(), endpoint, const_cast<uint8_t *>(src), nn,
+                       AsyncSlotCallback, &s_async_slots[nxt])
+                 : kStatus_USB_InvalidHandle;
+      }
       if (st != kStatus_USB_Success) {
           printf("BulkOutPipelined submit failed (%d)\r\n", st);
           // Still drain the in-flight slot to keep pool healthy.
@@ -1152,17 +1232,22 @@ static bool BulkOutTransferStaged(usb_host_edgetpu_instance_t *usb,
     meta.submit_return_us = meta.submit_start_us;
     meta.callback_cyc = 0;
     meta.callback_us = 0;
-    usb_status_t st = USB_HostEdgeTpuBulkOutSend(
-        usb, endpoint, s_bulk_staging, nn,
-        [](void *param, uint8_t *, uint32_t len, usb_status_t s) {
-            UsbTransferMetadata *m = static_cast<UsbTransferMetadata *>(param);
-            if (!m) return;
-            m->bytes_transferred = len;
-            m->status = s;
-            m->callback_cyc = TpuUrbCycleNow();
-            m->callback_us = TpuUrbMicrosNow();
-        },
-        &meta);
+    usb_status_t st;
+    {
+      TpuUsbRef ref(usb);
+      st = ref ? USB_HostEdgeTpuBulkOutSend(
+                     ref.get(), endpoint, s_bulk_staging, nn,
+                     [](void *param, uint8_t *, uint32_t len, usb_status_t s) {
+                         UsbTransferMetadata *m = static_cast<UsbTransferMetadata *>(param);
+                         if (!m) return;
+                         m->bytes_transferred = len;
+                         m->status = s;
+                         m->callback_cyc = TpuUrbCycleNow();
+                         m->callback_us = TpuUrbMicrosNow();
+                     },
+                     &meta)
+               : kStatus_USB_InvalidHandle;
+    }
 #else
     InitBulkSema();
     // Static slot + sequence token: see UrbSlot (W24-T6).  Arm, drain, submit.
@@ -1170,8 +1255,13 @@ static bool BulkOutTransferStaged(usb_host_edgetpu_instance_t *usb,
     void *tok = UrbArm(s_bulk_slot, s_bulk_sema,
                        DescriptorTag::kInputActivations, nn);
     (void)xSemaphoreTake(s_bulk_sema, 0);
-    usb_status_t st = USB_HostEdgeTpuBulkOutSend(
-        usb, endpoint, s_bulk_staging, nn, UrbBulkCallback, tok);
+    usb_status_t st;
+    {
+      TpuUsbRef ref(usb);
+      st = ref ? USB_HostEdgeTpuBulkOutSend(
+                     ref.get(), endpoint, s_bulk_staging, nn, UrbBulkCallback, tok)
+               : kStatus_USB_InvalidHandle;
+    }
 #endif
     meta.submit_return_cyc = TpuUrbCycleNow();
     meta.submit_return_us = TpuUrbMicrosNow();
@@ -1334,8 +1424,14 @@ static bool RingUrbSend(usb_host_edgetpu_instance_t *usb, uint8_t endpoint,
   UsbTransferMetadata &meta = s_bulk_slot.meta;
   void *tok = UrbArm(s_bulk_slot, s_bulk_sema, DescriptorTag::kInputActivations, nn);
   (void)xSemaphoreTake(s_bulk_sema, 0);
-  usb_status_t st = USB_HostEdgeTpuBulkOutSend(usb, endpoint, const_cast<uint8_t*>(src), nn,
-                                               UrbBulkCallback, tok);
+  usb_status_t st;
+  {
+    TpuUsbRef ref(usb);
+    st = ref ? USB_HostEdgeTpuBulkOutSend(ref.get(), endpoint,
+                                          const_cast<uint8_t*>(src), nn,
+                                          UrbBulkCallback, tok)
+             : kStatus_USB_InvalidHandle;
+  }
   meta.submit_return_cyc = TpuUrbCycleNow();
   meta.submit_return_us = TpuUrbMicrosNow();
   if (st != kStatus_USB_Success) {
@@ -1407,15 +1503,13 @@ bool TpuDriver::SendInputs(const uint8_t *data, uint32_t length) const {
       bool rok;
       const uint32_t off = (uint32_t)(data - sb);
       if (g_sentai_tpu_multi_ep_routing == 0) {
-        uint8_t header[8];
-        PrepareHeaderInto(DescriptorTag::kInputActivations, length, header);
-        if (!BulkOutTransfer(kSingleBulkOutEndpoint, header, 8,
-                             DescriptorTag::kInputActivations)) {
+        if (!WriteHeader(DescriptorTag::kInputActivations, length,
+                         kSingleBulkOutEndpoint)) {
           return false;
         }
-        rok = RingSendStream(usb_instance_, kSingleBulkOutEndpoint, off, length);
+        rok = RingSendStream(GetUsbInstance(), kSingleBulkOutEndpoint, off, length);
       } else {
-        rok = RingSendStream(usb_instance_, kOutEpInputActivations, off, length);
+        rok = RingSendStream(GetUsbInstance(), kOutEpInputActivations, off, length);
       }
       if (rok) {
         const uint32_t target = g_sentai_tpu_input_done_byte_target;
@@ -1443,17 +1537,15 @@ bool TpuDriver::SendInputs(const uint8_t *data, uint32_t length) const {
   bool ok;
   if (!g_sentai_tpu_zero_copy_input) {
       if (g_sentai_tpu_multi_ep_routing == 0) {
-          uint8_t header[8];
-          PrepareHeaderInto(DescriptorTag::kInputActivations, length, header);
-          if (!BulkOutTransfer(kSingleBulkOutEndpoint, header, 8,
-                               DescriptorTag::kInputActivations)) {
+          if (!WriteHeader(DescriptorTag::kInputActivations, length,
+                           kSingleBulkOutEndpoint)) {
             return false;
           }
-          ok = BulkOutTransferStaged(usb_instance_,
+          ok = BulkOutTransferStaged(GetUsbInstance(),
                                      kSingleBulkOutEndpoint,
                                      data, length);
       } else {
-          ok = BulkOutTransferStaged(usb_instance_,
+          ok = BulkOutTransferStaged(GetUsbInstance(),
                                      kOutEpInputActivations,
                                      data, length);
       }
@@ -1463,18 +1555,16 @@ bool TpuDriver::SendInputs(const uint8_t *data, uint32_t length) const {
       // BulkOutTransfer.  Here we mirror the single-EP path but
       // bypass BulkOutTransfer to use the pipelined async variant.
       if (g_sentai_tpu_multi_ep_routing == 0) {
-          uint8_t header[8];
-          PrepareHeaderInto(DescriptorTag::kInputActivations, length, header);
-          if (!BulkOutTransfer(kSingleBulkOutEndpoint, header, 8,
-                               DescriptorTag::kInputActivations)) {
+          if (!WriteHeader(DescriptorTag::kInputActivations, length,
+                           kSingleBulkOutEndpoint)) {
             return false;
           }
           ok = BulkOutTransferPipelined(
-              usb_instance_, kSingleBulkOutEndpoint, data, length);
+              GetUsbInstance(), kSingleBulkOutEndpoint, data, length);
       } else {
           // Multi-EP path — dedicated input endpoint, no header.
           ok = BulkOutTransferPipelined(
-              usb_instance_, kOutEpInputActivations, data, length);
+              GetUsbInstance(), kOutEpInputActivations, data, length);
       }
   } else {
       ok = SendData(DescriptorTag::kInputActivations, data, length);
@@ -1590,12 +1680,12 @@ bool TpuDriver::SendScratch(const uint8_t *data, uint32_t length) const {
   return SendData(DescriptorTag::kInputActivations, data, length);
 }
 
-bool TpuDriver::Read32(uint64_t reg, uint32_t *val) {
-  return CSRTransfer(reg, val, true, RegisterSize::kRegSize32);
+bool TpuDriver::Read32(uint64_t reg, uint32_t *val, uint32_t timeout_ms) {
+  return CSRTransfer(reg, val, true, RegisterSize::kRegSize32, timeout_ms);
 }
 
-bool TpuDriver::Read64(uint64_t reg, uint64_t *val) {
-  return CSRTransfer(reg, val, true, RegisterSize::kRegSize64);
+bool TpuDriver::Read64(uint64_t reg, uint64_t *val, uint32_t timeout_ms) {
+  return CSRTransfer(reg, val, true, RegisterSize::kRegSize64, timeout_ms);
 }
 
 bool TpuDriver::Write32(uint64_t reg, uint32_t val) {
@@ -1723,9 +1813,14 @@ static bool SimBulkInTransferQueued(usb_host_edgetpu_instance_t *usb,
     slot->requested = request;
     slot->actual = 0;
     slot->status = kStatus_USB_Error;
-    usb_status_t st = USB_HostEdgeTpuBulkInRecvAsync(
-        usb, endpoint, s_sim_bulkin_buffers[submit_idx], request,
-        SimBulkInCallback, slot);
+    usb_status_t st;
+    {
+      TpuUsbRef ref(usb);
+      st = ref ? USB_HostEdgeTpuBulkInRecvAsync(
+                     ref.get(), endpoint, s_sim_bulkin_buffers[submit_idx],
+                     request, SimBulkInCallback, slot)
+               : kStatus_USB_InvalidHandle;
+    }
     if (st != kStatus_USB_Success) return false;
     inflight_requested += request;
     ++active;
@@ -1797,20 +1892,25 @@ ssize_t TpuDriver::BulkOutTransferInternal(uint8_t endpoint,
   meta.submit_return_us = meta.submit_start_us;
   meta.callback_cyc = 0;
   meta.callback_us = 0;
-  usb_status_t bulk_status = USB_HostEdgeTpuBulkOutSend(
-      usb_instance_, endpoint, (uint8_t *)data, data_length,
-      [](void *param, uint8_t *, uint32_t data_length,
-         usb_status_t status) {
-        g_sentai_tpu_lambda_entered++;
-        UsbTransferMetadata *meta = static_cast<UsbTransferMetadata *>(param);
-        if (!meta) return;
-        meta->bytes_transferred = data_length;
-        meta->status = status;
-        meta->callback_cyc = TpuUrbCycleNow();
-        meta->callback_us = TpuUrbMicrosNow();
-        g_sentai_tpu_lambda_gave++;
-      },
-      &meta);
+  usb_status_t bulk_status;
+  {
+    TpuUsbRef usb(GetUsbInstance());
+    bulk_status = usb ? USB_HostEdgeTpuBulkOutSend(
+                            usb.get(), endpoint, (uint8_t *)data, data_length,
+                            [](void *param, uint8_t *, uint32_t data_length,
+                               usb_status_t status) {
+                              g_sentai_tpu_lambda_entered++;
+                              UsbTransferMetadata *meta = static_cast<UsbTransferMetadata *>(param);
+                              if (!meta) return;
+                              meta->bytes_transferred = data_length;
+                              meta->status = status;
+                              meta->callback_cyc = TpuUrbCycleNow();
+                              meta->callback_us = TpuUrbMicrosNow();
+                              g_sentai_tpu_lambda_gave++;
+                            },
+                            &meta)
+                      : kStatus_USB_InvalidHandle;
+  }
   meta.submit_return_cyc = TpuUrbCycleNow();
   meta.submit_return_us = TpuUrbMicrosNow();
   if (bulk_status != kStatus_USB_Success) {
@@ -1834,14 +1934,19 @@ ssize_t TpuDriver::BulkOutTransferInternal(uint8_t endpoint,
   void *tok = UrbArm(s_bulk_slot, s_bulk_sema, tag, data_length);
   (void)xSemaphoreTake(s_bulk_sema, 0);
 
-  usb_status_t bulk_status = USB_HostEdgeTpuBulkOutSend(
-      usb_instance_, endpoint, (uint8_t *)data, data_length,
-      [](void *param, uint8_t *, uint32_t data_length, usb_status_t status) {
-        g_sentai_tpu_lambda_entered++;
-        UrbComplete(s_bulk_slot, param, data_length, status);
-        if ((uint32_t)(uintptr_t)param == s_bulk_slot.seq) g_sentai_tpu_lambda_gave++;
-      },
-      tok);
+  usb_status_t bulk_status;
+  {
+    TpuUsbRef usb(GetUsbInstance());
+    bulk_status = usb ? USB_HostEdgeTpuBulkOutSend(
+                            usb.get(), endpoint, (uint8_t *)data, data_length,
+                            [](void *param, uint8_t *, uint32_t data_length, usb_status_t status) {
+                              g_sentai_tpu_lambda_entered++;
+                              UrbComplete(s_bulk_slot, param, data_length, status);
+                              if ((uint32_t)(uintptr_t)param == s_bulk_slot.seq) g_sentai_tpu_lambda_gave++;
+                            },
+                            tok)
+                      : kStatus_USB_InvalidHandle;
+  }
   meta.submit_return_cyc = TpuUrbCycleNow();
   meta.submit_return_us = TpuUrbMicrosNow();
 
@@ -1966,18 +2071,23 @@ ssize_t TpuDriver::BulkInTransferInternal(uint8_t endpoint, uint8_t *data,
   meta.callback_cyc = 0;
   meta.callback_us = 0;
   if (g_sentai_tpu_trace) trace_bulkin('S', endpoint, data_length);
-  usb_status_t bulk_status = USB_HostEdgeTpuBulkInRecv(
-      usb_instance_, endpoint, data, data_length,
-      [](void *param, uint8_t *, uint32_t data_length,
-         usb_status_t status) {
-        UsbTransferMetadata *meta = static_cast<UsbTransferMetadata *>(param);
-        if (!meta) return;
-        meta->bytes_transferred = data_length;
-        meta->status = status;
-        meta->callback_cyc = TpuUrbCycleNow();
-        meta->callback_us = TpuUrbMicrosNow();
-      },
-      &meta);
+  usb_status_t bulk_status;
+  {
+    TpuUsbRef usb(GetUsbInstance());
+    bulk_status = usb ? USB_HostEdgeTpuBulkInRecv(
+                            usb.get(), endpoint, data, data_length,
+                            [](void *param, uint8_t *, uint32_t data_length,
+                               usb_status_t status) {
+                              UsbTransferMetadata *meta = static_cast<UsbTransferMetadata *>(param);
+                              if (!meta) return;
+                              meta->bytes_transferred = data_length;
+                              meta->status = status;
+                              meta->callback_cyc = TpuUrbCycleNow();
+                              meta->callback_us = TpuUrbMicrosNow();
+                            },
+                            &meta)
+                      : kStatus_USB_InvalidHandle;
+  }
   if (bulk_status != kStatus_USB_Success) {
     meta.submit_return_cyc = TpuUrbCycleNow();
     meta.submit_return_us = TpuUrbMicrosNow();
@@ -2010,8 +2120,14 @@ ssize_t TpuDriver::BulkInTransferInternal(uint8_t endpoint, uint8_t *data,
 
   if (g_sentai_tpu_trace) trace_bulkin('S', endpoint, data_length);
 
-  usb_status_t bulk_status = USB_HostEdgeTpuBulkInRecv(
-      usb_instance_, endpoint, data, data_length, UrbBulkCallback, tok);
+  usb_status_t bulk_status;
+  {
+    TpuUsbRef usb(GetUsbInstance());
+    bulk_status = usb ? USB_HostEdgeTpuBulkInRecv(
+                            usb.get(), endpoint, data, data_length,
+                            UrbBulkCallback, tok)
+                      : kStatus_USB_InvalidHandle;
+  }
   meta.submit_return_cyc = TpuUrbCycleNow();
   meta.submit_return_us = TpuUrbMicrosNow();
 
@@ -2084,7 +2200,7 @@ bool TpuDriver::BulkInTransfer(uint8_t *data, uint32_t data_length,
   if (g_sentai_tpu_sim_bulkin_queue_depth > 1 &&
       kChunk <= kSimBulkInMaxChunkSize) {
     return SimBulkInTransferQueued(
-        usb_instance_, kSingleBulkOutEndpoint, data, data_length, kChunk,
+        GetUsbInstance(), kSingleBulkOutEndpoint, data, data_length, kChunk,
         g_sentai_tpu_sim_bulkin_queue_depth);
   }
 #endif
@@ -2142,9 +2258,15 @@ std::vector<uint8_t> TpuDriver::PrepareHeader(DescriptorTag tag,
 
 bool TpuDriver::WriteHeader(DescriptorTag tag, uint32_t length,
                             uint8_t endpoint) const {
-  uint8_t header[8];
-  PrepareHeaderInto(tag, length, header);
-  return BulkOutTransfer(endpoint, header, 8, tag);
+  // C-20: Static 32-byte aligned DMA buffer so a timed-out header URB never
+  // causes EHCI to DMA from a reclaimed stack frame.  Serialized under
+  // EdgeTpuManager::mutex_.
+  static uint8_t s_hdr_dma_buf[32] __attribute__((aligned(32)));
+  PrepareHeaderInto(tag, length, s_hdr_dma_buf);
+#ifndef SENTAI_PLATFORM_SIM
+  DCACHE_CleanByRange((uint32_t)s_hdr_dma_buf, sizeof(s_hdr_dma_buf));
+#endif
+  return BulkOutTransfer(endpoint, s_hdr_dma_buf, 8, tag);
 }
 
 bool TpuDriver::ReadEvent() const {
@@ -2168,18 +2290,23 @@ bool TpuDriver::ReadEvent() const {
   meta.submit_return_us = meta.submit_start_us;
   meta.callback_cyc = 0;
   meta.callback_us = 0;
-  usb_status_t bulk_status = USB_HostEdgeTpuBulkInRecv(
-      usb_instance_, kEventInEndpoint, s_event_buf, kEventSizeBytes,
-      [](void *param, uint8_t *, uint32_t data_length,
-         usb_status_t status) {
-        UsbTransferMetadata *meta = static_cast<UsbTransferMetadata *>(param);
-        if (!meta) return;
-        meta->bytes_transferred = data_length;
-        meta->status = status;
-        meta->callback_cyc = TpuUrbCycleNow();
-        meta->callback_us = TpuUrbMicrosNow();
-      },
-      &meta);
+  usb_status_t bulk_status;
+  {
+    TpuUsbRef usb(GetUsbInstance());
+    bulk_status = usb ? USB_HostEdgeTpuBulkInRecv(
+                            usb.get(), kEventInEndpoint, s_event_buf, kEventSizeBytes,
+                            [](void *param, uint8_t *, uint32_t data_length,
+                               usb_status_t status) {
+                              UsbTransferMetadata *meta = static_cast<UsbTransferMetadata *>(param);
+                              if (!meta) return;
+                              meta->bytes_transferred = data_length;
+                              meta->status = status;
+                              meta->callback_cyc = TpuUrbCycleNow();
+                              meta->callback_us = TpuUrbMicrosNow();
+                            },
+                            &meta)
+                      : kStatus_USB_InvalidHandle;
+  }
   meta.submit_return_cyc = TpuUrbCycleNow();
   meta.submit_return_us = TpuUrbMicrosNow();
   if (bulk_status != kStatus_USB_Success) {
@@ -2195,8 +2322,13 @@ bool TpuDriver::ReadEvent() const {
 #else
   static StaticSemaphore_t s_event_sema_mem;
   static SemaphoreHandle_t s_event_sema = nullptr;
-  if (!s_event_sema) {
-    s_event_sema = xSemaphoreCreateBinaryStatic(&s_event_sema_mem);
+  if (__atomic_load_n(&s_event_sema, __ATOMIC_ACQUIRE) == nullptr) {
+    vTaskSuspendAll();
+    if (s_event_sema == nullptr) {
+      SemaphoreHandle_t s = xSemaphoreCreateBinaryStatic(&s_event_sema_mem);
+      __atomic_store_n(&s_event_sema, s, __ATOMIC_RELEASE);
+    }
+    xTaskResumeAll();
   }
   // Static slot + sequence token: see UrbSlot (W24-T6).  Arm first so an
   // orphaned event URB from a timed-out call can no longer match, THEN drain
@@ -2206,9 +2338,14 @@ bool TpuDriver::ReadEvent() const {
                      kEventSizeBytes);
   (void)xSemaphoreTake(s_event_sema, 0);
 
-  usb_status_t bulk_status = USB_HostEdgeTpuBulkInRecv(
-      usb_instance_, kEventInEndpoint, s_event_buf, kEventSizeBytes,
-      UrbEventCallback, tok);
+  usb_status_t bulk_status;
+  {
+    TpuUsbRef usb(GetUsbInstance());
+    bulk_status = usb ? USB_HostEdgeTpuBulkInRecv(
+                            usb.get(), kEventInEndpoint, s_event_buf, kEventSizeBytes,
+                            UrbEventCallback, tok)
+                      : kStatus_USB_InvalidHandle;
+  }
   meta.submit_return_cyc = TpuUrbCycleNow();
   meta.submit_return_us = TpuUrbMicrosNow();
   if (bulk_status != kStatus_USB_Success) {
@@ -2230,33 +2367,35 @@ bool TpuDriver::ReadEvent() const {
 
 bool TpuDriver::DoRunControl(platforms::darwinn::driver::RunControl run_state) {
   const uint64_t run_state_value = static_cast<uint64_t>(run_state);
-  CHECK(Write64(chip_config_.GetScalarCoreCsrOffsets().scalarCoreRunControl,
-                run_state_value));
-  CHECK(Write64(chip_config_.GetScalarCoreCsrOffsets().avDataPopRunControl,
-                run_state_value));
-  CHECK(Write64(chip_config_.GetScalarCoreCsrOffsets().parameterPopRunControl,
-                run_state_value));
-  CHECK(Write64(chip_config_.GetScalarCoreCsrOffsets().infeedRunControl,
-                run_state_value));
-  CHECK(Write64(chip_config_.GetScalarCoreCsrOffsets().outfeedRunControl,
-                run_state_value));
+  TPU_TRY(Write64(chip_config_.GetScalarCoreCsrOffsets().scalarCoreRunControl,
+                  run_state_value));
+  TPU_TRY(Write64(chip_config_.GetScalarCoreCsrOffsets().avDataPopRunControl,
+                  run_state_value));
+  TPU_TRY(Write64(chip_config_.GetScalarCoreCsrOffsets().parameterPopRunControl,
+                  run_state_value));
+  TPU_TRY(Write64(chip_config_.GetScalarCoreCsrOffsets().infeedRunControl,
+                  run_state_value));
+  TPU_TRY(Write64(chip_config_.GetScalarCoreCsrOffsets().outfeedRunControl,
+                  run_state_value));
 
   registers::TileConfig<7> helper;
   helper.set_broadcast();
-  CHECK(Write64(chip_config_.GetTileConfigCsrOffsets().tileconfig0,
-                helper.raw()));
+  TPU_TRY(Write64(chip_config_.GetTileConfigCsrOffsets().tileconfig0,
+                  helper.raw()));
 
   // Wait until tileconfig0 is set correctly. Subsequent writes are going to
   // tiles, but hardware does not guarantee correct ordering with previous
-  // write.  Bounded: same kMaxPollIter rationale as Initialize().
+  // write.  Bounded by both iteration cap and 3 s wall-clock deadline.
   uint64_t tileconfig0_reg;
   {
     constexpr int kMaxPollIter = 10000;
     int iter = 0;
+    const uint32_t t0_us = TpuUrbMicrosNow();
     do {
-      CHECK(Read64(chip_config_.GetTileConfigCsrOffsets().tileconfig0,
-                   &tileconfig0_reg));
-      if (++iter >= kMaxPollIter) {
+      TPU_TRY(Read64(chip_config_.GetTileConfigCsrOffsets().tileconfig0,
+                     &tileconfig0_reg));
+      if (++iter >= kMaxPollIter ||
+          TpuUrbDelta(TpuUrbMicrosNow(), t0_us) >= kMaxPollWallUs) {
         printf("[TPU] DoRunControl poll timeout: tileconfig0 write-back\r\n");
         return false;
       }
@@ -2265,169 +2404,172 @@ bool TpuDriver::DoRunControl(platforms::darwinn::driver::RunControl run_state) {
 
   if (chip_config_.GetTileCsrOffsets().opRunControl !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().opRunControl,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().opRunControl,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().opRunControl_0 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().opRunControl_0,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().opRunControl_0,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().opRunControl_1 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().opRunControl_1,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().opRunControl_1,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().opRunControl_2 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().opRunControl_2,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().opRunControl_2,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().opRunControl_3 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().opRunControl_3,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().opRunControl_3,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().opRunControl_4 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().opRunControl_4,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().opRunControl_4,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().opRunControl_5 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().opRunControl_5,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().opRunControl_5,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().opRunControl_6 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().opRunControl_6,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().opRunControl_6,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().opRunControl_7 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().opRunControl_7,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().opRunControl_7,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().narrowToWideRunControl !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().narrowToWideRunControl_0 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_0,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_0,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().narrowToWideRunControl_1 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_1,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_1,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().narrowToWideRunControl_2 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_2,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_2,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().narrowToWideRunControl_3 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_3,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_3,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().narrowToWideRunControl_4 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_4,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_4,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().narrowToWideRunControl_5 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_5,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_5,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().narrowToWideRunControl_6 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_6,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_6,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().narrowToWideRunControl_7 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_7,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().narrowToWideRunControl_7,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().wideToNarrowRunControl !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_0 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_0,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_0,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_1 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_1,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_1,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_2 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_2,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_2,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_3 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_3,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_3,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_4 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_4,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_4,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_5 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_5,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_5,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_6 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_6,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_6,
+                    run_state_value));
   }
   if (chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_7 !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_7,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().wideToNarrowRunControl_7,
+                    run_state_value));
   }
 
-  CHECK(Write64(chip_config_.GetTileCsrOffsets().meshBus0RunControl,
-                run_state_value));
-  CHECK(Write64(chip_config_.GetTileCsrOffsets().meshBus1RunControl,
-                run_state_value));
-  CHECK(Write64(chip_config_.GetTileCsrOffsets().meshBus2RunControl,
-                run_state_value));
-  CHECK(Write64(chip_config_.GetTileCsrOffsets().meshBus3RunControl,
-                run_state_value));
-  CHECK(Write64(chip_config_.GetTileCsrOffsets().ringBusConsumer0RunControl,
-                run_state_value));
-  CHECK(Write64(chip_config_.GetTileCsrOffsets().ringBusConsumer1RunControl,
-                run_state_value));
-  CHECK(Write64(chip_config_.GetTileCsrOffsets().ringBusProducerRunControl,
-                run_state_value));
+  TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().meshBus0RunControl,
+                  run_state_value));
+  TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().meshBus1RunControl,
+                  run_state_value));
+  TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().meshBus2RunControl,
+                  run_state_value));
+  TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().meshBus3RunControl,
+                  run_state_value));
+  TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().ringBusConsumer0RunControl,
+                  run_state_value));
+  TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().ringBusConsumer1RunControl,
+                  run_state_value));
+  TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().ringBusProducerRunControl,
+                  run_state_value));
   if (chip_config_.GetTileCsrOffsets().narrowToNarrowRunControl !=
       static_cast<uint64_t>(-1)) {
-    CHECK(Write64(chip_config_.GetTileCsrOffsets().narrowToNarrowRunControl,
-                  run_state_value));
+    TPU_TRY(Write64(chip_config_.GetTileCsrOffsets().narrowToNarrowRunControl,
+                    run_state_value));
   }
 
   return true;
 }
 
-float TpuDriver::GetTemperature() {
-  uint32_t omc0_dc_reg;
-  CHECK(Read32(chip_config_.GetApexCsrOffsets().omc0_dc, &omc0_dc_reg));
+std::optional<float> TpuDriver::GetTemperature() {
+  uint32_t omc0_dc_reg = 0;
+  if (!Read32(chip_config_.GetApexCsrOffsets().omc0_dc, &omc0_dc_reg)) {
+    printf("[TPU] GetTemperature: Read32(omc0_dc) failed\r\n");
+    return std::nullopt;
+  }
   registers::Omc0DC omc0_dc(omc0_dc_reg);
   float temperature = (662 - omc0_dc.data()) * 250 + 550;
-  // temerature is currently in mC, divide by 1000 for C.
+  // temperature is currently in mC, divide by 1000 for C.
   return temperature / 1000;
 }
 
@@ -2447,23 +2589,38 @@ volatile uint32_t g_sentai_tpu_fault_csr[16] = {0};
 void TpuDriver::LatchErrorCsrs(uint16_t code) const {
   const auto& hib = chip_config_.GetHibUserCsrOffsets();
   const auto& dsc = chip_config_.GetDebugScalarCoreCsrOffsets();
-  uint32_t okmask = 0;
-  int idx = 1;
-  auto rd = [&](uint64_t off) {
-    uint64_t v = 0;
-    bool ok = const_cast<TpuDriver*>(this)->Read64(off, &v);
-    if (ok) okmask |= (1u << idx);
-    g_sentai_tpu_fault_csr[idx] = (uint32_t)(v & 0xffffffffu);
-    idx++;
+  // C-22: Bound per-CSR timeout to 150 ms and abort on first failed/timed-out
+  // read so LatchErrorCsrs() never exceeds ~1 s (previously 8 * 2 s = 16 s).
+  constexpr uint32_t kLatchCsrTimeoutMs = 150;
+  const uint64_t offs[8] = {
+      hib.hib_error_status,          // [1]
+      hib.hib_first_error_status,    // [2]
+      hib.hib_first_error_timestamp, // [3]
+      hib.top_level_int_status,      // [4]
+      hib.sc_host_int_count,         // [5]
+      hib.dma_paused,                // [6]
+      dsc.scalarCoreRunControl,      // [7]
+      dsc.currentPc,                 // [8]
   };
-  rd(hib.hib_error_status);          // [1]
-  rd(hib.hib_first_error_status);    // [2]
-  rd(hib.hib_first_error_timestamp); // [3]
-  rd(hib.top_level_int_status);      // [4]
-  rd(hib.sc_host_int_count);         // [5]
-  rd(hib.dma_paused);                // [6]
-  rd(dsc.scalarCoreRunControl);      // [7]
-  rd(dsc.currentPc);                 // [8]
+  uint32_t okmask = 0;
+  bool aborted = false;
+  for (int i = 0; i < 8; ++i) {
+    const int idx = i + 1;
+    if (aborted) {
+      g_sentai_tpu_fault_csr[idx] = 0;
+      continue;
+    }
+    uint64_t v = 0;
+    bool ok = const_cast<TpuDriver*>(this)->Read64(offs[i], &v,
+                                                   kLatchCsrTimeoutMs);
+    if (ok) {
+      okmask |= (1u << idx);
+      g_sentai_tpu_fault_csr[idx] = (uint32_t)(v & 0xffffffffu);
+    } else {
+      g_sentai_tpu_fault_csr[idx] = 0;
+      aborted = true;
+    }
+  }
   g_sentai_tpu_fault_csr[9]  = okmask;
   g_sentai_tpu_fault_csr[10] = code;
   // write the valid marker LAST so a JTAG reader can tell the snapshot is complete
@@ -2473,22 +2630,36 @@ void TpuDriver::LatchErrorCsrs(uint16_t code) const {
 void TpuDriver::DumpErrorCsrs() const {
   const auto& hib = chip_config_.GetHibUserCsrOffsets();
   const auto& dsc = chip_config_.GetDebugScalarCoreCsrOffsets();
-  auto rd = [this](const char* name, uint64_t off) {
-    uint64_t v = 0;
-    bool ok = const_cast<TpuDriver*>(this)->Read64(off, &v);
-    printf("  %-26s off=0x%08lx ok=%d val=0x%08lx%08lx\r\n", name,
-           (unsigned long)off, ok ? 1 : 0,
-           (unsigned long)(v >> 32), (unsigned long)(v & 0xffffffffu));
+  constexpr uint32_t kDumpCsrTimeoutMs = 250;
+  struct CsrEntry {
+    const char* name;
+    uint64_t off;
+  };
+  const CsrEntry entries[8] = {
+      {"hib_error_status",       hib.hib_error_status},
+      {"hib_first_error_status", hib.hib_first_error_status},
+      {"hib_first_error_tstamp", hib.hib_first_error_timestamp},
+      {"top_level_int_status",   hib.top_level_int_status},
+      {"sc_host_int_count",      hib.sc_host_int_count},
+      {"dma_paused",             hib.dma_paused},
+      {"scalarCoreRunControl",   dsc.scalarCoreRunControl},
+      {"currentPc",              dsc.currentPc},
   };
   printf("[tpu_csr] HIB + scalar-core status:\r\n");
-  rd("hib_error_status",        hib.hib_error_status);
-  rd("hib_first_error_status",  hib.hib_first_error_status);
-  rd("hib_first_error_tstamp",  hib.hib_first_error_timestamp);
-  rd("top_level_int_status",    hib.top_level_int_status);
-  rd("sc_host_int_count",       hib.sc_host_int_count);
-  rd("dma_paused",              hib.dma_paused);
-  rd("scalarCoreRunControl",    dsc.scalarCoreRunControl);
-  rd("currentPc",               dsc.currentPc);
+  for (int i = 0; i < 8; ++i) {
+    uint64_t v = 0;
+    bool ok = const_cast<TpuDriver*>(this)->Read64(entries[i].off, &v,
+                                                   kDumpCsrTimeoutMs);
+    printf("  %-26s off=0x%08lx ok=%d val=0x%08lx%08lx\r\n", entries[i].name,
+           (unsigned long)entries[i].off, ok ? 1 : 0,
+           (unsigned long)(v >> 32), (unsigned long)(v & 0xffffffffu));
+    if (!ok) {
+      printf("  [tpu_csr] aborted after USB/CSR timeout\r\n");
+      break;
+    }
+  }
 }
+
+#undef TPU_TRY
 
 }  // namespace coralmicro

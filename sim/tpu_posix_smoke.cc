@@ -32,8 +32,14 @@ static void tpu_smoke_task(void *) {
     _Exit(3);
   }
 
-  float temp = driver.GetTemperature();
-  std::printf("OK tpu_posix_smoke temp_c=%.2f\n", temp);
+  auto temp = driver.GetTemperature();
+  if (!temp.has_value()) {
+    std::printf("FAIL get_temperature\n");
+    USB_HostEdgeTpuClosePosix(inst);
+    std::fflush(stdout);
+    _Exit(4);
+  }
+  std::printf("OK tpu_posix_smoke temp_c=%.2f\n", *temp);
   USB_HostEdgeTpuClosePosix(inst);
   std::fflush(stdout);
   _Exit(0);

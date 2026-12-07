@@ -149,6 +149,10 @@ class EdgeTpuDfuTask
     read_back_data_ = read_back_data;
   }
   uint8_t *read_back_data() { return read_back_data_; }
+  // C-23: Atomically swap read_back_data_ to nullptr so UsbHostTask
+  // (GetStatusReadCallback) and EdgeTpuDfuTask (HandleNextState) can never
+  // double-free the read-back buffer.
+  uint8_t *TakeReadBackData();
 
  private:
   void TaskInit() override;

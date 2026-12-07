@@ -15,8 +15,46 @@
  */
 
 #include "libs/tpu/usb_host_edgetpu.h"
+#include <string.h>
 #include "libs/nxp/rt1176-sdk/usb_host_config.h"
 #include "third_party/nxp/rt1176-sdk/middleware/usb/host/usb_host.h"
+
+/* Currently attached EdgeTPU class instance (protected by OSA critical
+ * section).  Used by USB_HostEdgeTpuTryAcquire/Release to prevent detach
+ * use-after-free when UsbHostTask tears down a detached device (C-18). */
+static usb_host_edgetpu_instance_t *s_active_tpu_instance = NULL;
+
+usb_host_edgetpu_instance_t *USB_HostEdgeTpuTryAcquire(
+    usb_host_edgetpu_instance_t *inst)
+{
+    OSA_SR_ALLOC();
+    usb_host_edgetpu_instance_t *acquired = NULL;
+    OSA_ENTER_CRITICAL();
+    if (inst != NULL && inst == s_active_tpu_instance && !inst->detached)
+    {
+        inst->refcount++;
+        acquired = inst;
+    }
+    OSA_EXIT_CRITICAL();
+    return acquired;
+}
+
+void USB_HostEdgeTpuRelease(usb_host_edgetpu_instance_t *inst)
+{
+    if (inst == NULL)
+    {
+        return;
+    }
+    OSA_SR_ALLOC();
+    int32_t remaining;
+    OSA_ENTER_CRITICAL();
+    remaining = --inst->refcount;
+    OSA_EXIT_CRITICAL();
+    if (remaining == 0)
+    {
+        OSA_MemoryFree(inst);
+    }
+}
 
 static usb_status_t USB_HostEdgeTpuOpenInterface(usb_host_edgetpu_instance_t *tpuInstance);
 static usb_status_t USB_HostEdgeTpuOpenDataInterface(usb_host_edgetpu_instance_t *tpuInstance);
@@ -125,12 +163,22 @@ usb_status_t USB_HostEdgeTpuInit(usb_device_handle deviceHandle, usb_host_class_
     }
 
     /* initialize tpu instance */
+    memset(tpuInstance, 0, sizeof(*tpuInstance));
     tpuInstance->deviceHandle = deviceHandle;
     tpuInstance->interfaceHandle = NULL;
+    tpuInstance->controlTransferStatus = USB_EDGETPU_TRANSFER_READY;
+    tpuInstance->detached = 0U;
+    tpuInstance->refcount = 1;
     USB_HostHelperGetPeripheralInformation(deviceHandle, kUSB_HostGetHostHandle, &infoValue);
     tpuInstance->hostHandle = (usb_host_handle)infoValue;
     USB_HostHelperGetPeripheralInformation(deviceHandle, kUSB_HostGetDeviceControlPipe, &infoValue);
     tpuInstance->controlPipe = (usb_host_pipe_handle)infoValue;
+    {
+        OSA_SR_ALLOC();
+        OSA_ENTER_CRITICAL();
+        s_active_tpu_instance = tpuInstance;
+        OSA_EXIT_CRITICAL();
+    }
     *classHandle = tpuInstance;
     return kStatus_USB_Success;
 }
@@ -147,6 +195,36 @@ usb_status_t USB_HostEdgeTpuDeinit(usb_device_handle deviceHandle, usb_host_clas
 
     if (classHandle != NULL)
     {
+        /* C-18: Stop any new submitters from acquiring tpuInstance before
+         * cancelling transfers and closing pipes. */
+        {
+            OSA_SR_ALLOC();
+            OSA_ENTER_CRITICAL();
+            tpuInstance->detached = 1U;
+            if (s_active_tpu_instance == tpuInstance)
+            {
+                s_active_tpu_instance = NULL;
+            }
+            OSA_EXIT_CRITICAL();
+        }
+
+        /* Allow any preempted lower-priority task to exit its brief
+         * USB_HostSend/Recv/SendSetup call (typically < 50 us) before
+         * closing pipes.  Bounded to 20 ms so UsbHostTask cannot stall. */
+        for (int wait_ms = 0; wait_ms < 20; ++wait_ms)
+        {
+            OSA_SR_ALLOC();
+            int32_t rc;
+            OSA_ENTER_CRITICAL();
+            rc = tpuInstance->refcount;
+            OSA_EXIT_CRITICAL();
+            if (rc <= 1)
+            {
+                break;
+            }
+            OSA_TimeDelay(1U);
+        }
+
         for (int i = 0; i < USB_EDGETPU_ENDPOINT_NUM; i++)
         {
             if (tpuInstance->pipes[i].pipeHandle != NULL)
@@ -158,15 +236,22 @@ usb_status_t USB_HostEdgeTpuDeinit(usb_device_handle deviceHandle, usb_host_clas
                     usb_echo("Error when closing pipe\r\n");
                 }
                 tpuInstance->pipes[i].pipeHandle = NULL;
+                tpuInstance->pipes[i].activeTransfer = NULL;
+                tpuInstance->pipes[i].connected = false;
             }
         }
 
         if ((tpuInstance->controlPipe != NULL) && (tpuInstance->controlTransfer != NULL))
         {
-            status = USB_HostCancelTransfer(tpuInstance->hostHandle, tpuInstance->controlPipe, tpuInstance->controlTransfer);
+            usb_host_transfer_t *ctrlXfer = tpuInstance->controlTransfer;
+            tpuInstance->controlTransfer = NULL;
+            tpuInstance->controlTransferStatus = USB_EDGETPU_TRANSFER_READY;
+            status = USB_HostCancelTransfer(tpuInstance->hostHandle, tpuInstance->controlPipe, ctrlXfer);
         }
         USB_HostCloseDeviceInterface(deviceHandle, tpuInstance->interfaceHandle);
-        OSA_MemoryFree(tpuInstance);
+        /* Drop host owner's reference; frees immediately when refcount hits 0,
+         * or defers to the last USB_HostEdgeTpuRelease() if one is still active. */
+        USB_HostEdgeTpuRelease(tpuInstance);
     }
     else
     {
@@ -494,6 +579,11 @@ usb_status_t USB_HostEdgeTpuBulkOutSend(usb_host_edgetpu_instance_t *tpuInstance
 {
     usb_host_transfer_t *transfer;
 
+    if (tpuInstance == NULL || tpuInstance->detached)
+    {
+        return kStatus_USB_InvalidHandle;
+    }
+
     // Determine index of pipe to endpoint
     int8_t index = USB_HostEdgeTpuGetPipeIndexFromEndpoint(tpuInstance, endPoint, USB_OUT);
     if (index < 0)
@@ -563,6 +653,7 @@ usb_status_t USB_HostEdgeTpuCancelInFlight(usb_host_edgetpu_instance_t *tpuInsta
                                              uint8_t endPoint,
                                              uint8_t direction)
 {
+    if (tpuInstance == NULL || tpuInstance->detached) return kStatus_USB_InvalidHandle;
     int8_t index = USB_HostEdgeTpuGetPipeIndexFromEndpoint(tpuInstance, endPoint, direction);
     if (index < 0) return kStatus_USB_InvalidParameter;
     usb_host_edgetpu_pipe_t *pipe = &tpuInstance->pipes[index];
@@ -580,6 +671,7 @@ usb_status_t USB_HostEdgeTpuBulkOutSendAsync(usb_host_edgetpu_instance_t *tpuIns
                                              void *callbackParam)
 {
     usb_host_transfer_t *transfer;
+    if (tpuInstance == NULL || tpuInstance->detached) return kStatus_USB_InvalidHandle;
     int8_t index = USB_HostEdgeTpuGetPipeIndexFromEndpoint(tpuInstance, endPoint, USB_OUT);
     if (index < 0) return kStatus_USB_InvalidParameter;
     usb_host_edgetpu_pipe_t *pipe = &tpuInstance->pipes[index];
@@ -619,6 +711,7 @@ usb_status_t USB_HostEdgeTpuBulkInRecvAsync(usb_host_edgetpu_instance_t *tpuInst
                                             void *callbackParam)
 {
     usb_host_transfer_t *transfer;
+    if (tpuInstance == NULL || tpuInstance->detached) return kStatus_USB_InvalidHandle;
     int8_t index = USB_HostEdgeTpuGetPipeIndexFromEndpoint(tpuInstance, endPoint, USB_IN);
     if (index < 0) return kStatus_USB_InvalidParameter;
     usb_host_edgetpu_pipe_t *pipe = &tpuInstance->pipes[index];
@@ -656,6 +749,11 @@ usb_status_t USB_HostEdgeTpuBulkInRecv(usb_host_edgetpu_instance_t *tpuInstance,
                                  void *callbackParam)
 {
     usb_host_transfer_t *transfer;
+
+    if (tpuInstance == NULL || tpuInstance->detached)
+    {
+        return kStatus_USB_InvalidHandle;
+    }
 
     // Determine index of pipe from endpoint
     int8_t index = USB_HostEdgeTpuGetPipeIndexFromEndpoint(tpuInstance, endPoint, USB_IN);
@@ -702,13 +800,19 @@ static void USB_HostEdgeTpuControlPipeCallback(void *param, usb_host_transfer_t 
 {
     usb_host_edgetpu_instance_t *tpuInstance = (usb_host_edgetpu_instance_t *)param;
 
+    /* C-19: clear controlTransfer and mark READY before invoking callback /
+     * freeing transfer so Deinit() never cancels a freed/reused handle. */
+    if (tpuInstance->controlTransfer == transfer)
+    {
+        tpuInstance->controlTransfer = NULL;
+    }
+    tpuInstance->controlTransferStatus = USB_EDGETPU_TRANSFER_READY;
     if (tpuInstance->controlCallbackFn != NULL)
     {
         tpuInstance->controlCallbackFn(tpuInstance->controlCallbackParam, transfer->transferBuffer,
                                        transfer->transferSofar, status);
     }
     USB_HostFreeTransfer(tpuInstance->hostHandle, transfer);
-    tpuInstance->controlTransferStatus = USB_EDGETPU_TRANSFER_BUSY;
 }
 
 
@@ -719,6 +823,10 @@ usb_status_t USB_HostEdgeTpuControl(usb_host_edgetpu_instance_t *tpuInstance,
                                                void *callbackParam)
 {
     usb_host_transfer_t *transfer;
+    if (tpuInstance == NULL || tpuInstance->detached)
+    {
+        return kStatus_USB_InvalidHandle;
+    }
     if (USB_HostMallocTransfer(tpuInstance->hostHandle, &transfer) != kStatus_USB_Success)
     {
         return kStatus_USB_Error;
@@ -735,15 +843,16 @@ usb_status_t USB_HostEdgeTpuControl(usb_host_edgetpu_instance_t *tpuInstance,
     transfer->setupPacket->wIndex = USB_SHORT_TO_LITTLE_ENDIAN(setupPacket->wIndex);
     transfer->setupPacket->wLength = USB_SHORT_TO_LITTLE_ENDIAN(setupPacket->wLength);
 
+    tpuInstance->controlTransfer = transfer;
     tpuInstance->controlTransferStatus = USB_EDGETPU_TRANSFER_BUSY;
     if (USB_HostSendSetup(tpuInstance->hostHandle,
                           tpuInstance->controlPipe, transfer) != kStatus_USB_Success)
     {
+        tpuInstance->controlTransfer = NULL;
+        tpuInstance->controlTransferStatus = USB_EDGETPU_TRANSFER_READY;
         USB_HostFreeTransfer(tpuInstance->hostHandle, transfer);
-        tpuInstance->controlTransferStatus = USB_EDGETPU_TRANSFER_BUSY;
         return kStatus_USB_Error;
     }
-    tpuInstance->controlTransfer = transfer;
     return kStatus_USB_Success;
 }
 

@@ -160,6 +160,8 @@ typedef struct _usb_host_edgetpu_instance {
       controlCallbackFn;      /*!< control transfer callback function pointer*/
   void *controlCallbackParam; /*!< control transfer callback parameter*/
   usb_host_edgetpu_transfer_status_t controlTransferStatus;
+  volatile uint32_t detached; /*!< Non-zero once detach/deinit begins */
+  volatile int32_t refcount;  /*!< Active submitter + host owner references */
 } usb_host_edgetpu_instance_t;
 
 usb_status_t USB_HostEdgeTpuInit(usb_device_handle deviceHandle,
@@ -223,8 +225,22 @@ usb_status_t USB_HostEdgeTpuControl(usb_host_edgetpu_instance_t *tpuInstance,
                                     void *callbackParam);
 
 #if defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU)
+static inline usb_host_edgetpu_instance_t *USB_HostEdgeTpuTryAcquire(
+    usb_host_edgetpu_instance_t *inst) {
+  return (inst != NULL && !inst->detached) ? inst : NULL;
+}
+static inline void USB_HostEdgeTpuRelease(usb_host_edgetpu_instance_t *inst) {
+  (void)inst;
+}
 usb_status_t USB_HostEdgeTpuOpenPosix(usb_host_edgetpu_instance_t **instance);
 usb_status_t USB_HostEdgeTpuClosePosix(usb_host_edgetpu_instance_t *instance);
+#else
+/* Acquire/release a short-lived reference to the active EdgeTPU USB instance
+ * around each transfer submission so USB_HostEdgeTpuDeinit() on UsbHostTask
+ * cannot free tpuInstance while another task is dereferencing it (C-18). */
+usb_host_edgetpu_instance_t *USB_HostEdgeTpuTryAcquire(
+    usb_host_edgetpu_instance_t *inst);
+void USB_HostEdgeTpuRelease(usb_host_edgetpu_instance_t *inst);
 #endif
 
 #ifdef __cplusplus

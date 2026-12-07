@@ -423,10 +423,10 @@ TfLiteStatus EdgeTpuExecutable::Invoke(const TpuDriver& tpu_driver,
   g_sentai_tpu_invoke_fail_code = 0;
   const TfLiteEvalTensor* input_tensor =
       tflite::micro::GetEvalInput(context, node, 0);
-  const int input_size = tflite::micro::GetTensorShape(input_tensor).FlatSize();
   if (!input_tensor) {
     return kTfLiteError;
   }
+  const int input_size = tflite::micro::GetTensorShape(input_tensor).FlatSize();
 
   // Descriptor-cache hit detection.  A hit means: the caller is
   // invoking the SAME EdgeTpuExecutable instance it invoked last
@@ -770,11 +770,11 @@ TfLiteStatus EdgeTpuExecutable::Invoke(const TpuDriver& tpu_driver,
     for (int i = 0; i < node->outputs->size; ++i) {
       const TfLiteEvalTensor* output_tensor =
           tflite::micro::GetEvalOutput(context, node, i);
-      const int output_size =
-          tflite::micro::GetTensorShape(output_tensor).FlatSize();
       if (!output_tensor) {
         return kTfLiteError;
       }
+      const int output_size =
+          tflite::micro::GetTensorShape(output_tensor).FlatSize();
       name = executable_->output_layers()->Get(i)->name()->c_str();
       if (output_layers_.find(name) == output_layers_.end()) {
         printf("Executable does not have buffer for %s\r\n", name);

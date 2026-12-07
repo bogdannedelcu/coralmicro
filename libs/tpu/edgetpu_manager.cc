@@ -36,6 +36,29 @@ constexpr char kKeyVersion[] = "1";
 constexpr char kKeyChipName[] = "2";
 constexpr char kKeyParamCache_DEPRECATED[] = "3";
 constexpr char kKeyExecutable[] = "4";
+
+#if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
+constexpr TickType_t kManagerMutexTimeoutTicks = pdMS_TO_TICKS(5000);
+
+class BoundedMutexLock {
+ public:
+  BoundedMutexLock(SemaphoreHandle_t mu, TickType_t ticks)
+      : mu_(mu),
+        locked_(mu != nullptr && xSemaphoreTake(mu, ticks) == pdTRUE) {}
+  ~BoundedMutexLock() {
+    if (locked_) {
+      (void)xSemaphoreGive(mu_);
+    }
+  }
+  BoundedMutexLock(const BoundedMutexLock&) = delete;
+  BoundedMutexLock& operator=(const BoundedMutexLock&) = delete;
+  bool locked() const { return locked_; }
+
+ private:
+  SemaphoreHandle_t mu_;
+  bool locked_;
+};
+#endif
 }  // namespace
 
 }  // namespace coralmicro (reopened below)
@@ -86,13 +109,20 @@ EdgeTpuManager::EdgeTpuManager() : mutex_(xSemaphoreCreateMutex()) {
 
 void EdgeTpuManager::NotifyConnected(
     usb_host_edgetpu_instance_t* usb_instance) {
-  usb_instance_ = usb_instance;
-  if (usb_instance) sentai_tpu_boot_tick(7);
-
-  // The EdgeTPU has left the USB bus -- clean up state.
-  if (!usb_instance_) {
+  __atomic_store_n(&usb_instance_, usb_instance, __ATOMIC_RELEASE);
+  if (usb_instance) {
+    sentai_tpu_boot_tick(7);
+  } else {
+    // The EdgeTPU has left the USB bus -- clean up state.
+    tpu_driver_.InvalidateUsbInstance();
     current_parameter_caching_token_ = 0;
   }
+}
+
+void EdgeTpuManager::NotifyDetached() {
+  __atomic_store_n(&usb_instance_, nullptr, __ATOMIC_RELEASE);
+  tpu_driver_.InvalidateUsbInstance();
+  current_parameter_caching_token_ = 0;
 }
 
 void EdgeTpuManager::NotifyError() { usb_error_ = true; }
@@ -105,7 +135,11 @@ volatile uint32_t g_sentai_tpu_open_timeouts = 0;
 std::shared_ptr<EdgeTpuContext> EdgeTpuManager::OpenDevice(
     PerformanceMode mode) {
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
-  MutexLock lock(mutex_);
+  BoundedMutexLock lock(mutex_, kManagerMutexTimeoutTicks);
+  if (!lock.locked()) {
+    printf("%s: mutex timeout\r\n", __func__);
+    return nullptr;
+  }
 #endif
 
   auto context = context_.lock();
@@ -128,7 +162,10 @@ std::shared_ptr<EdgeTpuContext> EdgeTpuManager::OpenDevice(
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
   int port_phase = 0;   // 0 waiting for the first connect, 1 connected (DFU), 2 disconnected, 3 reconnected
 #endif
-  for (int waited_ms = 0; !usb_instance_; waited_ms += 2) {
+  usb_host_edgetpu_instance_t* inst = nullptr;
+  for (int waited_ms = 0;
+       (inst = __atomic_load_n(&usb_instance_, __ATOMIC_ACQUIRE)) == nullptr;
+       waited_ms += 2) {
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
     {
       const bool connected = (USB_OTG2->PORTSC1 & USBHS_PORTSC1_CCS_MASK) != 0u;
@@ -153,7 +190,7 @@ std::shared_ptr<EdgeTpuContext> EdgeTpuManager::OpenDevice(
   sentai_tpu_boot_tick(8);
   // Got tpu usb instance, init the tpu driver.
   printf("[EdgeTPU mgr] initializing driver\r\n");
-  if (!tpu_driver_.Initialize(usb_instance_, mode)) {
+  if (!tpu_driver_.Initialize(inst, mode)) {
     printf("[EdgeTPU mgr] driver initialize failed\r\n");
     return nullptr;
   }
@@ -167,7 +204,11 @@ std::shared_ptr<EdgeTpuContext> EdgeTpuManager::OpenDevice(
 EdgeTpuPackage* EdgeTpuManager::RegisterPackage(const char* package_content,
                                                 size_t length) {
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
-  MutexLock lock(mutex_);
+  BoundedMutexLock lock(mutex_, kManagerMutexTimeoutTicks);
+  if (!lock.locked()) {
+    printf("%s: mutex timeout\r\n", __func__);
+    return nullptr;
+  }
 #endif
   auto package_ptr = (uintptr_t)package_content;
 
@@ -262,7 +303,13 @@ EdgeTpuPackage* EdgeTpuManager::RegisterPackage(const char* package_content,
 TfLiteStatus EdgeTpuManager::Invoke(EdgeTpuPackage* package,
                                     TfLiteContext* context, TfLiteNode* node) {
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
-  MutexLock lock(mutex_);
+  BoundedMutexLock lock(mutex_, kManagerMutexTimeoutTicks);
+  if (!lock.locked()) {
+    return kTfLiteError;
+  }
+  if (__atomic_load_n(&usb_instance_, __ATOMIC_ACQUIRE) == nullptr) {
+    return kTfLiteError;
+  }
 #endif
   if (package->parameter_caching_exe()) {
     auto token = package->parameter_caching_exe()->ParameterCachingToken();
@@ -296,7 +343,11 @@ TfLiteStatus EdgeTpuManager::Invoke(EdgeTpuPackage* package,
 void EdgeTpuManager::UnregisterPackagesInRange(const void* model_begin,
                                                size_t model_len) {
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
-  MutexLock lock(mutex_);
+  BoundedMutexLock lock(mutex_, kManagerMutexTimeoutTicks);
+  if (!lock.locked()) {
+    printf("%s: mutex timeout\r\n", __func__);
+    return;
+  }
 #endif
   const uintptr_t lo = (uintptr_t)model_begin;
   const uintptr_t hi = lo + model_len;
@@ -330,7 +381,10 @@ TfLiteStatus EdgeTpuManager::PrepareScratch(EdgeTpuPackage* package,
 
 std::optional<float> EdgeTpuManager::GetTemperature() {
 #if !defined(SENTAI_PLATFORM_SIM) && !defined(SENTAI_ARM_EMU_TPU_HOST_BRIDGE)
-  MutexLock lock(mutex_);
+  BoundedMutexLock lock(mutex_, kManagerMutexTimeoutTicks);
+  if (!lock.locked()) {
+    return std::nullopt;
+  }
 #endif
   // Only attempt to read the temperature if the device has been opened.
   auto context = context_.lock();

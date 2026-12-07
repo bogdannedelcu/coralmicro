@@ -21,6 +21,8 @@
 
 #include "libs/tpu/edgetpu_manager.h"
 #include "libs/usb/usb_host_task.h"
+#include "third_party/freertos_kernel/include/FreeRTOS.h"
+#include "third_party/freertos_kernel/include/task.h"
 #include "third_party/nxp/rt1176-sdk/middleware/usb/host/class/usb_host_dfu.h"
 #include "third_party/nxp/rt1176-sdk/middleware/usb/host/usb_host_devices.h"
 #include "third_party/nxp/rt1176-sdk/middleware/usb/host/usb_host_ehci.h"
@@ -32,6 +34,14 @@ extern "C" void sentai_tpu_boot_tick(int i);   // edgetpu_manager.cc (EXP-s279 p
 namespace coralmicro {
 
 using namespace edgetpu_dfu;
+
+uint8_t *EdgeTpuDfuTask::TakeReadBackData() {
+  taskENTER_CRITICAL();
+  uint8_t *p = read_back_data_;
+  read_back_data_ = nullptr;
+  taskEXIT_CRITICAL();
+  return p;
+}
 
 void EdgeTpuDfuTask::SetNextState(DfuState next_state) {
   Request req;
@@ -185,15 +195,16 @@ void EdgeTpuDfuTask::GetStatusReadCallback(void *param, uint8_t *data,
   if (task->bytes_transferred() < task->bytes_to_transfer()) {
     task->SetNextState(DfuState::kReadBack);
   } else {
-    if (memcmp(apex_firmware_bin, task->read_back_data(),
-               apex_firmware_bin_len) != 0) {
+    uint8_t *rb = task->TakeReadBackData();
+    if (!rb || memcmp(apex_firmware_bin, rb, apex_firmware_bin_len) != 0) {
       printf("Read back firmware does not match!\r\n");
       task->SetNextState(DfuState::kError);
     } else {
       sentai_tpu_boot_tick(4); task->SetNextState(DfuState::kDetach);
     }
-    free(task->read_back_data());
-    task->SetReadBackData(nullptr);
+    if (rb) {
+      free(rb);
+    }
     task->SetCurrentBlockNumber(0);
     task->SetBytesTransferred(0);
   }
@@ -240,9 +251,8 @@ void EdgeTpuDfuTask::HandleNextState(NextStateRequest &req) {
       SetBytesTransferred(0);
       SetBytesToTransfer(apex_firmware_bin_len);
       SetCurrentBlockNumber(0);
-      if (read_back_data()) {
-        free(read_back_data());
-        SetReadBackData(nullptr);
+      if (uint8_t *rb = TakeReadBackData(); rb != nullptr) {
+        free(rb);
       }
       break;
     case DfuState::kAttached:
@@ -336,9 +346,8 @@ void EdgeTpuDfuTask::HandleNextState(NextStateRequest &req) {
       }
       break;
     case DfuState::kComplete:
-      if (read_back_data()) {
-        free(read_back_data());
-        SetReadBackData(nullptr);
+      if (uint8_t *rb = TakeReadBackData(); rb != nullptr) {
+        free(rb);
       }
       USB_HostEhciResetBus(static_cast<usb_host_ehci_instance_t *>(
           host_instance()->controllerHandle));
@@ -350,9 +359,8 @@ void EdgeTpuDfuTask::HandleNextState(NextStateRequest &req) {
       USB_HostTriggerReEnumeration(device_handle());
       break;
     case DfuState::kError:
-      if (read_back_data()) {
-        free(read_back_data());
-        SetReadBackData(nullptr);
+      if (uint8_t *rb = TakeReadBackData(); rb != nullptr) {
+        free(rb);
       }
       EdgeTpuManager::GetSingleton()->NotifyError();
       break;

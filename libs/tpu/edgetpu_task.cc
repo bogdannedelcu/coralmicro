@@ -82,23 +82,32 @@ usb_status_t EdgeTpuTask::USBHostEvent(
       g_sentai_tpu_usb_attach++;
       SetNextState(EdgeTpuState::kAttached);
       return kStatus_USB_Success;
-    case kUSB_HostEventDetach:
+    case kUSB_HostEventDetach: {
       g_sentai_tpu_usb_detach++;
 #if 0
       printf("EdgeTPU went away...\r\n");
 #endif
+      usb_device_handle dev = this->device_handle();
+      usb_host_class_handle cls = this->class_handle();
+      SetDeviceHandle(nullptr);
+      SetInterfaceHandle(nullptr);
+      SetClassHandle(nullptr);
+      // C-18: Clear manager & driver pointers immediately BEFORE deinit so
+      // concurrent callers stop touching tpuInstance right away.
+      EdgeTpuManager::GetSingleton()->NotifyDetached();
       SetNextState(EdgeTpuState::kUnattached);
-      if (auto status = USB_HostEdgeTpuDeinit(this->device_handle(),
-                                              this->class_handle());
-          status != kStatus_USB_Success) {
-        printf("USB_HostEdgeTpuDeinit error: %u\r\n", status);
-      }
-      if (auto status =
-              USB_HostRemoveDevice(host_handle, this->device_handle()) !=
-              kStatus_USB_Success) {
-        printf("USB_HostRemoveDevice error: %u\r\n", status);
+      if (dev != nullptr) {
+        if (auto status = USB_HostEdgeTpuDeinit(dev, cls);
+            status != kStatus_USB_Success) {
+          printf("USB_HostEdgeTpuDeinit error: %u\r\n", status);
+        }
+        if (auto status = USB_HostRemoveDevice(host_handle, dev);
+            status != kStatus_USB_Success) {
+          printf("USB_HostRemoveDevice error: %u\r\n", status);
+        }
       }
       return kStatus_USB_Success;
+    }
     case kUSB_HostEventEnumerationFail:
       printf("%s enumeration failed: %u\r\n", __func__, usb_status);
       SetNextState(EdgeTpuState::kEnumerationFailed);
@@ -201,11 +210,10 @@ void EdgeTpuTask::HandleNextState(NextStateRequest &req) {
                                         SetInterfaceCallback, this);
       if (ret != kStatus_USB_Success) {
         SetNextState(EdgeTpuState::kError);
+      } else {
+        EdgeTpuManager::GetSingleton()->NotifyConnected(
+            reinterpret_cast<usb_host_edgetpu_instance_t *>(class_handle()));
       }
-      // Thunderchild notifies EdgeTpuManager that it's connected. Should this
-      // be in callback?
-      EdgeTpuManager::GetSingleton()->NotifyConnected(
-          reinterpret_cast<usb_host_edgetpu_instance_t *>(class_handle()));
       break;
     case EdgeTpuState::kGetStatus:
       ret = USB_HostEdgeTpuGetStatus(class_handle(), &status_,
