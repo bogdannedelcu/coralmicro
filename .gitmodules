@@ -22,21 +22,9 @@
 [submodule "third_party/kissfft"]
 	path = third_party/kissfft
 	url = https://github.com/mborgerding/kissfft
-[submodule "third_party/cyw-bt-patch"]
-	path = third_party/cyw-bt-patch
-	url = https://github.com/murata-wireless/cyw-bt-patch
-[submodule "third_party/mjson"]
-	path = third_party/mjson
-	url = https://github.com/cesanta/mjson
-[submodule "third_party/coremark"]
-	path = third_party/coremark
-	url = https://github.com/eembc/coremark
 [submodule "third_party/tflite-micro"]
 	path = third_party/tflite-micro
 	url = https://github.com/tensorflow/tflite-micro.git
-[submodule "third_party/a71ch-crypto-support"]
-	path = third_party/a71ch-crypto-support
-	url = https://coral.googlesource.com/a71ch-crypto-support
 [submodule "third_party/st/lis2du12-pid"]
 	path = third_party/st/lis2du12-pid
 	url = https://github.com/STMicroelectronics/lis2du12-pid/

@@ -340,28 +340,6 @@ target_link_libraries(libs_nxp_rt1176-sdk_middleware_sdmmc_sd
     libs_nxp_rt1176-sdk_sdmmc
 )
 
-add_library_m7(libs_nxp_rt1176-sdk_fatfs
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/fatfs/source/ff.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/fatfs/source/ffsystem.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/fatfs/source/ffunicode.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/fatfs/source/diskio.c
-    # SentAI 2026-10-30: modified copy — sd_disk_initialize() no longer
-    # re-runs SD_Init() on a card that libs/sdcard already brought up
-    # (double SDMMCHOST_Init on the same host deadlocked f_mount).
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/fatfs/fsl_sd_disk.c
-)
-
-target_include_directories(libs_nxp_rt1176-sdk_fatfs PUBLIC
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/fatfs/source
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/fatfs/source/fsl_sd_disk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/fatfs
-)
-
-target_link_libraries(libs_nxp_rt1176-sdk_fatfs
-    libs_nxp_rt1176-sdk_middleware_sdmmc_sd
-    libs_nxp_rt1176-sdk_freertos
-)
-
 add_library_m7(libs_nxp_rt1176-sdk_lwip
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/lwip/src/apps/sntp/sntp.c
     ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/dhcp_server.c
@@ -473,130 +451,6 @@ target_link_libraries(libs_nxp_rt1176-sdk_lwip_mdns
     libs_nxp_rt1176-sdk_lwip
 )
 
-set(libs_nxp_rt1176-sdk_wiced_SOURCES
-    WICED/platform/MCU/LPC/WWD/wwd_platform.cc
-    bluetooth.cc
-    bt_firmware_controller.c
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/wwd_SDIO.c
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/wwd_platform.c
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/rtos/freertos/vendors/nxp/wifi/wiced/iot_wifi.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/RTOS/FreeRTOS/WICED/wiced_rtos.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/RTOS/FreeRTOS/WWD/wwd_rtos.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/RTOS/wiced_rtos_common.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/bus_protocols/SDIO/wwd_bus_protocol.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/bus_protocols/wwd_bus_common.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/chips/43455/wwd_ap.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/chips/43455/wwd_chip_specific_functions.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_ap_common.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_clm.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_debug.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_eapol.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_internal.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_management.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_rtos_interface.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_sdpcm.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_thread.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_wifi.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/wwd_wifi_sleep.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/internal/waf.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/internal/wiced_core.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/internal/wiced_crypto.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/internal/wifi.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/network/LwIP/WICED/wiced_network.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/network/LwIP/WWD/wwd_buffer.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/network/LwIP/WWD/wwd_network.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/network/wiced_network_common.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/platform/ARM_CM7/host_cm7.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/platform/MCU/platform_resource.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/platform/MCU/wiced_platform_common.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/platform/MCU/wwd_resources.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/libraries/utilities/TLV/tlv.c
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/platforms/coralmicro/dct_offsets.c
-)
-
-set(libs_nxp_rt1176-sdk_wiced_INCLUDE_DIRECTORIES
-    WICED/platform
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/rtos/freertos/libraries/abstractions/wifi/include
-    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk/rtos/freertos/libraries/abstractions/wifi/include
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/RTOS/FreeRTOS/WICED
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/RTOS/FreeRTOS/WWD
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/include
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/include/RTOS
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/include/network
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/bus_protocols/SDIO
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/WWD/internal/chips/43455
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/network/LwIP/WICED
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/network/LwIP/WWD
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/platform/ARM_CM7
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/platform/GCC
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/platform/MCU
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/platform/include
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/security/BESL/P2P
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/security/BESL/WPS
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/security/BESL/crypto_internal
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/security/BESL/host/WICED
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/security/BESL/include
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/WICED/security/BESL/mbedtls_open/include
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/include
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/libraries/daemons/DHCP_server
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/libraries/protocols/DNS
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/libraries/utilities/TLV
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/libraries/utilities/linked_list
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/libraries/utilities/ring_buffer
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/libraries/utilities/wifi
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/wiced/43xxx_Wi-Fi/platforms/coralmicro
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/rtos/freertos/libraries/c_sdk/standard/common/include
-    ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/rtos/freertos/libraries/c_sdk/standard/common/include/types
-)
-
-set(libs_nxp_rt1176-sdk_wiced_COMPILE_DEFINITIONS
-    # Wi-Fi
-    WLAN_ARM_CR4
-    USES_RESOURCES_IN_EXTERNAL_STORAGE
-    HIGH_SPEED_SDIO_CLOCK
-    WPRINT_PLATFORM_PERMISSION
-    WPRINT_ENABLE_WWD_ERROR
-    WICED_PAYLOAD_MTU=8320
-    WICED
-    WWD_DOWNLOAD_CLM_BLOB
-    EXTERNAL_DCT
-    NETWORK_LwIP
-    NO_BUILD_BOOTLOADER
-    NO_BOOTLOADER_REQUIRED
-    ALTERNATE_MAIN
-    WICED_PLATFORM_MASKS_BUS_IRQ
-)
-
-set(libs_nxp_rt1176-sdk_wiced_TARGET_LINK_LIBRARIES
-    libs_nxp_rt1176-sdk_freertos
-    libs_nxp_rt1176-sdk_lwip
-    libs_nxp_rt1176-sdk_sdmmc
-)
-
-add_library_m7(libs_nxp_rt1176-sdk_wiced
-    WICED/WWD/internal/chips/43455/resources.c
-    ${libs_nxp_rt1176-sdk_wiced_SOURCES}
-    DATA
-    ${PROJECT_SOURCE_DIR}/third_party/firmware/cypress/43455C0.bin>/third_party/firmware/cypress/43455C0.bin
-    ${PROJECT_SOURCE_DIR}/third_party/firmware/cypress/43455C0.clm_blob>/third_party/firmware/cypress/43455C0.clm_blob
-    ${PROJECT_SOURCE_DIR}/third_party/cyw-bt-patch/BCM4345C0_003.001.025.0144.0266.1MW.hcd>/third_party/cyw-bt-patch/BCM4345C0_003.001.025.0144.0266.1MW.hcd
-)
-
-target_include_directories(libs_nxp_rt1176-sdk_wiced PUBLIC
-    ${libs_nxp_rt1176-sdk_wiced_INCLUDE_DIRECTORIES}
-)
-
-target_compile_definitions(libs_nxp_rt1176-sdk_wiced PUBLIC
-    ${libs_nxp_rt1176-sdk_wiced_COMPILE_DEFINITIONS}
-)
-
-target_link_libraries(libs_nxp_rt1176-sdk_wiced
-    ${libs_nxp_rt1176-sdk_wiced_TARGET_LINK_LIBRARIES}
-)
-
 add_library_m7(libs_nxp_rt1176-sdk-mbedtls
     mbedtls.cc
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/mbedtls/library/aes.c
@@ -676,5 +530,3 @@ target_compile_definitions(libs_nxp_rt1176-sdk-mbedtls PUBLIC
 
 target_sources(libs_nxp_rt1176-sdk_freertos PUBLIC $<TARGET_OBJECTS:libs_FreeRTOS>)
 target_sources(libs_nxp_rt1176-sdk_freertos-m4 PUBLIC $<TARGET_OBJECTS:libs_FreeRTOS-m4>)
-
-add_subdirectory(edgefast_bluetooth)
