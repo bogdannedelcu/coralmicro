@@ -614,7 +614,8 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_cam_ratio_unit_obj, 0, 1,
 
 // sentai.camera.flip_delay_us([us]) -> int
 // Delay between CSI FB-done and the MUX flip (GPT1 output compare).
-// Default 40; 0 = legacy immediate flip in the CSI ISR (races the old
+// Default VBLANK/2 (271 us at VGA45, follows the frame rate, EXP-s289); a value set here holds until the next
+// camera init.  0 = legacy immediate flip in the CSI ISR (races the old
 // sensor's Frame-End packet -> CSI2RX wedge, audit F16; diagnostics only).
 extern int sentai_cam_flip_delay_us(int set);
 static mp_obj_t mod_sentai_cam_flip_delay_us(size_t n_args, const mp_obj_t *args) {

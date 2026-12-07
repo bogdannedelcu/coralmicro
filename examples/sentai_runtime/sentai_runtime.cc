@@ -4118,6 +4118,23 @@ extern "C" uint32_t sentai_cam_vblank_us(void) {
   return (blank * cam_period_us()) / vts;
 }
 
+// MUX flip delay after the frame interrupt (EXP-s289, 2026-12-07).  The flip must come after the OTHER sensor
+// has sent its last line (it ends |phase| after this one) and before that sensor's next frame start (VBLANK
+// after its end).  A fixed 40 us was inside that window only for |phase| < 40 us: in flight the phase sat at
+// 53-70 us and the camera labels changed places for minutes; on the ground a phase of +120 / -110 us made
+// three frames in four carry the wrong label (cam_oracle_mission.py, sensor test patterns).  The middle of the
+// blanking leaves VBLANK/2 - |phase| of margin on both sides for every |phase| the drift monitor accepts
+// (warn at VBLANK/2), and follows the frame rate: 271 us at VGA45, 407 at VGA30, 203 at VGA60.
+// Applied at camera init and at every phase note; sentai.camera.flip_delay_us(x) overrides until next init.
+extern volatile uint32_t g_cam_flip_delay_us;      // camera_support.c, read by the CSI interrupt
+static volatile uint32_t g_cam_flip_delay_manual = 0u;
+static void cam_flip_delay_apply(void) {
+  if (g_cam_flip_delay_manual) return;
+  uint32_t d = sentai_cam_vblank_us() / 2u;
+  if (d < 40u) d = 40u;                            // never earlier than the measured-safe Frame-End margin (EXP-s251)
+  g_cam_flip_delay_us = d;
+}
+
 static int32_t cam_median_i32(int32_t* v, int n) {
   // insertion sort, n <= 64
   for (int i = 1; i < n; ++i) {
@@ -4199,6 +4216,7 @@ extern "C" int sentai_cam_phase_from_log(int32_t* phi_us, uint32_t* T_us) {
 
 extern "C" void sentai_cam_phase_monitor_note(int32_t phi_us) {
   if (g_cam_genlock_busy) return;
+  cam_flip_delay_apply();
   g_cam_phase_us = phi_us;
   g_cam_phase_valid = 1;
   int32_t a = phi_us < 0 ? -phi_us : phi_us;
@@ -4610,13 +4628,13 @@ extern "C" int sentai_cam_autotune(int set) {       // set < 0: query
   return (int)g_cam_autotune_enabled;
 }
 
-extern volatile uint32_t g_cam_flip_delay_us, g_cam_flips_deferred, g_cam_flips_executed;  // camera_support.c
+extern volatile uint32_t g_cam_flips_deferred, g_cam_flips_executed;  // camera_support.c
 extern "C" int sentai_cam_ratio_unit(int set) {       // set < 0: query; 1 or 2
   if (set == 1 || set == 2) g_cam_ratio_unit = (uint32_t)set;
   return (int)g_cam_ratio_unit;
 }
 extern "C" int sentai_cam_flip_delay_us(int set) {   // set < 0: query; 0 = legacy immediate flip
-  if (set >= 0) g_cam_flip_delay_us = (set > 400) ? 400u : (uint32_t)set;
+  if (set >= 0) { g_cam_flip_delay_us = (set > 1000) ? 1000u : (uint32_t)set; g_cam_flip_delay_manual = 1u; }
   return (int)g_cam_flip_delay_us;
 }
 extern "C" void sentai_cam_flip_stats(uint32_t* deferred, uint32_t* executed) {
@@ -4815,6 +4833,8 @@ extern "C" __attribute__((section(".sdram_text"))) int sentai_cam_init_full(
   // path is available via sentai.camera.genlock(1).  Streaming mode only.
   if (streaming && cam->DetectedMask() == 0x3) {
     g_cam_phase_T_us = cam_nominal_period_us();   // no stale estimate from another mode
+    g_cam_flip_delay_manual = 0u;
+    cam_flip_delay_apply();
     cam_autotune_task_start();
     if (g_cam_genlock_auto >= 1u) (void)sentai_cam_pretrim();      // no flips
     if (g_cam_genlock_auto >= 2u) (void)sentai_cam_genlock(0);     // measured verify (flips)

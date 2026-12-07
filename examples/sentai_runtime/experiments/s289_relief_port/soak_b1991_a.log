@@ -1,0 +1,429 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 1991 (2026-12-07 06:56:08) board 58eb
+start: ['RLF 0']
+   t | swaps seen now | label same  diff | pushed sensor | per 2 s: same diff pushed sensor
+   2 |   0   0 0 |      66      64 |     130     145 |    0    0    0    0
+   4 |   0   0 0 |      94     128 |     222     237 |   28   64   92   92
+   6 |   0   0 0 |      94     221 |     315     330 |    0   93   93   93
+   8 |   0   0 0 |      94     313 |     407     422 |    0   92   92   92
+  10 |   0   0 0 |      94     405 |     499     514 |    0   92   92   92
+  12 |   0   0 0 |      94     497 |     591     606 |    0   92   92   92
+  14 |   0   0 0 |      94     590 |     684     699 |    0   93   93   93
+  16 |   0   0 0 |      94     683 |     777     792 |    0   93   93   93
+  18 |   0   0 0 |      94     776 |     870     885 |    0   93   93   93
+  21 |   0   0 0 |      94     869 |     963     978 |    0   93   93   93
+  23 |   0   0 0 |      94     961 |    1055    1070 |    0   92   92   92
+  25 |   0   0 0 |      94    1053 |    1147    1162 |    0   92   92   92
+  27 |   0   0 0 |      94    1146 |    1240    1255 |    0   93   93   93
+  29 |   0   0 0 |      94    1239 |    1333    1348 |    0   93   93   93
+  31 |   0   0 0 |      94    1332 |    1426    1441 |    0   93   93   93
+  33 |   0   0 0 |      94    1423 |    1517    1532 |    0   91   91   91
+  35 |   0   0 0 |      94    1516 |    1610    1625 |    0   93   93   93
+  37 |   0   0 0 |      94    1608 |    1702    1717 |    0   92   92   92
+  39 |   0   0 0 |      94    1702 |    1796    1811 |    0   94   94   94
+  41 |   0   0 0 |      94    1795 |    1889    1904 |    0   93   93   93
+  43 |   0   0 0 |      94    1888 |    1982    1997 |    0   93   93   93
+  45 |   0   0 0 |      94    1981 |    2075    2090 |    0   93   93   93
+  47 |   0   0 0 |      94    2074 |    2168    2183 |    0   93   93   93
+  49 |   0   0 0 |      94    2166 |    2260    2275 |    0   92   92   92
+  51 |   0   0 0 |      94    2258 |    2352    2367 |    0   92   92   92
+  53 |   0   0 0 |      94    2351 |    2445    2460 |    0   93   93   93
+  56 |   0   0 0 |      94    2443 |    2537    2552 |    0   92   92   92
+  58 |   0   0 0 |      94    2536 |    2630    2645 |    0   93   93   93
+  60 |   0   0 0 |      94    2629 |    2723    2738 |    0   93   93   93
+  62 |   0   0 0 |      94    2721 |    2815    2830 |    0   92   92   92
+  64 |   0   0 0 |      94    2813 |    2907    2922 |    0   92   92   92
+  66 |   0   0 0 |      94    2906 |    3000    3015 |    0   93   93   93
+  68 |   0   0 0 |      94    2999 |    3093    3108 |    0   93   93   93
+  70 |   0   0 0 |      94    3091 |    3185    3200 |    0   92   92   92
+  72 |   0   0 0 |      94    3183 |    3277    3292 |    0   92   92   92
+  74 |   0   0 0 |      94    3276 |    3370    3385 |    0   93   93   93
+  76 |   0   0 0 |      94    3369 |    3463    3478 |    0   93   93   93
+  78 |   0   0 0 |      94    3462 |    3556    3571 |    0   93   93   93
+  80 |   0   0 0 |      94    3556 |    3650    3665 |    0   94   94   94
+  82 |   0   0 0 |      94    3650 |    3744    3759 |    0   94   94   94
+  84 |   0   0 0 |      94    3742 |    3836    3851 |    0   92   92   92
+  86 |   0   0 0 |      94    3833 |    3927    3942 |    0   91   91   91
+  88 |   0   0 0 |      94    3927 |    4021    4036 |    0   94   94   94
+  91 |   0   0 0 |      94    4020 |    4114    4129 |    0   93   93   93
+  93 |   0   0 0 |      94    4114 |    4208    4223 |    0   94   94   94
+  95 |   0   0 0 |      94    4208 |    4302    4317 |    0   94   94   94
+  97 |   0   0 0 |      94    4300 |    4394    4409 |    0   92   92   92
+  99 |   0   0 0 |      94    4392 |    4486    4501 |    0   92   92   92
+ 101 |   0   0 0 |      94    4485 |    4579    4594 |    0   93   93   93
+ 103 |   0   0 0 |      94    4579 |    4673    4688 |    0   94   94   94
+ 105 |   0   0 0 |      94    4672 |    4766    4781 |    0   93   93   93
+ 107 |   0   0 0 |      94    4764 |    4858    4873 |    0   92   92   92
+ 109 |   0   0 0 |      94    4857 |    4951    4966 |    0   93   93   93
+ 111 |   0   0 0 |      94    4950 |    5044    5059 |    0   93   93   93
+ 113 |   0   0 0 |      94    5043 |    5137    5152 |    0   93   93   93
+ 115 |   0   0 0 |      94    5135 |    5229    5244 |    0   92   92   92
+ 117 |   0   0 0 |      94    5228 |    5322    5337 |    0   93   93   93
+ 119 |   0   0 0 |      94    5319 |    5413    5428 |    0   91   91   91
+ 121 |   0   0 0 |      94    5412 |    5506    5521 |    0   93   93   93
+ 124 |   0   0 0 |      94    5506 |    5600    5615 |    0   94   94   94
+ 126 |   0   0 0 |      94    5599 |    5693    5708 |    0   93   93   93
+ 128 |   0   0 0 |      94    5692 |    5786    5801 |    0   93   93   93
+ 130 |   0   0 0 |      94    5784 |    5878    5893 |    0   92   92   92
+ 132 |   0   0 0 |      94    5877 |    5971    5986 |    0   93   93   93
+ 134 |   0   0 0 |      94    5969 |    6063    6078 |    0   92   92   92
+ 136 |   0   0 0 |      94    6061 |    6155    6170 |    0   92   92   92
+ 138 |   0   0 0 |      94    6154 |    6248    6263 |    0   93   93   93
+ 140 |   0   0 0 |      94    6245 |    6339    6354 |    0   91   91   91
+ 142 |   0   0 0 |      94    6337 |    6431    6446 |    0   92   92   92
+ 144 |   0   0 0 |      94    6430 |    6524    6539 |    0   93   93   93
+ 146 |   0   0 0 |      94    6522 |    6616    6631 |    0   92   92   92
+ 148 |   0   0 0 |      94    6615 |    6709    6724 |    0   93   93   93
+ 150 |   0   0 0 |      94    6708 |    6802    6817 |    0   93   93   93
+ 152 |   0   0 0 |      94    6800 |    6894    6909 |    0   92   92   92
+ 154 |   0   0 0 |      94    6893 |    6987    7002 |    0   93   93   93
+ 156 |   0   0 0 |      94    6986 |    7080    7095 |    0   93   93   93
+ 158 |   0   0 0 |      94    7079 |    7173    7188 |    0   93   93   93
+ 161 |   0   0 0 |      94    7171 |    7265    7280 |    0   92   92   92
+ 163 |   0   0 0 |      94    7264 |    7358    7373 |    0   93   93   93
+ 165 |   0   0 0 |      94    7356 |    7450    7465 |    0   92   92   92
+ 167 |   0   0 0 |      94    7449 |    7543    7558 |    0   93   93   93
+ 169 |   0   0 0 |      94    7543 |    7637    7652 |    0   94   94   94
+ 171 |   0   0 0 |      94    7636 |    7730    7745 |    0   93   93   93
+ 173 |   0   0 0 |      94    7729 |    7823    7838 |    0   93   93   93
+ 175 |   0   0 0 |      94    7822 |    7916    7931 |    0   93   93   93
+ 177 |   0   0 0 |      94    7915 |    8009    8024 |    0   93   93   93
+ 179 |   0   0 0 |      94    8007 |    8101    8116 |    0   92   92   92
+ 181 |   0   0 0 |      94    8099 |    8193    8208 |    0   92   92   92
+ 183 |   0   0 0 |      94    8192 |    8286    8301 |    0   93   93   93
+ 185 |   0   0 0 |      94    8285 |    8379    8394 |    0   93   93   93
+ 187 |   0   0 0 |      94    8378 |    8472    8487 |    0   93   93   93
+ 189 |   0   0 0 |      94    8470 |    8564    8579 |    0   92   92   92
+ 191 |   0   0 0 |      94    8562 |    8656    8671 |    0   92   92   92
+ 193 |   0   0 0 |      94    8655 |    8749    8764 |    0   93   93   93
+ 196 |   0   0 0 |      94    8747 |    8841    8856 |    0   92   92   92
+ 198 |   0   0 0 |      94    8839 |    8933    8948 |    0   92   92   92
+ 200 |   0   0 0 |      94    8932 |    9026    9041 |    0   93   93   93
+ 202 |   0   0 0 |      94    9025 |    9119    9134 |    0   93   93   93
+ 204 |   0   0 0 |      94    9118 |    9212    9227 |    0   93   93   93
+ 206 |   0   0 0 |      94    9209 |    9303    9318 |    0   91   91   91
+ 208 |   0   0 0 |      94    9302 |    9396    9411 |    0   93   93   93
+ 210 |   0   0 0 |      94    9394 |    9488    9503 |    0   92   92   92
+ 212 |   0   0 0 |      94    9487 |    9581    9596 |    0   93   93   93
+ 214 |   0   0 0 |      94    9579 |    9673    9688 |    0   92   92   92
+ 216 |   0   0 0 |      94    9672 |    9766    9781 |    0   93   93   93
+ 218 |   0   0 0 |      94    9766 |    9860    9875 |    0   94   94   94
+ 220 |   0   0 0 |      94    9860 |    9954    9969 |    0   94   94   94
+ 222 |   0   0 0 |      94    9952 |   10046   10061 |    0   92   92   92
+ 224 |   0   0 0 |      94   10045 |   10139   10154 |    0   93   93   93
+ 226 |   0   0 0 |      94   10137 |   10231   10246 |    0   92   92   92
+ 228 |   0   0 0 |      94   10229 |   10323   10338 |    0   92   92   92
+ 230 |   0   0 0 |      94   10322 |   10416   10431 |    0   93   93   93
+ 233 |   0   0 0 |      94   10414 |   10508   10523 |    0   92   92   92
+ 235 |   0   0 0 |      94   10506 |   10600   10615 |    0   92   92   92
+ 237 |   0   0 0 |      94   10598 |   10692   10707 |    0   92   92   92
+ 239 |   0   0 0 |      94   10690 |   10784   10799 |    0   92   92   92
+ 241 |   0   0 0 |      94   10783 |   10877   10892 |    0   93   93   93
+ 243 |   0   0 0 |      94   10876 |   10970   10985 |    0   93   93   93
+ 245 |   0   0 0 |      94   10968 |   11062   11077 |    0   92   92   92
+ 247 |   0   0 0 |      94   11062 |   11156   11171 |    0   94   94   94
+ 249 |   0   0 0 |      94   11154 |   11248   11263 |    0   92   92   92
+ 251 |   0   0 0 |      94   11248 |   11342   11357 |    0   94   94   94
+ 253 |   0   0 0 |      94   11339 |   11433   11448 |    0   91   91   91
+ 255 |   0   0 0 |      94   11432 |   11526   11541 |    0   93   93   93
+ 257 |   0   0 0 |      94   11524 |   11618   11633 |    0   92   92   92
+ 259 |   0   0 0 |      94   11617 |   11711   11726 |    0   93   93   93
+ 261 |   0   0 0 |      94   11709 |   11803   11818 |    0   92   92   92
+ 263 |   0   0 0 |      94   11801 |   11895   11910 |    0   92   92   92
+ 265 |   0   0 0 |      94   11893 |   11987   12002 |    0   92   92   92
+ 267 |   0   0 0 |      94   11986 |   12080   12095 |    0   93   93   93
+ 270 |   0   0 0 |      94   12079 |   12173   12188 |    0   93   93   93
+ 272 |   0   0 0 |      94   12171 |   12265   12280 |    0   92   92   92
+ 274 |   0   0 0 |      94   12262 |   12356   12371 |    0   91   91   91
+ 276 |   0   0 0 |      94   12355 |   12449   12464 |    0   93   93   93
+ 278 |   0   0 0 |      94   12448 |   12542   12557 |    0   93   93   93
+ 280 |   0   0 0 |      94   12541 |   12635   12650 |    0   93   93   93
+ 282 |   0   0 0 |      94   12634 |   12728   12743 |    0   93   93   93
+ 284 |   0   0 0 |      94   12727 |   12821   12836 |    0   93   93   93
+ 286 |   0   0 0 |      94   12820 |   12914   12929 |    0   93   93   93
+ 288 |   0   0 0 |      94   12913 |   13007   13022 |    0   93   93   93
+ 290 |   0   0 0 |      94   13006 |   13100   13115 |    0   93   93   93
+ 292 |   0   0 0 |      94   13098 |   13192   13207 |    0   92   92   92
+ 294 |   0   0 0 |      94   13191 |   13285   13300 |    0   93   93   93
+ 296 |   0   0 0 |      94   13283 |   13377   13392 |    0   92   92   92
+ 298 |   0   0 0 |      94   13376 |   13470   13485 |    0   93   93   93
+ 300 |   0   0 0 |      94   13468 |   13562   13577 |    0   92   92   92
+ 302 |   0   0 0 |      94   13560 |   13654   13669 |    0   92   92   92
+ 304 |   0   0 0 |      94   13654 |   13748   13763 |    0   94   94   94
+ 307 |   0   0 0 |      94   13745 |   13839   13854 |    0   91   91   91
+ 309 |   0   0 0 |      94   13839 |   13933   13948 |    0   94   94   94
+ 311 |   0   0 0 |      94   13932 |   14026   14041 |    0   93   93   93
+ 313 |   0   0 0 |      94   14026 |   14120   14135 |    0   94   94   94
+ 315 |   0   0 0 |      94   14119 |   14213   14228 |    0   93   93   93
+ 317 |   0   0 0 |      94   14212 |   14306   14321 |    0   93   93   93
+ 319 |   0   0 0 |      94   14304 |   14398   14413 |    0   92   92   92
+ 321 |   0   0 0 |      94   14396 |   14490   14505 |    0   92   92   92
+ 323 |   0   0 0 |      94   14490 |   14584   14599 |    0   94   94   94
+ 325 |   0   0 0 |      94   14582 |   14676   14691 |    0   92   92   92
+ 327 |   0   0 0 |      94   14675 |   14769   14784 |    0   93   93   93
+ 329 |   0   0 0 |      94   14767 |   14861   14876 |    0   92   92   92
+ 331 |   0   0 0 |      94   14860 |   14954   14969 |    0   93   93   93
+ 333 |   0   0 0 |      94   14953 |   15047   15062 |    0   93   93   93
+ 335 |   0   0 0 |      94   15046 |   15140   15155 |    0   93   93   93
+ 337 |   0   0 0 |      94   15139 |   15233   15248 |    0   93   93   93
+ 340 |   0   0 0 |      94   15232 |   15326   15341 |    0   93   93   93
+ 342 |   0   0 0 |      94   15324 |   15418   15433 |    0   92   92   92
+ 344 |   0   0 0 |      94   15415 |   15509   15524 |    0   91   91   91
+ 346 |   0   0 0 |      94   15508 |   15602   15617 |    0   93   93   93
+ 348 |   0   0 0 |      94   15601 |   15695   15710 |    0   93   93   93
+ 350 |   0   0 0 |      94   15694 |   15788   15803 |    0   93   93   93
+ 352 |   0   0 0 |      94   15786 |   15880   15895 |    0   92   92   92
+ 354 |   0   0 0 |      94   15880 |   15974   15989 |    0   94   94   94
+ 356 |   0   0 0 |      94   15974 |   16068   16083 |    0   94   94   94
+ 358 |   0   0 0 |      94   16066 |   16160   16175 |    0   92   92   92
+ 360 |   0   0 0 |      94   16159 |   16253   16268 |    0   93   93   93
+ 362 |   0   0 0 |      94   16252 |   16346   16361 |    0   93   93   93
+ 364 |   0   0 0 |      94   16345 |   16439   16454 |    0   93   93   93
+ 366 |   0   0 0 |      94   16438 |   16532   16547 |    0   93   93   93
+ 368 |   0   0 0 |      94   16531 |   16625   16640 |    0   93   93   93
+ 370 |   0   0 0 |      94   16623 |   16717   16732 |    0   92   92   92
+ 372 |   0   0 0 |      94   16715 |   16809   16824 |    0   92   92   92
+ 375 |   0   0 0 |      94   16807 |   16901   16916 |    0   92   92   92
+ 377 |   0   0 0 |      94   16900 |   16994   17009 |    0   93   93   93
+ 379 |   0   0 0 |      94   16991 |   17085   17100 |    0   91   91   91
+ 381 |   0   0 0 |      94   17085 |   17179   17194 |    0   94   94   94
+ 383 |   0   0 0 |      94   17178 |   17272   17287 |    0   93   93   93
+ 385 |   0   0 0 |      94   17270 |   17364   17379 |    0   92   92   92
+ 387 |   0   0 0 |      94   17363 |   17457   17472 |    0   93   93   93
+ 389 |   0   0 0 |      94   17456 |   17550   17565 |    0   93   93   93
+ 391 |   0   0 0 |      94   17548 |   17642   17657 |    0   92   92   92
+ 393 |   0   0 0 |      94   17641 |   17735   17750 |    0   93   93   93
+ 395 |   0   0 0 |      94   17732 |   17826   17841 |    0   91   91   91
+ 397 |   0   0 0 |      94   17825 |   17919   17934 |    0   93   93   93
+ 399 |   0   0 0 |      94   17917 |   18011   18026 |    0   92   92   92
+ 401 |   0   0 0 |      94   18010 |   18104   18119 |    0   93   93   93
+ 403 |   0   0 0 |      94   18102 |   18196   18211 |    0   92   92   92
+ 405 |   0   0 0 |      94   18194 |   18288   18303 |    0   92   92   92
+ 407 |   0   0 0 |      94   18287 |   18381   18396 |    0   93   93   93
+ 409 |   0   0 0 |      94   18379 |   18473   18488 |    0   92   92   92
+ 412 |   0   0 0 |      94   18472 |   18566   18581 |    0   93   93   93
+ 414 |   0   0 0 |      94   18564 |   18658   18673 |    0   92   92   92
+ 416 |   0   0 0 |      94   18657 |   18751   18766 |    0   93   93   93
+ 418 |   0   0 0 |      94   18750 |   18844   18859 |    0   93   93   93
+ 420 |   0   0 0 |      94   18844 |   18938   18953 |    0   94   94   94
+ 422 |   0   0 0 |      94   18936 |   19030   19045 |    0   92   92   92
+ 424 |   0   0 0 |      94   19029 |   19123   19138 |    0   93   93   93
+ 426 |   0   0 0 |      94   19121 |   19215   19230 |    0   92   92   92
+ 428 |   0   0 0 |      94   19214 |   19308   19323 |    0   93   93   93
+ 430 |   0   0 0 |      94   19307 |   19401   19416 |    0   93   93   93
+ 432 |   0   0 0 |      94   19399 |   19493   19508 |    0   92   92   92
+ 434 |   0   0 0 |      94   19493 |   19587   19602 |    0   94   94   94
+ 436 |   0   0 0 |      94   19585 |   19679   19694 |    0   92   92   92
+ 438 |   0   0 0 |      94   19678 |   19772   19787 |    0   93   93   93
+ 440 |   0   0 0 |      94   19771 |   19865   19880 |    0   93   93   93
+ 442 |   0   0 0 |      94   19864 |   19958   19973 |    0   93   93   93
+ 444 |   0   0 0 |      94   19956 |   20050   20065 |    0   92   92   92
+ 447 |   0   0 0 |      94   20048 |   20142   20157 |    0   92   92   92
+ 449 |   0   0 0 |      94   20141 |   20235   20250 |    0   93   93   93
+ 451 |   0   0 0 |      94   20234 |   20328   20343 |    0   93   93   93
+ 453 |   0   0 0 |      94   20326 |   20420   20435 |    0   92   92   92
+ 455 |   0   0 0 |      94   20419 |   20513   20528 |    0   93   93   93
+ 457 |   0   0 0 |      94   20512 |   20606   20621 |    0   93   93   93
+ 459 |   0   0 0 |      94   20605 |   20699   20714 |    0   93   93   93
+ 461 |   0   0 0 |      94   20698 |   20792   20807 |    0   93   93   93
+ 463 |   0   0 0 |      94   20790 |   20884   20899 |    0   92   92   92
+ 465 |   0   0 0 |      94   20883 |   20977   20992 |    0   93   93   93
+ 467 |   0   0 0 |      94   20976 |   21070   21085 |    0   93   93   93
+ 469 |   0   0 0 |      94   21068 |   21162   21177 |    0   92   92   92
+ 471 |   0   0 0 |      94   21160 |   21254   21269 |    0   92   92   92
+ 473 |   0   0 0 |      94   21252 |   21346   21361 |    0   92   92   92
+ 475 |   0   0 0 |      94   21344 |   21438   21453 |    0   92   92   92
+ 477 |   0   0 0 |      94   21437 |   21531   21546 |    0   93   93   93
+ 479 |   0   0 0 |      94   21530 |   21624   21639 |    0   93   93   93
+ 481 |   0   0 0 |      94   21622 |   21716   21731 |    0   92   92   92
+ 484 |   0   0 0 |      94   21715 |   21809   21824 |    0   93   93   93
+ 486 |   0   0 0 |      94   21808 |   21902   21917 |    0   93   93   93
+ 488 |   0   0 0 |      94   21900 |   21994   22009 |    0   92   92   92
+ 490 |   0   0 0 |      94   21992 |   22086   22101 |    0   92   92   92
+ 492 |   0   0 0 |      94   22085 |   22179   22194 |    0   93   93   93
+ 494 |   0   0 0 |      94   22177 |   22271   22286 |    0   92   92   92
+ 496 |   0   0 0 |      94   22270 |   22364   22379 |    0   93   93   93
+ 498 |   0   0 0 |      94   22363 |   22457   22472 |    0   93   93   93
+ 500 |   0   0 0 |      94   22456 |   22550   22565 |    0   93   93   93
+ 502 |   0   0 0 |      94   22549 |   22643   22658 |    0   93   93   93
+ 504 |   0   0 0 |      94   22642 |   22736   22751 |    0   93   93   93
+ 506 |   0   0 0 |      94   22734 |   22828   22843 |    0   92   92   92
+ 508 |   0   0 0 |      94   22827 |   22921   22936 |    0   93   93   93
+ 510 |   0   0 0 |      94   22920 |   23014   23029 |    0   93   93   93
+ 512 |   0   0 0 |      94   23014 |   23108   23123 |    0   94   94   94
+ 514 |   0   0 0 |      94   23107 |   23201   23216 |    0   93   93   93
+ 517 |   0   0 0 |      94   23199 |   23293   23308 |    0   92   92   92
+ 519 |   0   0 0 |      94   23293 |   23387   23402 |    0   94   94   94
+ 521 |   0   0 0 |      94   23386 |   23480   23495 |    0   93   93   93
+ 523 |   0   0 0 |      94   23479 |   23574   23589 |    0   93   94   94
+ 525 |   0   0 0 |      94   23572 |   23666   23681 |    0   93   92   92
+ 527 |   0   0 0 |      94   23664 |   23758   23773 |    0   92   92   92
+ 529 |   0   0 0 |      94   23758 |   23852   23867 |    0   94   94   94
+ 531 |   0   0 0 |      94   23850 |   23944   23959 |    0   92   92   92
+ 533 |   0   0 0 |      94   23943 |   24037   24052 |    0   93   93   93
+ 535 |   0   0 0 |      94   24036 |   24130   24145 |    0   93   93   93
+ 537 |   0   0 0 |      94   24128 |   24222   24237 |    0   92   92   92
+ 539 |   0   0 0 |      94   24220 |   24314   24329 |    0   92   92   92
+ 541 |   0   0 0 |      94   24312 |   24406   24421 |    0   92   92   92
+ 543 |   0   0 0 |      94   24405 |   24499   24514 |    0   93   93   93
+ 545 |   0   0 0 |      94   24497 |   24591   24606 |    0   92   92   92
+ 547 |   0   0 0 |      94   24588 |   24682   24697 |    0   91   91   91
+ 549 |   0   0 0 |      94   24682 |   24776   24791 |    0   94   94   94
+ 552 |   0   0 0 |      94   24775 |   24869   24884 |    0   93   93   93
+ 554 |   0   0 0 |      94   24868 |   24962   24977 |    0   93   93   93
+ 556 |   0   0 0 |      94   24960 |   25054   25069 |    0   92   92   92
+ 558 |   0   0 0 |      94   25053 |   25147   25162 |    0   93   93   93
+ 560 |   0   0 0 |      94   25146 |   25240   25255 |    0   93   93   93
+ 562 |   0   0 0 |      94   25238 |   25332   25347 |    0   92   92   92
+ 564 |   0   0 0 |      94   25330 |   25424   25439 |    0   92   92   92
+ 566 |   0   0 0 |      94   25422 |   25516   25531 |    0   92   92   92
+ 568 |   0   0 0 |      94   25515 |   25609   25624 |    0   93   93   93
+ 570 |   0   0 0 |      94   25607 |   25701   25716 |    0   92   92   92
+ 572 |   0   0 0 |      94   25700 |   25794   25809 |    0   93   93   93
+ 574 |   0   0 0 |      94   25792 |   25886   25901 |    0   92   92   92
+ 576 |   0   0 0 |      94   25885 |   25979   25994 |    0   93   93   93
+ 578 |   0   0 0 |      94   25978 |   26072   26087 |    0   93   93   93
+ 580 |   0   0 0 |      94   26071 |   26165   26180 |    0   93   93   93
+ 582 |   0   0 0 |      94   26164 |   26258   26273 |    0   93   93   93
+ 584 |   0   0 0 |      94   26258 |   26352   26367 |    0   94   94   94
+ 586 |   0   0 0 |      94   26350 |   26444   26459 |    0   92   92   92
+ 589 |   0   0 0 |      94   26443 |   26537   26552 |    0   93   93   93
+ 591 |   0   0 0 |      94   26535 |   26629   26644 |    0   92   92   92
+ 593 |   0   0 0 |      94   26628 |   26722   26737 |    0   93   93   93
+ 595 |   0   0 0 |      94   26722 |   26816   26831 |    0   94   94   94
+ 597 |   0   0 0 |      94   26814 |   26908   26923 |    0   92   92   92
+ 599 |   0   0 0 |      94   26907 |   27001   27016 |    0   93   93   93
+ 601 |   0   0 0 |      94   26999 |   27093   27108 |    0   92   92   92
+trace: head 54116, frozen at -1
+TR 100  +     0 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 231 pushed 24 pending -1 armed -1 dirty 0
+TR 101  +    45 us  FLIP to 0            pin latch 0 pad 0  frames 232
+TR 102  + 22224 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 232 pushed 25 pending -1 armed -1 dirty 0
+TR 103  +    45 us  FLIP to 1            pin latch 1 pad 1  frames 233
+TR 104  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 233 pushed 26 pending -1 armed -1 dirty 0
+TR 105  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 234
+TR 106  + 22223 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 234 pushed 27 pending -1 armed -1 dirty 0
+TR 107  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 235
+TR 108  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 235 pushed 28 pending -1 armed -1 dirty 0
+TR 109  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 236
+TR 110  + 22224 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 236 pushed 29 pending -1 armed -1 dirty 0
+TR 111  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 237
+TR 112  + 22272 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 237 pushed 30 pending -1 armed -1 dirty 0
+TR 113  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 238
+TR 114  + 22226 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 238 pushed 31 pending -1 armed -1 dirty 0
+TR 115  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 239
+TR 116  + 22272 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 239 pushed 32 pending -1 armed -1 dirty 0
+TR 117  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 240
+TR 118  + 22223 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 240 pushed 33 pending -1 armed -1 dirty 0
+TR 119  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 241
+TR 120  + 22272 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 241 pushed 34 pending -1 armed -1 dirty 0
+TR 121  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 242
+TR 122  + 22223 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 242 pushed 35 pending -1 armed -1 dirty 0
+TR 123  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 243
+TR 124  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 243 pushed 36 pending -1 armed -1 dirty 0
+TR 125  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 244
+TR 126  + 22224 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 244 pushed 37 pending -1 armed -1 dirty 0
+TR 127  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 245
+TR   0  +4293562942 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 181 pushed 38 pending -1 armed -1 dirty 0
+TR   1  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 182
+TR   2  + 22223 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 182 pushed 39 pending -1 armed -1 dirty 0
+TR   3  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 183
+TR   4  + 22272 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 183 pushed 40 pending -1 armed -1 dirty 0
+TR   5  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 184
+TR   6  + 22225 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 184 pushed 41 pending -1 armed -1 dirty 0
+TR   7  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 185
+TR   8  + 22272 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 185 pushed 42 pending -1 armed -1 dirty 0
+TR   9  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 186
+TR  10  + 22224 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 186 pushed 43 pending -1 armed -1 dirty 0
+TR  11  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 187
+TR  12  + 22270 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 187 pushed 44 pending -1 armed -1 dirty 0
+TR  13  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 188
+TR  14  + 22223 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 188 pushed 45 pending -1 armed -1 dirty 0
+TR  15  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 189
+TR  16  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 189 pushed 46 pending -1 armed -1 dirty 0
+TR  17  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 190
+TR  18  + 22225 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 190 pushed 47 pending -1 armed -1 dirty 0
+TR  19  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 191
+TR  20  + 22270 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 191 pushed 48 pending -1 armed -1 dirty 0
+TR  21  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 192
+TR  22  + 22222 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 192 pushed 49 pending -1 armed -1 dirty 0
+TR  23  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 193
+TR  24  + 22270 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 193 pushed 50 pending -1 armed -1 dirty 0
+TR  25  +    43 us  FLIP to 0            pin latch 0 pad 0  frames 194
+TR  26  + 22222 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 194 pushed 51 pending -1 armed -1 dirty 0
+TR  27  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 195
+TR  28  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 195 pushed 52 pending -1 armed -1 dirty 0
+TR  29  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 196
+TR  30  + 22222 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 196 pushed 53 pending -1 armed -1 dirty 0
+TR  31  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 197
+TR  32  + 22272 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 197 pushed 54 pending -1 armed -1 dirty 0
+TR  33  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 198
+TR  34  + 22220 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 198 pushed 55 pending -1 armed -1 dirty 0
+TR  35  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 199
+TR  36  + 22269 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 199 pushed 56 pending -1 armed -1 dirty 0
+TR  37  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 200
+TR  38  + 22222 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 200 pushed 57 pending -1 armed -1 dirty 0
+TR  39  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 201
+TR  40  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 201 pushed 58 pending -1 armed -1 dirty 0
+TR  41  +    43 us  FLIP to 0            pin latch 0 pad 0  frames 202
+TR  42  + 22223 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 202 pushed 59 pending -1 armed -1 dirty 0
+TR  43  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 203
+TR  44  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 203 pushed 60 pending -1 armed -1 dirty 0
+TR  45  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 204
+TR  46  + 22223 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 204 pushed 61 pending -1 armed -1 dirty 0
+TR  47  +    43 us  FLIP to 1            pin latch 1 pad 1  frames 205
+TR  48  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 205 pushed 62 pending -1 armed -1 dirty 0
+TR  49  +    43 us  FLIP to 0            pin latch 0 pad 0  frames 206
+TR  50  + 22222 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 206 pushed 63 pending -1 armed -1 dirty 0
+TR  51  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 207
+TR  52  + 22270 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 207 pushed  0 pending -1 armed -1 dirty 0
+TR  53  +    43 us  FLIP to 0            pin latch 0 pad 0  frames 208
+TR  54  + 22225 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 208 pushed  1 pending -1 armed -1 dirty 0
+TR  55  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 209
+TR  56  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 209 pushed  2 pending -1 armed -1 dirty 0
+TR  57  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 210
+TR  58  + 22222 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 210 pushed  3 pending -1 armed -1 dirty 0
+TR  59  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 211
+TR  60  + 22270 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 211 pushed  4 pending -1 armed -1 dirty 0
+TR  61  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 212
+TR  62  + 22222 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 212 pushed  5 pending -1 armed -1 dirty 0
+TR  63  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 213
+TR  64  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 213 pushed  6 pending -1 armed -1 dirty 0
+TR  65  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 214
+TR  66  + 22227 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 214 pushed  7 pending -1 armed -1 dirty 0
+TR  67  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 215
+TR  68  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 215 pushed  8 pending -1 armed -1 dirty 0
+TR  69  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 216
+TR  70  + 22223 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 216 pushed  9 pending -1 armed -1 dirty 0
+TR  71  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 217
+TR  72  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 217 pushed 10 pending -1 armed -1 dirty 0
+TR  73  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 218
+TR  74  + 22223 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 218 pushed 11 pending -1 armed -1 dirty 0
+TR  75  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 219
+TR  76  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 219 pushed 12 pending -1 armed -1 dirty 0
+TR  77  +    43 us  FLIP to 0            pin latch 0 pad 0  frames 220
+TR  78  + 22226 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 220 pushed 13 pending -1 armed -1 dirty 0
+TR  79  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 221
+TR  80  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 221 pushed 14 pending -1 armed -1 dirty 0
+TR  81  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 222
+TR  82  + 22222 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 222 pushed 15 pending -1 armed -1 dirty 0
+TR  83  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 223
+TR  84  + 22268 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 223 pushed 16 pending -1 armed -1 dirty 0
+TR  85  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 224
+TR  86  + 22222 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 224 pushed 17 pending -1 armed -1 dirty 0
+TR  87  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 225
+TR  88  + 22272 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 225 pushed 18 pending -1 armed -1 dirty 0
+TR  89  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 226
+TR  90  + 22225 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 226 pushed 19 pending -1 armed -1 dirty 0
+TR  91  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 227
+TR  92  + 22271 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 227 pushed 20 pending -1 armed -1 dirty 0
+TR  93  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 228
+TR  94  + 22223 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 228 pushed 21 pending -1 armed -1 dirty 0
+TR  95  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 229
+TR  96  + 22270 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 229 pushed 22 pending -1 armed -1 dirty 0
+TR  97  +    44 us  FLIP to 0            pin latch 0 pad 0  frames 230
+TR  98  + 22222 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 230 pushed 23 pending -1 armed -1 dirty 0
+TR  99  +    44 us  FLIP to 1            pin latch 1 pad 1  frames 231
+camera: ["RLF {'phase_drift': 0, 'vts_lines': 984, 'csi_queue_faults': 0, 'autotrims': 0, 'switch_ok_eof': 0, 'grab_retry': 0, 'pretrim_lines': 0, 'grab_fatal': 0, 'vblank_us': 543, 'drain_timeout': 0, 'stale_skips': 1, 'phase_us': 24, 'stalled': 0, 'stall_count': 0, 'period_us': 22290, 'switch_fallback': 0, 'genlock_steps': 0, 'genlock_ok': 0, 'flips_executed': 27031, 'ratio_unit': 1, 'flips_deferred': 27031}"]
+stop: ['RLF 0']
+DONE, board reset to its mission script, USB closed

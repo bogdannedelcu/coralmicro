@@ -117,6 +117,10 @@ def main():
             show("      camera " + str(q("(lambda d: [(k, d[k]) for k in ('phase_us', 'stale_skips', 'phase_drift', 'csi_queue_faults', 'flips_deferred', 'flips_executed', 'switch_fallback', 'grab_retry', 'stall_count', 'autotrims', 'genlock_ok', 'pretrim_lines')])(sentai.camera.stats())"))[:420])
         show("  cpu: " + str(q("sentai.rtos.cpu_usage()", 6.0))[:900])
         if FWD: show("  forward camera: " + str(q("sentai.flow.gray_snap(1, 1, 9)")))
+        try:
+            import cam_trace; cam_trace.dump(q, show)
+            if os.environ.get('ORACLE') == '1': cam_trace.dump_offers(q, show)
+        except Exception as e: show("  [trace] not read: %r" % (e,))
         show("  stop: " + str(q("sentai.flow.gray_snap(0, 1, 8)")) + " final " + str(q("sentai.flow.gray_snap(0, 1, 9)")))
         info = [int(q("sentai.flow.gray_snap(%d, 1, 10)" % (16390 + k))[0].split()[1]) for k in range(5)]     # heading correction, error left, pad n / e / side
         show("  heading correction %.2f deg (error left %.2f deg) | landing pad: side %.1f m at north %.2f east %.2f" % (info[0] / 100.0, info[1] / 100.0, info[4] / 100.0, info[2] / 100.0, info[3] / 100.0))

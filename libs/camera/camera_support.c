@@ -397,9 +397,28 @@ volatile uint8_t  g_cam_flog_cam[CAM_FRAME_LOG_N];
 volatile uint16_t g_cam_flog_seq[CAM_FRAME_LOG_N];
 volatile uint32_t g_cam_flog_head = 0;   /* total entries written */
 
+/* EXP-s289 diagnostic: trace of the CSI and flip interrupts, frozen shortly after a consumer saw the two
+ * camera labels change places (sentai_relief_task: label_guard_frame).  One entry per CSI interrupt and per
+ * executed flip: GPT1 time (1 MHz) and a packed word:
+ *   bit 0 FB1 done, 1 FB2 done, 2 MUX owner (software), 3 MUX pin latch (DR), 4 MUX pin pad (PSR),
+ *   5-6 pending id + 1, 7-8 armed id + 1, 9-10 dirty count (max 3), 16-23 sensor frames (low 8),
+ *   24-29 frames pushed (low 6), 31 = entry written by the flip interrupt.
+ * Writers: the CSI and GPT1 interrupts (same priority, never nested).  Two stores and one compare each. */
+#define CAM_ISRLOG_N 128u
+volatile uint32_t g_cam_isrlog_ts[CAM_ISRLOG_N], g_cam_isrlog_info[CAM_ISRLOG_N];
+volatile uint32_t g_cam_isrlog_head = 0, g_cam_isrlog_stop_at = 0xFFFFFFFFu;
+extern volatile uint32_t g_cam_csi_hook_fires;
+
+/* EXP-s289 diagnostic (camera labels exchanged in flight): per pushed frame, does the label put in
+ * frameCamQueue (s_csi_in_flight_cam_id: the MUX owner at the previous FB-done) equal the MUX owner now
+ * (the tag EXP-s251 validated against picture content)?  Two counters, one store each, same hook. */
+static volatile int s_csi_in_flight_cam_id;
+volatile uint32_t g_cam_lbl_same = 0, g_cam_lbl_diff = 0;
+
 __attribute__((section(".ramfunc")))
 void coralmicro_csi_on_frame_complete(uint32_t bufferAddr) {
     g_cam_csi_hook_fires++;
+    if (s_csi_in_flight_cam_id == g_cam_current_id) { g_cam_lbl_same++; } else { g_cam_lbl_diff++; }
     uint32_t now = GPT1->CNT;                       /* 1 MHz free-running */
     int slot = FramebufferPtrToIndex((const uint8_t*)bufferAddr);
     uint32_t h = g_cam_flog_head;
@@ -648,6 +667,19 @@ void CSI_IRQHandler(void)
     if (fb1_done && fb2_done) {
         g_cam_buf_tag_skip_both++;
     }
+    {   /* EXP-s289 interrupt trace (see g_cam_isrlog_ts). */
+        uint32_t h = g_cam_isrlog_head;
+        if (h < g_cam_isrlog_stop_at) {
+            uint32_t dc = g_cam_dirty_pending_count;
+            uint32_t i = h & (CAM_ISRLOG_N - 1u);
+            g_cam_isrlog_ts[i] = GPT1->CNT;
+            g_cam_isrlog_info[i] = (fb1_done ? 1u : 0u) | (fb2_done ? 2u : 0u) | ((uint32_t)(g_cam_current_id & 1) << 2)
+                | (((GPIO11->DR >> 8) & 1u) << 3) | (((GPIO11->PSR >> 8) & 1u) << 4)
+                | (((uint32_t)(g_cam_pending_mux_id + 1) & 3u) << 5) | (((uint32_t)(g_cam_flip_armed_id + 1) & 3u) << 7)
+                | ((dc > 3u ? 3u : dc) << 9) | ((g_camera_sensor_frames & 0xFFu) << 16) | ((g_cam_csi_hook_fires & 0x3Fu) << 24);
+            g_cam_isrlog_head = h + 1u;
+        }
+    }
 
     CSI_DriverIRQHandler();
     __DSB();
@@ -786,6 +818,16 @@ void sentai_cam_deferred_flip_isr(void)
     int pending = g_cam_flip_armed_id;
     if (pending < 0) return;
     SentaiCamMuxSetFromIsr(CAM_MUX_LEVEL_FOR_ID(pending) != 0);
+    {   /* EXP-s289 interrupt trace: the flip, after the pin write. */
+        uint32_t h = g_cam_isrlog_head;
+        if (h < g_cam_isrlog_stop_at) {
+            uint32_t i = h & (CAM_ISRLOG_N - 1u);
+            g_cam_isrlog_ts[i] = GPT1->CNT;
+            g_cam_isrlog_info[i] = 0x80000000u | ((uint32_t)(pending & 1) << 2) | (((GPIO11->DR >> 8) & 1u) << 3)
+                | (((GPIO11->PSR >> 8) & 1u) << 4) | ((g_camera_sensor_frames & 0xFFu) << 16);
+            g_cam_isrlog_head = h + 1u;
+        }
+    }
     g_cam_switch_seq     = g_camera_frame_seq;
     g_cam_switch_pending = true;
     g_cam_current_id     = pending;

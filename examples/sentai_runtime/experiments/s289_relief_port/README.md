@@ -346,3 +346,34 @@ counters and the host load. With it: h7 0.914 through three exchanges, u3 0.897 
 `pad_pick.py`, `label_swap_check.py`, `cam_health.py`, `dense_check/fuse.py` (independent check of the dense evidence and of solver variants on the
 recordings), `fly_relief.py` paths `eight / shark / wide / loop / rings` (each checked against the plaza scan
 before arming), logs `fly_*.log`.
+
+### Root cause of the camera label exchange and repair (2026-12-07, builds 1989-1995)
+
+- **Cause (AgentNeon's correlation, my ground reproduction).** The MUX flipped 40 us (measured 44) after the
+  frame interrupt. When the other sensor ends its frame more than that later (phase > 44 us, either sign),
+  the flip lands on its last lines. The receiver then hands over whole, clean frames of the other sensor
+  under the expected label (0 mixed frames). Flights with phase 53-70 us all had exchanges, flights at 24-38 us
+  none (12 runs). Interrupt trace frozen on an in-flight change (`cam_trace.py`, flight v1): every interrupt
+  and flip on time, pin = software owner, nothing lost, so it is not a missed flip in software.
+- **Ground oracle** (`cam_oracle_mission.py`: EXP-s251 test patterns on the sensors, mission pipeline
+  running, label checked at the map task's input; `SHIFT_CAM` / `SHIFT` move the phase, `FLIP_US` the flip):
+
+| phase | flip delay | wrong labels |
+|---|---|---|
+| +31 us | 44 us | 0 of 9 500 |
+| +120 us | 44 us | ~75 %, dozens of changes per second |
+| -110 us | 44 us | ~75 % |
+| +152 / -116 / -248 us | 271 us (new default) | 0 |
+
+- **Repair (build 1995, `sentai_runtime.cc` `cam_flip_delay_apply`).** Flip in the middle of the blanking:
+  VBLANK / 2 (271 us at VGA45, 407 at VGA30, 203 at VGA60), set at camera init and at every phase note; a
+  value set by `sentai.camera.flip_delay_us()` holds until the next init.
+- **Flight dl1 (figure-eight, phase 67-68 us, which always exchanged before):** 0 exchanges, AUC 0.911
+  (0.946), 96 % of people found, 1.5 m pad clear (1.4 m), 21 safe squares 0 wrong.
+- **Open.** (1) Once, after a large phase step (5 lines) and the monitor's trim with its pairs / per-frame
+  mode switch, the labels stayed inverted at phase 3 us (flip set by hand to 250 us); not repeated in two
+  more steps. (2) The label still travels through two scalar globals (`g_csi_last_popped_cam_id`,
+  `g_cam_grabbed_id`): to be returned with the buffer. (3) The RT1176 MIPI receiver only filters one virtual
+  channel, it does not report it per frame: no hardware label. (4) Diagnostics left in: interrupt trace in
+  the CSI / flip interrupts (2 stores and a compare each), label counters in the frame hook, content oracle
+  in the map task (off unless task_info(39)).
