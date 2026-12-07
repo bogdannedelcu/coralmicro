@@ -1,10 +1,11 @@
-# SentAI patches for the `filex` submodule
+# Vendored: Eclipse ThreadX FileX (used part)
 
-Applied onto `third_party/eclipse-threadx/filex` (pinned at bb6e295) at CMake configure time by
-[`scripts/apply_sdk_patches.sh`](../../scripts/apply_sdk_patches.sh), idempotently, like the SDK and
-MicroPython patches.  `git status` therefore shows the submodule as modified.
+Upstream https://github.com/eclipse-threadx/filex commit bb6e295: the 224 files the board build reads
+(libs/filex/CMakeLists.txt globs common/src/fx_*.c and fxe_*.c; headers in common/inc and
+ports/cortex_m7/gnu/inc), LICENSE.txt (MIT) and README.md.  Until 2026-12-07 this was a submodule +
+patches/filex/; our change is now a commit, marked `sentai`.
 
-## Patch index
+## Notes of the former patch
 
 ### `0001-fault-tolerant-enable-trust-clean-fsinfo.patch`
 
