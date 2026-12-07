@@ -11,6 +11,10 @@
 
 #include "h3api.h"
 
+#include "third_party/freertos_kernel/include/FreeRTOS.h"
+#include "third_party/freertos_kernel/include/task.h"
+#include "third_party/freertos_kernel/include/semphr.h"
+
 #if defined(SENTAI_PLATFORM_SIM) || !defined(__arm__)
   #include <time.h>
   static inline uint32_t plr_now_ms(void) {
@@ -20,8 +24,6 @@
   }
   #define SENTAI_PLR_SDRAM_BSS  /* nothing */
 #else
-  #include "third_party/freertos_kernel/include/FreeRTOS.h"
-  #include "third_party/freertos_kernel/include/task.h"
   static inline uint32_t plr_now_ms(void) {
       return (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
   }
@@ -33,6 +35,33 @@ SENTAI_PLR_SDRAM_BSS static sentai_place_t        g_places[SENTAI_PLACES_MAX];
 SENTAI_PLR_SDRAM_BSS static sentai_places_stats_t g_stats;
 SENTAI_PLR_SDRAM_BSS static uint16_t              g_next_id_storage;
 #define g_next_id  g_next_id_storage
+
+static StaticSemaphore_t s_places_mu_buf;
+static SemaphoreHandle_t s_places_mu = nullptr;
+
+static inline bool plr_lock(void) {
+    if (!s_places_mu) {
+        taskENTER_CRITICAL();
+        if (!s_places_mu) {
+            s_places_mu = xSemaphoreCreateMutexStatic(&s_places_mu_buf);
+        }
+        taskEXIT_CRITICAL();
+    }
+    if (!s_places_mu) return false;
+    return xSemaphoreTake(s_places_mu, pdMS_TO_TICKS(50)) == pdTRUE;
+}
+
+static inline void plr_unlock(void) {
+    if (s_places_mu) xSemaphoreGive(s_places_mu);
+}
+
+static int plr_count_locked(void) {
+    int n = 0;
+    for (int i = 0; i < SENTAI_PLACES_MAX; i++) {
+        if (g_places[i].status != PLR_FREE) n++;
+    }
+    return n;
+}
 
 static inline void plr_ensure_id_init(void) {
     if (g_next_id == 0) g_next_id = 1;
@@ -112,26 +141,38 @@ static uint8_t plr_score_pct(uint16_t l1_dist) {
 // stays small (37 cells × 8 B = 296 B stack — well within MP-task stack).
 #define PLR_MAX_RING 37
 static int plr_build_ring(uint64_t cell, int k_disk, uint64_t* out_ring) {
+    memset(out_ring, 0, sizeof(uint64_t) * PLR_MAX_RING);
     if (cell == 0) return 0;
     if (k_disk < 0) k_disk = 0;
     if (k_disk > 3) k_disk = 3;
-    if (k_disk == 0) {
+    if (k_disk == 0 || isPentagon(cell)) {
         out_ring[0] = cell;
         return 1;
     }
-    // gridDisk fills `out` with up to 3k(k+1)+1 cells; unused slots are 0.
+    // Use gridDiskUnsafe: 100% iterative, zero calloc, zero recursion.
+    // On any pentagon/distortion error, fall back safely to [cell] (audit C-24).
     int64_t max_n = 0;
     if (maxGridDiskSize(k_disk, &max_n) != E_SUCCESS || max_n <= 0) {
         out_ring[0] = cell;
         return 1;
     }
     if (max_n > PLR_MAX_RING) max_n = PLR_MAX_RING;
-    if (gridDisk(cell, k_disk, out_ring) != E_SUCCESS) {
+    if (gridDiskUnsafe(cell, k_disk, out_ring) != E_SUCCESS) {
+        memset(out_ring, 0, sizeof(uint64_t) * PLR_MAX_RING);
         out_ring[0] = cell;
         return 1;
     }
+    // Compact non-zero cells to [0..n-1] so zero holes never truncate valid cells.
     int n = 0;
-    for (int i = 0; i < (int)max_n; i++) if (out_ring[i] != 0) n++;
+    for (int i = 0; i < (int)max_n; i++) {
+        if (out_ring[i] != 0) {
+            out_ring[n++] = out_ring[i];
+        }
+    }
+    if (n == 0) {
+        out_ring[0] = cell;
+        return 1;
+    }
     return n;
 }
 
@@ -164,48 +205,56 @@ static void plr_init_slot(int idx, uint8_t id, uint64_t h3_cell,
 // ---- Public API --------------------------------------------------------
 
 int sentai_places_clear(void) {
+    if (!plr_lock()) return -4;
     int cleared = 0;
     for (int i = 0; i < SENTAI_PLACES_MAX; i++) {
         if (g_places[i].status != PLR_FREE) cleared++;
     }
     memset(g_places, 0, sizeof(g_places));
+    plr_unlock();
     return cleared;
 }
 
 int sentai_places_add(uint64_t h3_cell, const uint8_t* desc,
                       float x, float y, float z) {
-    if (!plr_finite3(x, y, z)) { g_stats.oob_rejected++; return -1; }
+    if (!plr_lock()) return -4;
+    if (!plr_finite3(x, y, z)) { g_stats.oob_rejected++; plr_unlock(); return -1; }
     if (h3_cell == 0 && desc == NULL) {
         // A place with neither spatial index nor descriptor is unusable.
         g_stats.oob_rejected++;
+        plr_unlock();
         return -1;
     }
     int slot = plr_first_free();
     if (slot < 0) {
         slot = plr_oldest_evictable();
-        if (slot < 0) return -3;
+        if (slot < 0) { plr_unlock(); return -3; }
         g_stats.evictions++;
     }
     uint8_t id = plr_alloc_id();
-    if (id == 0) return -3;
+    if (id == 0) { plr_unlock(); return -3; }
 
     plr_init_slot(slot, id, h3_cell, desc, x, y, z);
     g_stats.adds++;
-    int used = sentai_places_count();
+    int used = plr_count_locked();
     if ((uint16_t)used > g_stats.hwm_used) g_stats.hwm_used = (uint16_t)used;
+    plr_unlock();
     return id;
 }
 
 int sentai_places_get(uint8_t id, sentai_place_t* out) {
+    if (!plr_lock()) return -4;
     int idx = plr_find(id);
-    if (idx < 0) { g_stats.bad_ids++; return -1; }
+    if (idx < 0) { g_stats.bad_ids++; plr_unlock(); return -1; }
     if (out) memcpy(out, &g_places[idx], sizeof(*out));
+    plr_unlock();
     return 0;
 }
 
 int sentai_places_observe(uint8_t id) {
+    if (!plr_lock()) return -4;
     int idx = plr_find(id);
-    if (idx < 0) { g_stats.bad_ids++; return -1; }
+    if (idx < 0) { g_stats.bad_ids++; plr_unlock(); return -1; }
     sentai_place_t* p = &g_places[idx];
     if (p->visits < 255) p->visits++;
     if (p->status == PLR_TENTATIVE && p->visits >= 2) {
@@ -213,40 +262,47 @@ int sentai_places_observe(uint8_t id) {
     }
     p->last_visit_ms = plr_now_ms();
     g_stats.observations++;
+    plr_unlock();
     return 0;
 }
 
 int sentai_places_set_status(uint8_t id, uint8_t status) {
     if (status > PLR_CONFIRMED) return -2;
+    if (!plr_lock()) return -4;
     int idx = plr_find(id);
-    if (idx < 0) { g_stats.bad_ids++; return -1; }
+    if (idx < 0) { g_stats.bad_ids++; plr_unlock(); return -1; }
     g_places[idx].status = status;
+    plr_unlock();
     return 0;
 }
 
 int sentai_places_remove(uint8_t id) {
+    if (!plr_lock()) return -4;
     int idx = plr_find(id);
-    if (idx < 0) { g_stats.bad_ids++; return -1; }
+    if (idx < 0) { g_stats.bad_ids++; plr_unlock(); return -1; }
     memset(&g_places[idx], 0, sizeof(g_places[idx]));
     g_stats.removes++;
+    plr_unlock();
     return 0;
 }
 
 int sentai_places_count(void) {
-    int n = 0;
-    for (int i = 0; i < SENTAI_PLACES_MAX; i++) {
-        if (g_places[i].status != PLR_FREE) n++;
-    }
+    if (!plr_lock()) return 0;
+    int n = plr_count_locked();
+    plr_unlock();
     return n;
 }
 
 int sentai_places_list(sentai_place_t* out, int max) {
+    if (max <= 0) return 0;
+    if (!plr_lock()) return 0;
     int n = 0;
     for (int i = 0; i < SENTAI_PLACES_MAX && n < max; i++) {
         if (g_places[i].status == PLR_FREE) continue;
         if (out) memcpy(&out[n], &g_places[i], sizeof(out[0]));
         n++;
     }
+    plr_unlock();
     return n;
 }
 
@@ -255,13 +311,18 @@ sentai_places_match_t sentai_places_query(const uint8_t* desc,
                                           int k_disk,
                                           int thresh_pct) {
     sentai_places_match_t r = { 0, 0, 0xFFFFu };
+    // Build H3 candidate ring outside mutex so spatial math never blocks other callers.
+    uint64_t ring[PLR_MAX_RING] = {0};
+    int ring_n = (desc != NULL) ? plr_build_ring(cell_ring, k_disk, ring) : 0;
+
+    if (!plr_lock()) return r;
     g_stats.queries++;
-    if (desc == NULL) return r;
+    if (desc == NULL) {
+        plr_unlock();
+        return r;
+    }
 
-    uint64_t ring[PLR_MAX_RING];
-    int ring_n = plr_build_ring(cell_ring, k_disk, ring);
-
-    int     best_idx  = -1;
+    int      best_idx = -1;
     uint16_t best_l1  = 0xFFFFu;
     for (int i = 0; i < SENTAI_PLACES_MAX; i++) {
         const sentai_place_t* p = &g_places[i];
@@ -277,11 +338,15 @@ sentai_places_match_t sentai_places_query(const uint8_t* desc,
             best_idx = i;
         }
     }
-    if (best_idx < 0) return r;
+    if (best_idx < 0) {
+        plr_unlock();
+        return r;
+    }
     r.id        = g_places[best_idx].id;
     r.l1_dist   = best_l1;
     r.score_pct = plr_score_pct(best_l1);
     if ((int)r.score_pct >= thresh_pct) g_stats.matches_above_thresh++;
+    plr_unlock();
     return r;
 }
 
@@ -289,6 +354,13 @@ void sentai_places_stats(sentai_places_stats_t* out_counters,
                          int* out_used,
                          int* out_tentative,
                          int* out_confirmed) {
+    if (!plr_lock()) {
+        if (out_counters) memset(out_counters, 0, sizeof(*out_counters));
+        if (out_used)      *out_used      = 0;
+        if (out_tentative) *out_tentative = 0;
+        if (out_confirmed) *out_confirmed = 0;
+        return;
+    }
     if (out_counters) *out_counters = g_stats;
     int used = 0, tent = 0, conf = 0;
     for (int i = 0; i < SENTAI_PLACES_MAX; i++) {
@@ -299,6 +371,7 @@ void sentai_places_stats(sentai_places_stats_t* out_counters,
             default:                  used++;           break;
         }
     }
+    plr_unlock();
     if (out_used)      *out_used      = used;
     if (out_tentative) *out_tentative = tent;
     if (out_confirmed) *out_confirmed = conf;

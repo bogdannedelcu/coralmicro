@@ -55,7 +55,21 @@ static constexpr unsigned kSlamStackWords = configMINIMAL_STACK_SIZE * 6;
 static StaticTask_t       s_slam_tcb;
 static StackType_t        s_slam_stack[kSlamStackWords] SLAM_BSS;
 static TaskHandle_t       s_slam_task = nullptr;
+static StaticSemaphore_t  s_sem_slam_input_buf;
 static SemaphoreHandle_t  s_sem_slam_input = nullptr;
+static StaticSemaphore_t  s_slam_exit_buf;
+static SemaphoreHandle_t  s_slam_exit_sem = nullptr;
+
+static inline void slam_ensure_primitives(void) {
+    taskENTER_CRITICAL();
+    if (!s_sem_slam_input) {
+        s_sem_slam_input = xSemaphoreCreateCountingStatic(1, 0, &s_sem_slam_input_buf);
+    }
+    if (!s_slam_exit_sem) {
+        s_slam_exit_sem = xSemaphoreCreateBinaryStatic(&s_slam_exit_buf);
+    }
+    taskEXIT_CRITICAL();
+}
 
 // Control + counters.  `s_running` is the sole loop predicate (NASA/JPL §1.1).
 static volatile bool      s_running = false;
@@ -205,20 +219,25 @@ static void slam_task_fn(void* /*param*/) {
         s_frames_processed++;
         slam_health_success();
 
-        // Publish.  Fields-then-seq with __DMB barrier between, so an MP
-        // reader sampling result_seq sees fully-consistent fields.
+        // True odd/even seqlock publish: bump result_seq odd before write +
+        // release fence, bump even after write + release fence.
+        const uint32_t seq0 = __atomic_load_n(&s_current.result_seq, __ATOMIC_RELAXED);
+        const uint32_t seq_odd = (seq0 + 1u) | 1u;
+        __atomic_store_n(&s_current.result_seq, seq_odd, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_RELEASE);
         s_current.match_id     = m.id;
         s_current.score_pct    = m.score_pct;
         s_current.l1_dist      = m.l1_dist;
         s_current.frame_seq    = ticket;   // seq at which descriptor was sampled
         s_current.t_compute_us = dt;
-        SLAM_DMB();
-        s_current.result_seq   = s_current.result_seq + 1u;
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        __atomic_store_n(&s_current.result_seq, seq_odd + 1u, __ATOMIC_RELEASE);
     }
 
-    // Self-delete on stop.  Caller (sentai_slam_stop) is waiting on
-    // s_slam_task going NULL.
+    // Self-delete on stop.  Signal exit_sem before vTaskDelete so stop()
+    // can reliably detect completion vs timeout.
     s_slam_task = nullptr;
+    if (s_slam_exit_sem) xSemaphoreGive(s_slam_exit_sem);
     vTaskDelete(nullptr);
 }
 
@@ -236,6 +255,19 @@ extern "C" int sentai_detection_is_running(void);
 
 extern "C" int sentai_slam_start(void) {
     if (s_running && s_slam_task) return 0;   // idempotent
+    slam_ensure_primitives();
+    if (!s_sem_slam_input || !s_slam_exit_sem) {
+        SERR_LOG(SERR_SLAM_SEM_ALLOC, 0);
+        return -1;
+    }
+    // If a previous stop() timed out while s_slam_task is still alive, wait
+    // briefly and refuse to overwrite a live static TCB/stack.
+    if (s_slam_task) {
+        if (xSemaphoreTake(s_slam_exit_sem, pdMS_TO_TICKS(300)) == pdTRUE) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+        if (s_slam_task) return -4;
+    }
 
 #ifndef SENTAI_PLATFORM_SIM
     // F0: prereq — camera (and therefore PXP HW via BOARD_InitPxp,
@@ -254,20 +286,10 @@ extern "C" int sentai_slam_start(void) {
     }
 #endif
 
-    // Lazy sem create — heap touched only at init, per NASA/JPL §1.3.
-    // Counting sem with max=1 → multiple signals between consumer wakes
-    // coalesce, so we never accumulate a backlog (last-frame-wins on
-    // the producer-signal path as well).
-    if (!s_sem_slam_input) {
-        s_sem_slam_input = xSemaphoreCreateCounting(1, 0);
-        if (!s_sem_slam_input) {
-            SERR_LOG(SERR_SLAM_SEM_ALLOC, 0);
-            return -1;
-        }
-    }
     // Drain any leftover signal from a prior run so the first iteration
     // genuinely waits for a fresh PrepTask publish.
     while (xSemaphoreTake(s_sem_slam_input, 0) == pdTRUE) { /* drain */ }
+    while (xSemaphoreTake(s_slam_exit_sem, 0) == pdTRUE) { /* drain */ }
 
     // Refcount-enable SLOT_RGB_64 so the producer (PrepTask on ARM,
     // camera_bridge_recv on SIM Phase 1d) starts populating it.
@@ -307,27 +329,26 @@ extern "C" int sentai_slam_start(void) {
 }
 
 extern "C" int sentai_slam_stop(void) {
-    if (!s_running) return 0;   // idempotent
+    if (!s_running && !s_slam_task) return 0;   // idempotent
 
     s_running = false;
     // Unblock the take() so the task observes s_running == false.
     if (s_sem_slam_input) xSemaphoreGive(s_sem_slam_input);
 
-    // Best-effort wait for self-delete (NASA/JPL §1.1: bounded loops).
-    // 200 × 10 ms = 2 s ceiling — generous because POSIX-port FreeRTOS
-    // jitter can stretch a sem timeout cycle (~500 ms) under load.
-    for (int i = 0; i < 200 && s_slam_task; ++i) {
-        vTaskDelay(pdMS_TO_TICKS(10));
+    // Bounded join via exit_sem (2 s ceiling).  If the task did not exit,
+    // return -1 so callers know static TCB/stack is still in use.
+    if (s_slam_task && s_slam_exit_sem) {
+        if (xSemaphoreTake(s_slam_exit_sem, pdMS_TO_TICKS(2000)) != pdTRUE) {
+            return -1;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
     }
+    if (s_slam_task) return -1;
 
     sentai_prep_slot_disable(SENTAI_PREP_SLOT_RGB_64);
 #ifndef SENTAI_PLATFORM_SIM
     sentai_health_set_unavailable(SUBSYS_SLAM);
 #endif
-    // Always return 0: from the caller's perspective the task IS
-    // stopped — s_running is false, MP `is_running` reads 0.  The
-    // self-delete is best-effort; a dirty exit (rare, POSIX jitter)
-    // is logged via the internal dirty-exit pattern when added.
     return 0;
 }
 
@@ -337,22 +358,27 @@ extern "C" int sentai_slam_is_running(void) {
 
 extern "C" void sentai_slam_get_current(sentai_slam_result_t* out) {
     if (!out) return;
-    // Sample-retry pattern: read seq, copy fields, re-read seq.
-    // Bounded retries (3) — collision is rare at typical consumer
-    // rates (MP polls at < 50 Hz vs SlamTask at 30 Hz).
-    for (int retry = 0; retry < 3; ++retry) {
-        const uint32_t seq_pre = s_current.result_seq;
+    // True odd/even seqlock reader with acquire fences: retry while writer
+    // holds odd seq or seq changed across the read.
+    for (int retry = 0; retry < 4; ++retry) {
+        const uint32_t seq_pre = __atomic_load_n(&s_current.result_seq, __ATOMIC_ACQUIRE);
+        if (seq_pre & 1u) {
+            taskYIELD();
+            continue;
+        }
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
         out->match_id     = s_current.match_id;
         out->score_pct    = s_current.score_pct;
         out->l1_dist      = s_current.l1_dist;
         out->frame_seq    = s_current.frame_seq;
         out->result_seq   = seq_pre;
         out->t_compute_us = s_current.t_compute_us;
-        SLAM_DMB();
-        if (s_current.result_seq == seq_pre) return;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        const uint32_t seq_post = __atomic_load_n(&s_current.result_seq, __ATOMIC_ACQUIRE);
+        if (seq_post == seq_pre) return;
     }
-    // Caller still gets a valid (possibly slightly-torn) snapshot;
-    // result_seq lets them detect collisions externally if needed.
+    // Retries exhausted under contention: zero output rather than expose torn state.
+    memset(out, 0, sizeof(*out));
 }
 
 extern "C" void sentai_slam_get_stats(sentai_slam_stats_t* out) {

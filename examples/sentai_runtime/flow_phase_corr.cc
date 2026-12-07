@@ -621,6 +621,15 @@ extern "C" void sentai_flow_phase_corr_compute_at(int pipe_id,
     bc_log(0x60, ((uint32_t)(peak_y) << 16) | (uint32_t)peak_x);
     bc_log(0x61, ((uint32_t)(uint16_t)delta_y << 16) | (uint32_t)(uint16_t)delta_x);
 
+    if (!std::isfinite(peak_val) || !std::isfinite(peak_ratio) ||
+        !std::isfinite(a_x) || !std::isfinite(c_x) ||
+        !std::isfinite(a_y) || !std::isfinite(c_y)) {
+        *dx_q1000_out = 0;
+        *dy_q1000_out = 0;
+        *conf_out = 0;
+        prev_takes_curr(pipe_id);
+        return;
+    }
     *dx_q1000_out = dx_q;
     *dy_q1000_out = dy_q;
     // Map peak ratio to 0..255 confidence proxy.  Empirical: <5 =
@@ -660,6 +669,7 @@ extern "C" void sentai_flow_phase_corr_compute(const uint8_t* gray80x60,
 //      _set_anchor again to refresh the reference to the current frame.
 extern "C" void sentai_flow_phase_corr_set_anchor(int pipe_id,
                                                     const uint8_t* gray80x60) {
+    if (!gray80x60) return;
     if (pipe_id < 0) pipe_id = 0;
     if (pipe_id >= FLOW_N_PIPES) pipe_id = FLOW_N_PIPES - 1;
     init_once();
@@ -698,6 +708,12 @@ extern "C" void sentai_flow_phase_corr_compute_against_anchor(int pipe_id,
                                                                 int* dx_q1000_out,
                                                                 int* dy_q1000_out,
                                                                 uint8_t* conf_out) {
+    if (!gray80x60 || !dx_q1000_out || !dy_q1000_out || !conf_out) {
+        if (dx_q1000_out) *dx_q1000_out = 0;
+        if (dy_q1000_out) *dy_q1000_out = 0;
+        if (conf_out) *conf_out = 0;
+        return;
+    }
     // EXP-s283: compute_at skips its prev update while s_keep_prev is set
     // (it was a 32 KB save and a 32 KB restore around the call).
     if (pipe_id < 0) pipe_id = 0;
@@ -894,6 +910,11 @@ static int subblock_phase_corr(const uint8_t* gray, int y0, int x0, int idx,
 extern "C" void sentai_flow_phase_corr_compute_dz(const uint8_t* gray80x60,
                                                     int* dz_q1000_out,
                                                     uint8_t* conf_out) {
+    if (!gray80x60 || !dz_q1000_out || !conf_out) {
+        if (dz_q1000_out) *dz_q1000_out = 0;
+        if (conf_out) *conf_out = 0;
+        return;
+    }
     *dz_q1000_out = 0;
     *conf_out = 0;
 

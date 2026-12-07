@@ -1262,7 +1262,24 @@ RELIEF_COLD int sentai_relief_set_max_yaw_change(float rad) {
     return SENTAI_RELIEF_OK;
 }
 
-void sentai_relief_fwd_view(float f0, float f1, float* ku, float* kv, float* u_off_px) {
+static RELIEF_COLD bool relief_fwd_args_ok(float roll, float pitch, const float* m, float f0, float f1) {
+    if (!isfinite(roll) || !isfinite(pitch) || !isfinite(f0) || !isfinite(f1) ||
+        fabsf(f1 - f0) < 1e-4f ||
+        !isfinite(m[0]) || !isfinite(m[1]) || !isfinite(m[2]) || !isfinite(m[3]) ||
+        !isfinite(m[4]) || !isfinite(m[5]) || !isfinite(m[6]) || !isfinite(m[7]) ||
+        fabsf(m[0]) < 1e-4f || fabsf(m[1]) < 1e-4f) {
+        return false;
+    }
+    return true;
+}
+
+RELIEF_COLD void sentai_relief_fwd_view(float f0, float f1, float* ku, float* kv, float* u_off_px) {
+    if (!isfinite(f0) || !isfinite(f1) || fabsf(f1 - f0) < 1e-4f) {
+        if (ku) *ku = 0.0f;
+        if (kv) *kv = 0.0f;
+        if (u_off_px) *u_off_px = 0.0f;
+        return;
+    }
     const float k = (f1 - f0) * 0.5f * 160.0f / 159.5f;
     if (ku) *ku = k;
     if (kv) *kv = 0.75f * k;                       // square ground pixels
@@ -1274,6 +1291,7 @@ void sentai_relief_fwd_view(float f0, float f1, float* ku, float* kv, float* u_o
 // stepped in 16.16 fixed point in between (largest error 0.03 source px; AgentNeon, rectify_opt).
 void sentai_relief_rectify_fwd(const uint8_t* src320, float roll, float pitch, const float* m, float f0, float f1, uint8_t* dst160) {
     if (src320 == nullptr || m == nullptr || dst160 == nullptr) return;
+    if (!relief_fwd_args_ok(roll, pitch, m, f0, f1)) return;
     float ku, kv, uo;
     sentai_relief_fwd_view(f0, f1, &ku, &kv, &uo);
     const float ro = roll * m[7], pi = pitch * m[7];

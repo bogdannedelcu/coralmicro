@@ -1659,6 +1659,7 @@ int res_accumulate(int cid, const ResKf& A, float cy, float sy) {
     const uint32_t med9 = static_cast<uint32_t>(med) * 9u + 5u;      // +5: half a bin, never zero
 
     const float z = A.alt - s_z_surf;
+    if (!isfinite(z) || z <= 0.1f) return 0;
     int added = 0;
     // Cell of the previous pixel, valid for this call only (no cell is
     // created or released by anyone else while the geom lock is held; a
@@ -1986,6 +1987,10 @@ void sentai_geom_hx_clear(void) {
 }
 
 int sentai_geom_hx_push(int is_t2, float alt, float yaw, float lx, float ly, float pitch, float roll, uint32_t* seq_out) {
+    if (!isfinite(alt) || !isfinite(yaw) || !isfinite(lx) || !isfinite(ly) ||
+        !isfinite(pitch) || !isfinite(roll)) {
+        return -4;
+    }
     uint32_t seq = 0;
     if (sentai_prep_copy_cam_gray(1, s_tmp_gray, &seq) != 0) return -1;
     // Basic brightness sanity check
@@ -2024,6 +2029,12 @@ int sentai_geom_step(float alt, float lx, float ly, float yaw, float pitch, floa
                      uint32_t now_ms, int cam_mask,
                      int* hits_c0_out, int* hits_c1_out,
                      float* vis_agl_out, float* z_surf_out) {
+    if (!isfinite(alt) || !isfinite(lx) || !isfinite(ly) || !isfinite(yaw) ||
+        !isfinite(pitch) || !isfinite(roll)) {
+        if (hits_c0_out) *hits_c0_out = 0;
+        if (hits_c1_out) *hits_c1_out = 0;
+        return 0;
+    }
     int ran_mask = 0;
     int hc0 = 0, hc1 = 0;
     s_last_step_ms = now_ms;
@@ -2150,6 +2161,7 @@ int sentai_geom_step(float alt, float lx, float ly, float yaw, float pitch, floa
 }
 
 int sentai_geom_pop_nav_dirty(sentai_geom_box_t* out, int max_out) {
+    if (!out || max_out <= 0) return 0;
     int cnt = 0;
     for (int i = 0; i < kNavColCap && cnt < max_out; ++i) {
         if (!s_nav_cols[i].used || !s_nav_cols[i].dirty) continue;
@@ -2163,6 +2175,7 @@ int sentai_geom_pop_nav_dirty(sentai_geom_box_t* out, int max_out) {
 }
 
 int sentai_geom_all_nav_boxes(sentai_geom_box_t* out, int max_out) {
+    if (!out || max_out <= 0) return 0;
     int cnt = 0;
     for (int i = 0; i < kNavColCap && cnt < max_out; ++i) {
         if (!s_nav_cols[i].used) continue;
@@ -2175,6 +2188,8 @@ int sentai_geom_all_nav_boxes(sentai_geom_box_t* out, int max_out) {
 int sentai_geom_pop_land_dirty(sentai_geom_box_t* haz_out, int max_haz,
                                sentai_geom_flat_t* flt_out, int max_flt,
                                int* n_flt_out) {
+    if (!haz_out || max_haz < 0) max_haz = 0;
+    if (!flt_out || max_flt < 0) max_flt = 0;
     int nh = 0, nf = 0;
     for (int i = 0; i < kLandCap; ++i) {
         LandCell& c = s_land[i];
@@ -2229,6 +2244,7 @@ static int export_chunk_at(int slot_idx, uint16_t* cid_out, sentai_geom_aabb_t* 
 
 int sentai_geom_pop_dirty_chunk(uint16_t* cid_out, sentai_geom_aabb_t* out, int max_out) {
     if (cid_out) *cid_out = 0;
+    if (!out || max_out <= 0) return 0;
     for (int i = 0; i < kMacroChunkCap; ++i) {
         MacroChunk& ch = s_mchunks[i];
         if (!ch.used || !ch.dirty) continue;
@@ -2252,7 +2268,7 @@ int sentai_geom_pop_dirty_chunk(uint16_t* cid_out, sentai_geom_aabb_t* out, int 
 }
 
 int sentai_geom_all_chunks_next(int* cursor, uint16_t* cid_out, sentai_geom_aabb_t* out, int max_out) {
-    if (!cursor) return -1;
+    if (!cursor || !out || max_out <= 0) return -1;
     int total = kMacroChunkCap + kMicroChunkCap;
     while (*cursor < total) {
         int idx = (*cursor)++;
@@ -2342,6 +2358,10 @@ void sentai_geom_stats(sentai_geom_stats_t* st) {
 int sentai_geom_fwd_hazard(float lx, float ly, float alt, float yaw,
                            float lookahead_m, float half_w_m,
                            float* dist_out, float* z0_out, float* z1_out) {
+    if (!isfinite(lx) || !isfinite(ly) || !isfinite(alt) || !isfinite(yaw) ||
+        !isfinite(lookahead_m) || !isfinite(half_w_m)) {
+        return 0;
+    }
     float cy = cosf(yaw), sy = sinf(yaw);
     float best_d = 999.0f, bz0 = 0.0f, bz1 = 0.0f;
 
@@ -2392,6 +2412,14 @@ int sentai_geom_fwd_hazard(float lx, float ly, float alt, float yaw,
 void sentai_geom_pick_pad(float cx, float cy, float max_r,
                           const float* extra_xy, int n_extra,
                           float* px_out, float* py_out, float* clr_out, float* zsurf_out) {
+    if (!isfinite(cx) || !isfinite(cy) || !isfinite(max_r) || max_r < 0.0f) {
+        if (px_out) *px_out = isfinite(cx) ? cx : 0.0f;
+        if (py_out) *py_out = isfinite(cy) ? cy : 0.0f;
+        if (clr_out) *clr_out = 0.0f;
+        if (zsurf_out) *zsurf_out = s_z_surf;
+        return;
+    }
+    if (!extra_xy || n_extra < 0) n_extra = 0;
     auto clr_at = [&](float px, float py) -> float {
         float md = 99.0f;
         for (int i = 0; i < n_extra; ++i) {
@@ -2501,6 +2529,13 @@ void sentai_geom_pick_pad(float cx, float cy, float max_r,
 #endif
 int sentai_geom_pick_pad_safe(float cx, float cy, float max_r,
                               float* px_out, float* py_out, float* clr_out, float* zsurf_out) {
+    if (!isfinite(cx) || !isfinite(cy) || !isfinite(max_r) || max_r <= 0.0f) {
+        if (px_out) *px_out = isfinite(cx) ? cx : 0.0f;
+        if (py_out) *py_out = isfinite(cy) ? cy : 0.0f;
+        if (clr_out) *clr_out = 0.0f;
+        if (zsurf_out) *zsurf_out = s_z_surf;
+        return 0;
+    }
     constexpr int kPadBoxCells = 8;                 // clearance is searched up to 4 m
     constexpr int kPadMaxHalf = 24;                 // candidates within 12 m of the centre at most
     auto is_free = [](const LandCell* c) -> bool {
@@ -2543,6 +2578,12 @@ int sentai_geom_pick_pad_safe(float cx, float cy, float max_r,
 // A sector is verified ONLY if >= 6 cells (0.5m) inside r <= max_r have been actually observed (flat or obs).
 int sentai_geom_land_cov(float cx, float cy, float max_r,
                          uint8_t* mask_out, int* verified_cells_out, float* miss_deg_out) {
+    if (!isfinite(cx) || !isfinite(cy) || !isfinite(max_r) || max_r <= 0.0f) {
+        if (mask_out) *mask_out = 0;
+        if (verified_cells_out) *verified_cells_out = 0;
+        if (miss_deg_out) *miss_deg_out = -1.0f;
+        return 0;
+    }
     int sec_cnt[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     int tot_ver = 0;
     float mr2 = max_r * max_r;

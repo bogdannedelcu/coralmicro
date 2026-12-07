@@ -236,6 +236,7 @@ extern "C" int sentai_flow_get_use_prep_slot(void) {
 volatile int g_sentai_flow_slot_div = 2;
 static bool s_prep_slot_held = false;
 static volatile bool s_pub_in_pxp = false;
+static volatile bool s_pub_in_fft = false;
 extern "C" void sentai_flow_set_slot_div(int n) {
     if (n < 1) n = 1;
     if (n > 255) n = 255;
@@ -518,7 +519,9 @@ extern "C" void sentai_flow_publish_frame(const uint8_t* raw,
     uint8_t  conf = 0;
     // Phase-correlation matcher (flow_phase_corr.cc) re-wired with
     // breadcrumbs for JTAG-aided crash isolation.
+    __atomic_store_n(&s_pub_in_fft, true, __ATOMIC_RELEASE);
     sentai_flow_phase_corr_compute(s_gray[curr_slot], &dx_q, &dy_q, &conf);
+    __atomic_store_n(&s_pub_in_fft, false, __ATOMIC_RELEASE);
     s_have_prev = 1;
     if (conf < kConfFloor) { dx_q = 0; dy_q = 0; }
     const int db = (int)s_deadband_mgp;
@@ -607,16 +610,20 @@ static void flow_publish_gray80x60(const uint8_t* gray80x60, int cam_id) {
     int dy_q = 0;
     uint32_t sad = 0;
     uint8_t conf = 0;
+    __atomic_store_n(&s_pub_in_fft, true, __ATOMIC_RELEASE);
     if (s_have_prev) {
         sad_match(s_gray[curr_slot], s_gray[s_prev_slot], &dx_q, &dy_q, &sad);
         conf = sad_to_confidence(sad);
     }
+    __atomic_store_n(&s_pub_in_fft, false, __ATOMIC_RELEASE);
     s_have_prev = 1;
 #else
     int dx_q = 0;
     int dy_q = 0;
     uint8_t conf = 0;
+    __atomic_store_n(&s_pub_in_fft, true, __ATOMIC_RELEASE);
     sentai_flow_phase_corr_compute(s_gray[curr_slot], &dx_q, &dy_q, &conf);
+    __atomic_store_n(&s_pub_in_fft, false, __ATOMIC_RELEASE);
     s_have_prev = 1;
 #endif
     if (conf < kConfFloor) {
@@ -1429,10 +1436,11 @@ extern "C" int sentai_flow_stop(void) {
             // s_pub_running == false promptly (harmless in prep-slot mode).
             xTaskNotifyGive(s_pub_task);
         }
-        // Wait bounded for any in-flight standalone PXP scale to complete so an
-        // immediate sentai_detection_start() cannot overlap DEMO_PXP.
+        // Wait bounded for any in-flight standalone PXP scale or phase-corr FFT
+        // to complete so immediate start() / detection_start() cannot overlap.
         for (int wait = 0;
-             wait < 20 && __atomic_load_n(&s_pub_in_pxp, __ATOMIC_ACQUIRE);
+             wait < 40 && (__atomic_load_n(&s_pub_in_pxp, __ATOMIC_ACQUIRE) ||
+                           __atomic_load_n(&s_pub_in_fft, __ATOMIC_ACQUIRE));
              ++wait) {
             vTaskDelay(pdMS_TO_TICKS(5));
         }

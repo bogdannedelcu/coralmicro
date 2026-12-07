@@ -138,10 +138,16 @@ static float s_pose_lon = 0.0f;       // camera GPS longitude (degrees)
 // Cached model input dimensions (set during update())
 static int s_model_w = 0, s_model_h = 0;
 
-// FreeRTOS primitives
+// FreeRTOS primitives (static, zero heap)
+static StaticQueue_t     s_evt_queue_buf;
+#ifndef SENTAI_PLATFORM_SIM
+__attribute__((section(".sdram_bss"), aligned(4)))
+#endif
+static uint8_t           s_evt_queue_storage[kEvtQueueDepth * sizeof(TrackEvent)];
 static QueueHandle_t     s_evt_queue = nullptr;
+static StaticSemaphore_t s_mutex_buf;
 static SemaphoreHandle_t s_mutex     = nullptr;
-static int               s_inited    = 0;
+static volatile int      s_inited    = 0;
 
 // Scratch: detection histograms (~6.4 KB in SDRAM)
 __attribute__((section(".sdram_bss"), aligned(4)))
@@ -369,6 +375,10 @@ static void apply_imu_cmc(int model_w, int model_h) {
     const CameraConfig* cc = cam_cfg();
     float fov_h = cc->fov_h_deg;
     float fov_v = cc->fov_v_deg;
+    if (!std::isfinite(fov_h) || !std::isfinite(fov_v) ||
+        fov_h <= 1e-3f || fov_v <= 1e-3f) {
+        return;
+    }
     // Account for mount_roll: if portrait (90°), sensor axes swap
     float mr = cc->mount_roll_deg * kDeg2Rad;
     float cmr = cosf(mr), smr = sinf(mr);
@@ -504,6 +514,11 @@ static void project_bbox_to_ground(int16_t bx1, int16_t by1, int16_t bx2, int16_
     if (altitude_cm <= 0 || tw <= 0 || th <= 0) return;
 
     const CameraConfig* cc = cam_cfg();
+    if (!std::isfinite(cc->fov_h_deg) || !std::isfinite(cc->fov_v_deg) ||
+        cc->fov_h_deg <= 1e-3f || cc->fov_h_deg >= 179.0f ||
+        cc->fov_v_deg <= 1e-3f || cc->fov_v_deg >= 179.0f) {
+        return;
+    }
     float tan_hh = tanf(cc->fov_h_deg * 0.5f * kDeg2Rad);
     float tan_vh = tanf(cc->fov_v_deg * 0.5f * kDeg2Rad);
 
@@ -736,10 +751,11 @@ int sentai_tracker_update(const Detection* dets, int n_dets,
                           uint32_t frame_seq) {
     sentai_tracker_init();  // lazy init
 
-    if (s_mutex && xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) {
-        // Mutex timeout - tracker busy, skip this frame
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) {
+        // Mutex unavailable or timeout - tracker busy, skip this frame
         return -1;
     }
+    if (!dets && n_dets > 0) n_dets = 0;
 
     // Cache model input dimensions for ground projection
     s_model_w = tw;
@@ -904,28 +920,37 @@ int sentai_tracker_update(const Detection* dets, int n_dets,
 extern "C"
 void sentai_tracker_init(void) {
     if (s_inited) return;
-    s_mutex     = xSemaphoreCreateMutex();
-    s_evt_queue = xQueueCreate(kEvtQueueDepth, sizeof(TrackEvent));
-    s_inited    = 1;
+    taskENTER_CRITICAL();
+    if (!s_mutex) {
+        s_mutex = xSemaphoreCreateMutexStatic(&s_mutex_buf);
+    }
+    if (!s_evt_queue) {
+        s_evt_queue = xQueueCreateStatic(kEvtQueueDepth, sizeof(TrackEvent),
+                                         s_evt_queue_storage, &s_evt_queue_buf);
+    }
+    if (s_mutex && s_evt_queue) {
+        s_inited = 1;
+    }
+    taskEXIT_CRITICAL();
 }
 
 extern "C"
 void sentai_tracker_reset(void) {
     sentai_tracker_init();
-    if (s_mutex && xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) {
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) {
         return;  // Mutex timeout, can't reset now
     }
     s_num_tracks   = 0;
     s_next_id      = 1;
     s_imu_has_prev = 0;
     if (s_evt_queue) xQueueReset(s_evt_queue);
-    if (s_mutex) xSemaphoreGive(s_mutex);
+    xSemaphoreGive(s_mutex);
 }
 
 extern "C"
 int sentai_tracker_get_tracks(TrackedObject* out, int max) {
-    if (!s_inited) return 0;
-    if (s_mutex && xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) {
+    if (!s_inited || !out || max <= 0) return 0;
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) {
         return 0;  // Mutex timeout
     }
     int n = 0;
@@ -945,65 +970,115 @@ int sentai_tracker_get_tracks(TrackedObject* out, int max) {
         fill_ground_coords(&out[n]);
         n++;
     }
-    if (s_mutex) xSemaphoreGive(s_mutex);
+    xSemaphoreGive(s_mutex);
     return n;
 }
 
+static constexpr int kTrackerMaxEventWaitMs = 5000;
+
 extern "C"
 int sentai_tracker_get_event(TrackEvent* event, int timeout_ms) {
+    if (!event) return 0;
+    sentai_tracker_init();
     if (!s_evt_queue) return 0;
-    TickType_t ticks = (timeout_ms < 0) ? portMAX_DELAY
-                                        : pdMS_TO_TICKS(timeout_ms);
+    if (timeout_ms < 0 || timeout_ms > kTrackerMaxEventWaitMs) {
+        timeout_ms = kTrackerMaxEventWaitMs;
+    }
+    TickType_t ticks = pdMS_TO_TICKS(timeout_ms);
     return (xQueueReceive(s_evt_queue, event, ticks) == pdTRUE) ? 1 : 0;
 }
 
 extern "C"
 int sentai_tracker_num_active(void) {
+    sentai_tracker_init();
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) {
+        return 0;
+    }
     int n = 0;
     for (int i = 0; i < s_num_tracks; i++)
         if (s_tracks[i].state == TRACK_CONFIRMED) n++;
+    xSemaphoreGive(s_mutex);
     return n;
 }
 
 extern "C"
-void sentai_tracker_set_config(const TrackerConfig* cfg) { s_cfg = *cfg; }
+void sentai_tracker_set_config(const TrackerConfig* cfg) {
+    if (!cfg) return;
+    sentai_tracker_init();
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) return;
+    s_cfg = *cfg;
+    xSemaphoreGive(s_mutex);
+}
 
 extern "C"
-void sentai_tracker_get_config(TrackerConfig* cfg) { *cfg = s_cfg; }
+void sentai_tracker_get_config(TrackerConfig* cfg) {
+    if (!cfg) return;
+    sentai_tracker_init();
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) return;
+    *cfg = s_cfg;
+    xSemaphoreGive(s_mutex);
+}
 
 extern "C"
 void sentai_tracker_set_imu(float pitch_deg, float roll_deg) {
+    if (!std::isfinite(pitch_deg) || !std::isfinite(roll_deg)) return;
+    sentai_tracker_init();
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) return;
     s_imu_pitch = pitch_deg;
     s_imu_roll  = roll_deg;
+    xSemaphoreGive(s_mutex);
 }
 
 extern "C"
 void sentai_tracker_set_pose(int altitude_cm, int heading_deg,
                              float lat, float lon) {
+    if (!std::isfinite(lat) || !std::isfinite(lon)) return;
+    sentai_tracker_init();
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) return;
     s_pose_altitude_cm = altitude_cm;
     s_pose_heading_deg = heading_deg;
     s_pose_lat = lat;
     s_pose_lon = lon;
+    xSemaphoreGive(s_mutex);
 }
 
 extern "C"
 void sentai_tracker_set_camera(int cam_id, const CameraConfig* cfg) {
-    if (cam_id >= 0 && cam_id < TRACKER_MAX_CAMERAS && cfg)
-        s_cam_cfg[cam_id] = *cfg;
+    if (cam_id < 0 || cam_id >= TRACKER_MAX_CAMERAS || !cfg) return;
+    if (!std::isfinite(cfg->fov_h_deg) || !std::isfinite(cfg->fov_v_deg) ||
+        cfg->fov_h_deg <= 1e-3f || cfg->fov_h_deg >= 179.0f ||
+        cfg->fov_v_deg <= 1e-3f || cfg->fov_v_deg >= 179.0f) {
+        return;
+    }
+    sentai_tracker_init();
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) return;
+    s_cam_cfg[cam_id] = *cfg;
+    xSemaphoreGive(s_mutex);
 }
 
 extern "C"
 void sentai_tracker_get_camera(int cam_id, CameraConfig* cfg) {
-    if (cam_id >= 0 && cam_id < TRACKER_MAX_CAMERAS && cfg)
-        *cfg = s_cam_cfg[cam_id];
-    else if (cfg)
+    if (!cfg) return;
+    if (cam_id < 0 || cam_id >= TRACKER_MAX_CAMERAS) {
         *cfg = kDefaultCamCfg;
+        return;
+    }
+    sentai_tracker_init();
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) {
+        *cfg = kDefaultCamCfg;
+        return;
+    }
+    *cfg = s_cam_cfg[cam_id];
+    xSemaphoreGive(s_mutex);
 }
 
 extern "C"
 void sentai_tracker_set_active_camera(int cam_id) {
-    if (cam_id >= 0 && cam_id < TRACKER_MAX_CAMERAS)
-        s_active_cam = cam_id;
+    if (cam_id < 0 || cam_id >= TRACKER_MAX_CAMERAS) return;
+    sentai_tracker_init();
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) return;
+    s_active_cam = cam_id;
+    xSemaphoreGive(s_mutex);
 }
 
 extern "C"
@@ -1013,12 +1088,15 @@ extern "C"
 void sentai_tracker_get_pose(int* altitude_cm, int* heading_deg,
                              float* lat, float* lon,
                              float* pitch_deg, float* roll_deg) {
+    sentai_tracker_init();
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) return;
     if (altitude_cm) *altitude_cm = s_pose_altitude_cm;
     if (heading_deg) *heading_deg = s_pose_heading_deg;
     if (lat)         *lat         = s_pose_lat;
     if (lon)         *lon         = s_pose_lon;
     if (pitch_deg)   *pitch_deg   = s_imu_pitch;
     if (roll_deg)    *roll_deg    = s_imu_roll;
+    xSemaphoreGive(s_mutex);
 }
 
 extern "C"
@@ -1030,9 +1108,20 @@ int sentai_tracker_is_enabled(void) { return s_enabled; }
 extern "C"
 int sentai_tracker_get_footprint(float* out_lat, float* out_lon) {
     if (!out_lat || !out_lon) return 0;
-    if (s_pose_altitude_cm <= 0 || s_model_w <= 0) return 0;
+    sentai_tracker_init();
+    if (!s_mutex || xSemaphoreTake(s_mutex, kTrackerMutexTimeout) != pdTRUE) return 0;
+    if (s_pose_altitude_cm <= 0 || s_model_w <= 0 || s_model_h <= 0) {
+        xSemaphoreGive(s_mutex);
+        return 0;
+    }
 
     const CameraConfig* cc = cam_cfg();
+    if (!std::isfinite(cc->fov_h_deg) || !std::isfinite(cc->fov_v_deg) ||
+        cc->fov_h_deg <= 1e-3f || cc->fov_h_deg >= 179.0f ||
+        cc->fov_v_deg <= 1e-3f || cc->fov_v_deg >= 179.0f) {
+        xSemaphoreGive(s_mutex);
+        return 0;
+    }
     float tan_hh = tanf(cc->fov_h_deg * 0.5f * kDeg2Rad);
     float tan_vh = tanf(cc->fov_v_deg * 0.5f * kDeg2Rad);
 
@@ -1079,5 +1168,6 @@ int sentai_tracker_get_footprint(float* out_lat, float* out_lon) {
             out_lon[i] = 0.0f;
         }
     }
+    xSemaphoreGive(s_mutex);
     return hits;
 }

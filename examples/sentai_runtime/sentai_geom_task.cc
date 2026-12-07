@@ -284,7 +284,9 @@ int sentai_geom_task_start(int cam_mask) {
 
     // Wait briefly if a previous task instance is finishing exit
     if (s_task_active && s_geom_exit_sem) {
-        xSemaphoreTake(s_geom_exit_sem, pdMS_TO_TICKS(300));
+        if (xSemaphoreTake(s_geom_exit_sem, pdMS_TO_TICKS(300)) == pdTRUE) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
     }
     if (s_task_active) return -2;
 
@@ -305,8 +307,12 @@ int sentai_geom_task_stop(void) {
     s_mode = GEOM_MODE_IDLE;
     s_running = false;
     if (s_geom_exit_sem && s_task_active) {
-        xSemaphoreTake(s_geom_exit_sem, pdMS_TO_TICKS(600));
+        if (xSemaphoreTake(s_geom_exit_sem, pdMS_TO_TICKS(600)) != pdTRUE) {
+            return -1;  // Task still alive — do not clear s_geom_task or reuse TCB
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
     }
+    if (s_task_active) return -1;
     s_geom_task = nullptr;
     return 0;
 }

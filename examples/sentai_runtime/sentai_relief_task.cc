@@ -439,6 +439,12 @@ __attribute__((section(".sdram_text"), noinline)) int sentai_relief_task_info(in
         return st.yaw_err_n > 0u ? static_cast<int>(lrintf(st.yaw_err_sum / static_cast<float>(st.yaw_err_n) * 5729.578f)) : 0;
     }
     if (what == 2) {
+        SemaphoreHandle_t mu = ensure_solver_mu();
+        if (!mu || xSemaphoreTake(mu, pdMS_TO_TICKS(200)) != pdTRUE) {
+            pad_side = 0;
+            return 0;
+        }
+        SolverLockGuard lock(mu);
         sentai_link_pose_t p;
         memset(&p, 0, sizeof(p));
         const bool have = sentai_link_get_pose(&p) == 1 && p.have_lpos;
