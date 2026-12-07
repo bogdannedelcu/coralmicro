@@ -610,7 +610,7 @@ int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, float 
 // Dense obstacle evidence (EXP-s289, AgentNeon's M4): work area of its own (sentai_relief_set_dense), used for
 // the nadir camera only.  Without it the solver runs as before.
 struct DensePair { Hom hr; float c, sn, tx, ty, zx, zy, bx, by, bn; int sk; };
-constexpr int DHYP = 6, DTAP = 9, DPAIRS = 3;
+constexpr int DHYP = 6, DTAP = 9, DPAIRS = 2;
 struct Dense {
     uint32_t magic;
     int np;                                       // pairs of the keyframe being solved (rising baseline)
@@ -776,7 +776,9 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
 // independently in experiments/s289_relief_port/dense_check.
 constexpr float DENSE_MIN_BASE = 4.5f, DENSE_MARGIN = 0.06f, DENSE_REG = 16.0f;
 constexpr float DENSE_VETO = 0.045f;              // mean margin of a cell from which it counts as an obstacle (set on r4 / r7, held out s4)
-constexpr int DENSE_MIN_PIX = 20;
+constexpr int DENSE_MIN_PIX = 9;                  // scaled from 20 for stride=3 (2.25x fewer pixels)
+constexpr int DENSE_STRIDE = 3;
+constexpr float DENSE_C0_SKIP = 0.11f;            // contrast-invariant ground-match early-out: c0 - 16/(vs+16) <= 0.11
 constexpr float DENSE_HYP[DHYP] = {0.0f, 0.5f, 1.0f, 1.5f, 2.2f, -0.5f};
 
 struct SimWarp { float m00, m01, m02, m10, m11, m12, bx, by; int sk; };
@@ -796,15 +798,16 @@ RELIEF_COLD bool make_sim_warp(const DensePair& dp, SimWarp* sw) {
     return true;
 }
 
-void dense_warp(const uint8_t* im_k, const SimWarp& sw, uint8_t* dst, uint8_t* valid) {
+void dense_warp(const uint8_t* im_k, const SimWarp& sw, uint8_t* dst, uint8_t* valid,
+                int y0, int y1, int x0, int x1) {
     const int32_t dcx = static_cast<int32_t>(sw.m00 * 65536.0f), dcy = static_cast<int32_t>(sw.m10 * 65536.0f);
     const int32_t max_x = (W - 1) << 16, max_y = (H - 1) << 16;
-    for (int y = 0; y < H; ++y) {
-        int32_t sx = static_cast<int32_t>((sw.m01 * static_cast<float>(y) + sw.m02) * 65536.0f);
-        int32_t sy = static_cast<int32_t>((sw.m11 * static_cast<float>(y) + sw.m12) * 65536.0f);
+    for (int y = y0; y <= y1; ++y) {
+        int32_t sx = static_cast<int32_t>((sw.m01 * static_cast<float>(y) + sw.m02) * 65536.0f) + x0 * dcx;
+        int32_t sy = static_cast<int32_t>((sw.m11 * static_cast<float>(y) + sw.m12) * 65536.0f) + x0 * dcy;
         uint8_t* d = dst + y * W;
         uint8_t* v = valid + y * W;
-        for (int x = 0; x < W; ++x, sx += dcx, sy += dcy) {
+        for (int x = x0; x <= x1; ++x, sx += dcx, sy += dcy) {
             if (sx >= 0 && sy >= 0 && sx < max_x && sy < max_y) {
                 const int fx = (sx >> 8) & 255, fy = (sy >> 8) & 255;
                 const uint8_t* p = im_k + (sy >> 16) * W + (sx >> 16);
@@ -817,6 +820,22 @@ void dense_warp(const uint8_t* im_k, const SimWarp& sw, uint8_t* dst, uint8_t* v
             }
         }
     }
+}
+
+inline bool dense_zncc9(const uint8_t* wk, const uint8_t* vk, int c0,
+                        const int* zm, float scale, float* cost_out) {
+    if (!vk[c0 - 2 * W - 2] || !vk[c0 - 2 * W + 2] || !vk[c0 + 2 * W - 2] || !vk[c0 + 2 * W + 2]) return false;
+    int32_t dot = 0, sk = 0, sk2 = 0;
+    int t = 0;
+    for (int dy = -2; dy <= 2; dy += 2) {
+        const uint8_t* pk = wk + c0 + dy * W;
+        for (int dx = -2; dx <= 2; dx += 2, ++t) { const int v = pk[dx]; dot += zm[t] * v; sk += v; sk2 += v * v; }
+    }
+    const int32_t den = 9 * sk2 - sk * sk + 1296;  // 81 * (vkv + DENSE_REG), always >= 1296
+    float zncc = static_cast<float>(dot) * scale / sqrtf(static_cast<float>(den));
+    zncc = zncc > 1.0f ? 1.0f : (zncc < -1.0f ? -1.0f : zncc);
+    *cost_out = 1.0f - zncc;
+    return true;
 }
 
 void dense_residual(uint32_t s) {
@@ -841,17 +860,32 @@ void dense_residual(uint32_t s) {
         const float gg = use[hi] ? h / (zs - h) : 0.0f;
         for (int k = 0; k < np; ++k) { offx[k][hi] = static_cast<int>(lrintf(gg * sws[k].bx)); offy[k][hi] = static_cast<int>(lrintf(gg * sws[k].by)); }
     }
-    for (int k = 0; k < np; ++k) dense_warp(g->img[sws[k].sk], sws[k], D->wk[k], D->vk[k]);
+    for (int k = 0; k < np; ++k) {
+        int min_ox = 0, max_ox = 0, min_oy = 0, max_oy = 0;
+        for (int hi = 0; hi < DHYP; ++hi) {
+            if (!use[hi]) continue;
+            if (offx[k][hi] < min_ox) min_ox = offx[k][hi];
+            if (offx[k][hi] > max_ox) max_ox = offx[k][hi];
+            if (offy[k][hi] < min_oy) min_oy = offy[k][hi];
+            if (offy[k][hi] > max_oy) max_oy = offy[k][hi];
+        }
+        const int y0 = 12 + min_oy - 2 > 0 ? 12 + min_oy - 2 : 0;
+        const int y1 = 108 + max_oy + 2 < H - 1 ? 108 + max_oy + 2 : H - 1;
+        const int x0 = 14 + min_ox - 2 > 0 ? 14 + min_ox - 2 : 0;
+        const int x1 = 146 + max_ox + 2 < W - 1 ? 146 + max_ox + 2 : W - 1;
+        dense_warp(g->img[sws[k].sk], sws[k], D->wk[k], D->vk[k], y0, y1, x0, x1);
+    }
     const int min_pairs = np >= 2 ? 2 : 1;
-    const float inv_taps = 1.0f / static_cast<float>(DTAP);
     const float ccx = (W - 1) * 0.5f, ccy = (H - 1) * 0.5f;
     const float cy = cosf(ps.yaw + g->yaw_off), sy = sinf(ps.yaw + g->yaw_off);
     // Pixel by pixel, all pairs and heights at once: the work stays within a few image rows (the work area is
     // in SDRAM; a version that swept whole images per height took 290 ms per keyframe on the board).
-    for (int y = 12; y <= H - 12; y += 2) {
-        for (int x = 14; x <= W - 14; x += 2) {
-            const float un = (static_cast<float>(x) - ccx) / (W * 0.5f), vn = (static_cast<float>(y) - ccy) / (H * 0.5f);
-            if (un * un + vn * vn >= RIM * RIM) continue;
+    for (int y = 12; y <= H - 12; y += DENSE_STRIDE) {
+        const float vn = (static_cast<float>(y) - ccy) / (H * 0.5f);
+        const float vn2 = vn * vn;
+        for (int x = 14; x <= W - 14; x += DENSE_STRIDE) {
+            const float un = (static_cast<float>(x) - ccx) / (W * 0.5f);
+            if (un * un + vn2 >= RIM * RIM) continue;
             int32_t ss = 0, ss2 = 0;                                         // keyframe patch: 9 taps of 5x5
             int pv[DTAP];
             {
@@ -861,52 +895,64 @@ void dense_residual(uint32_t s) {
                     for (int dx = -2; dx <= 2; dx += 2) { const int v = p[dx]; pv[idx++] = v; ss += v; ss2 += v * v; }
                 }
             }
-            const float ms = static_cast<float>(ss) * inv_taps;
-            const float vs = fmaxf(0.0f, static_cast<float>(ss2) * inv_taps - ms * ms);
-            if (vs < DENSE_REG * 0.25f) continue;                            // no texture
-            const float scale = (inv_taps * inv_taps) / sqrtf(vs + DENSE_REG);
+            const int32_t num_v = 9 * ss2 - ss * ss;
+            if (num_v < 324) continue;                                       // vs < DENSE_REG * 0.25 (= 4.0), no texture
+            const float vs = static_cast<float>(num_v) * (1.0f / 81.0f);
+            const float scale = 1.0f / sqrtf(static_cast<float>(num_v + 1296));
             int zm[DTAP];
             for (int t = 0; t < DTAP; ++t) zm[t] = pv[t] * DTAP - ss;        // zero-mean
-            float cost[DHYP] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-            int cnt[DHYP] = {0, 0, 0, 0, 0, 0};
+            // Stage 1: Evaluate ground (hi=0, offset 0,0) across all pairs first.
+            float cost0 = 0.0f;
+            int cnt0 = 0;
+            const int idx0 = y * W + x;
             for (int k = 0; k < np; ++k) {
-                const uint8_t* wk = D->wk[k];
-                const uint8_t* vk = D->vk[k];
-                for (int hi = 0; hi < DHYP; ++hi) {
-                    if (!use[hi]) continue;
-                    const int yk = y + offy[k][hi], xk = x + offx[k][hi];
-                    if (yk < 2 || yk >= H - 2 || xk < 2 || xk >= W - 2) continue;
-                    const int c0 = yk * W + xk;
-                    if (!vk[c0 - 2 * W - 2] || !vk[c0 - 2 * W + 2] || !vk[c0 + 2 * W - 2] || !vk[c0 + 2 * W + 2]) continue;
-                    int32_t dot = 0, sk = 0, sk2 = 0;
-                    int t = 0;
-                    for (int dy = -2; dy <= 2; dy += 2) {
-                        const uint8_t* pk = wk + c0 + dy * W;
-                        for (int dx = -2; dx <= 2; dx += 2, ++t) { const int v = pk[dx]; dot += zm[t] * v; sk += v; sk2 += v * v; }
-                    }
-                    const float mk = static_cast<float>(sk) * (1.0f / 9.0f);
-                    const float vkv = static_cast<float>(sk2) * (1.0f / 9.0f) - mk * mk;
-                    float zncc = static_cast<float>(dot) * scale * (1.0f / sqrtf((vkv > 0.0f ? vkv : 0.0f) + DENSE_REG));
-                    zncc = zncc > 1.0f ? 1.0f : (zncc < -1.0f ? -1.0f : zncc);
-                    cost[hi] += 1.0f - zncc;
-                    cnt[hi]++;
-                }
+                float ck = 0.0f;
+                if (dense_zncc9(D->wk[k], D->vk[k], idx0, zm, scale, &ck)) { cost0 += ck; cnt0++; }
             }
-            if (cnt[0] < min_pairs) continue;
-            float c0 = cost[0] / static_cast<float>(cnt[0]);
-            if (cnt[5] >= min_pairs) {                                       // below the ground: also "no obstacle"
-                const float cneg = cost[5] / static_cast<float>(cnt[5]);
-                if (cneg < c0) c0 = cneg;
-            }
-            float c_best = 1e9f;
+            if (cnt0 < min_pairs) continue;
+            const float c0_ground = cost0 / static_cast<float>(cnt0);
+            float margin = 0.0f;
             int hi_best = 0;
-            for (int hi = 1; hi <= 4; ++hi) {
-                if (cnt[hi] < min_pairs) continue;
-                const float ch = cost[hi] / static_cast<float>(cnt[hi]);
-                if (ch < c_best) { c_best = ch; hi_best = hi; }
+            // Contrast-invariant ground-match early-out: skip elevated & neg heights when ground matches well.
+            if (c0_ground - DENSE_REG / (vs + DENSE_REG) > DENSE_C0_SKIP) {
+                float cost[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+                int cnt[5] = {0, 0, 0, 0, 0};
+                for (int k = 0; k < np; ++k) {
+                    const uint8_t* wk = D->wk[k];
+                    const uint8_t* vk = D->vk[k];
+                    for (int hi = 1; hi <= 4; ++hi) {
+                        if (!use[hi]) continue;
+                        const int yk = y + offy[k][hi], xk = x + offx[k][hi];
+                        if (yk < 2 || yk >= H - 2 || xk < 2 || xk >= W - 2) continue;
+                        float ck = 0.0f;
+                        if (dense_zncc9(wk, vk, yk * W + xk, zm, scale, &ck)) { cost[hi] += ck; cnt[hi]++; }
+                    }
+                }
+                float c_best = 1e9f;
+                for (int hi = 1; hi <= 4; ++hi) {
+                    if (cnt[hi] < min_pairs) continue;
+                    const float ch = cost[hi] / static_cast<float>(cnt[hi]);
+                    if (ch < c_best) { c_best = ch; hi_best = hi; }
+                }
+                if (hi_best == 0) continue;
+                float c0 = c0_ground;
+                // Exact negative-height skip: only evaluate hi=5 (-0.5m) when an elevated height beat ground.
+                if (use[5] && c_best < c0_ground) {
+                    float c5 = 0.0f;
+                    int n5 = 0;
+                    for (int k = 0; k < np; ++k) {
+                        const int yk = y + offy[k][5], xk = x + offx[k][5];
+                        if (yk < 2 || yk >= H - 2 || xk < 2 || xk >= W - 2) continue;
+                        float ck = 0.0f;
+                        if (dense_zncc9(D->wk[k], D->vk[k], yk * W + xk, zm, scale, &ck)) { c5 += ck; n5++; }
+                    }
+                    if (n5 >= min_pairs) {
+                        const float cneg = c5 / static_cast<float>(n5);
+                        if (cneg < c0) c0 = cneg;
+                    }
+                }
+                margin = c0 - c_best > 0.0f ? c0 - c_best : 0.0f;
             }
-            if (hi_best == 0) continue;
-            const float margin = c0 - c_best > 0.0f ? c0 - c_best : 0.0f;
             const float dz = zs - (margin > DENSE_MARGIN ? DENSE_HYP[hi_best] : 0.0f);
             const float u = (static_cast<float>(x) + 0.5f) * 2.0f - 0.5f - g->u_off - PXR * ps.pitch;
             const float v = (static_cast<float>(y) + 0.5f) * 2.0f - 0.5f - g->v_off + PXR * ps.roll;
