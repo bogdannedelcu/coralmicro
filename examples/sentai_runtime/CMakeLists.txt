@@ -199,6 +199,7 @@ add_executable_m7(sentai_runtime
     sentai_media.cc
     sentai_tpu_runtime.cc
     sentai_cam_tuning.cc
+    sentai_cam_runtime.cc
     ${SENTAI_VCAM_SRC}
     sentai_fault.cc
     sentai_tfl_bridge.cc
