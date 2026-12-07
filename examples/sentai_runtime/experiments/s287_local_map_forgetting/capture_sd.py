@@ -83,6 +83,83 @@ def shark_points(x0, y0, yaw0):
     return t.P
 
 
+def takeoff_checked(px4, alt_m, show, zg=None, max_attempts=3):
+    """Arm and climb to alt_m with radio-loss retries, COM_DISARM_PRFLT recovery, and zero yaw-in-place."""
+    RS = CD.RS
+    st0 = RS.get_state()["telem"]
+    x0, y0, yaw0 = st0["x"], st0["y"], math.radians(st0["yaw_deg"])
+    if zg is None: zg = st0["z"] + st0["alt_rel"]     # ground level taken at rest
+    amsl = st0["alt_amsl"] + alt_m if st0.get("alt_amsl", 0.0) > 1.0 else float("nan")
+    if st0.get("armed") and st0["alt_rel"] >= alt_m - 0.8:
+        show("  [takeoff] already airborne at alt=%.2f m (mode=%s)" % (st0["alt_rel"], st0.get("mode")))
+        return True
+
+    def _arm_loop(tag, tries=6):
+        for k in range(tries):
+            st = RS.get_state()["telem"]
+            if st.get("armed"): return True
+            px4.cmd_long(176, 1, 4, 3)                # AUTO.LOITER
+            time.sleep(0.25)
+            px4.cmd_long(400, 1, 0)                   # ARM
+            t0 = time.time()
+            while time.time() - t0 < 2.0:
+                if RS.get_state()["telem"].get("armed"): return True
+                time.sleep(0.15)
+            show("  [takeoff] %s arm try %d/%d: still disarmed (mode=%s)" % (tag, k + 1, tries, RS.get_state()["telem"].get("mode")))
+        return bool(RS.get_state()["telem"].get("armed"))
+
+    for attempt in range(max_attempts):
+        tag = "attempt %d/%d" % (attempt + 1, max_attempts)
+        if not _arm_loop(tag):
+            show("  [takeoff] %s: failed to arm" % tag)
+            if attempt + 1 < max_attempts: time.sleep(2.0)
+            continue
+
+        # Send MAV_CMD_NAV_TAKEOFF (p4=nan keeps resting heading; no yaw in place) with retry until airborne
+        t_start = time.time(); t_cmd = 0.0; rearms = 0; stalled = 0
+        while time.time() - t_start < 30.0:
+            st = RS.get_state()["telem"]
+            if not st.get("armed"):
+                if st["alt_rel"] > 1.0:
+                    show("  [takeoff] %s: disarmed in air (alt=%.2f m)" % (tag, st["alt_rel"]))
+                    return False
+                rearms += 1
+                if rearms > 3:
+                    show("  [takeoff] %s: repeated pre-flight disarm, aborting attempt" % tag)
+                    break
+                show("  [takeoff] %s: disarmed before lift-off (COM_DISARM_PRFLT?), re-arming (%d/3)" % (tag, rearms))
+                if not _arm_loop(tag + " rearm", tries=3): break
+                t_cmd = 0.0; continue
+            if st["alt_rel"] >= alt_m - 0.8 and abs(st["vz"]) < 0.5:
+                show("  [takeoff] reached alt=%.2f m (mode=%s, yaw=%.0f deg)" % (st["alt_rel"], st.get("mode"), st["yaw_deg"]))
+                return True
+            if st["alt_rel"] > 1.5 and st["alt_rel"] < alt_m - 0.8 and abs(st["vz"]) < 0.25:
+                stalled += 1
+                if stalled >= 10:                     # airborne hover below alt_m (e.g. MIS_TAKEOFF_ALT < alt_m): finish in OFFBOARD at yaw0
+                    show("  [takeoff] airborne at alt=%.2f m (< %.1f m): climbing via OFFBOARD at yaw=%.0f deg" % (st["alt_rel"], alt_m, math.degrees(yaw0)))
+                    return goto_checked(px4, x0, y0, alt_m, yaw0, show, tol=0.5, zg=zg)
+            else:
+                stalled = 0
+            if (time.time() - t_cmd > 3.0) and st["alt_rel"] < 1.0:
+                px4.cmd_long(22, 0, 0, 0, float("nan"), float("nan"), float("nan"), amsl)
+                t_cmd = time.time()
+            time.sleep(0.25)
+
+        st = RS.get_state()["telem"]
+        if st.get("armed") and st["alt_rel"] > 1.5:
+            if st["alt_rel"] >= alt_m - 0.8:
+                show("  [takeoff] reached alt=%.2f m (mode=%s)" % (st["alt_rel"], st.get("mode")))
+                return True
+            show("  [takeoff] %s timeout while airborne (alt=%.2f m): finishing climb at yaw=%.0f deg" % (tag, st["alt_rel"], math.degrees(yaw0)))
+            return goto_checked(px4, x0, y0, alt_m, yaw0, show, tol=0.5, zg=zg)
+        show("  [takeoff] %s timeout on ground (alt=%.2f m armed=%s mode=%s)" % (tag, st["alt_rel"], st.get("armed"), st.get("mode")))
+        if attempt + 1 < max_attempts: time.sleep(2.0)
+
+    st = RS.get_state()["telem"]
+    show("  [takeoff] FAILED after %d attempts (alt=%.2f m armed=%s mode=%s)" % (max_attempts, st["alt_rel"], st.get("armed"), st.get("mode")))
+    return False
+
+
 def goto_checked(px4, x, y, alt, yaw, show, tries=4, tol=0.5, zg=None):
     """Set-point stream to a point with OFFBOARD re-requested until PX4 really is in it; True when reached."""
     RS = CD.RS

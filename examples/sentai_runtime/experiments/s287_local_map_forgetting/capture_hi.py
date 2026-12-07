@@ -54,29 +54,30 @@ def path_points():
     return P
 
 
-def fly_path(px4, pts, stop_evt, log, yaw0=0.0, zg=None):
+def fly_path(px4, pts, stop_evt, log, yaw0=0.0, zg=None, keep_offboard=False):
     RS = CD.RS
     st = RS.get_state()["telem"]
     # Ground level in PX4's local frame.  "z" and "alt_rel" come from different telemetry messages; read while
     # the drone still moves vertically they are not of the same age and their sum is off by metres (flights of
     # 2026-12-06/07 flew the same path with its top anywhere between 7.4 and 12.2 m).  Pass zg, taken at rest.
     if zg is None: zg = st["z"] + st["alt_rel"]
-    x, y, z, yaw = st["x"], st["y"], zg - ALT, yaw0      # yaw0: the heading the drone has now (no turn in place)
-    for _ in range(12): px4.sp_ned(x, y, z, yaw); time.sleep(0.05)
-    ok = False
-    for _ in range(6):                           # the mode command travels over the radio and can be lost
-        px4.cmd_long(176, 1, 6, 0)
-        for _ in range(15): px4.sp_ned(x, y, z, yaw); time.sleep(0.08)
-        if RS.get_state()["telem"].get("mode") == "OFFBOARD": ok = True; break
+    x, y, z, yaw = st["x"], st["y"], zg - (pts[0][2] if pts else ALT), yaw0      # yaw0: the heading the drone has now (no turn in place)
+    ok = (RS.get_state()["telem"].get("mode") == "OFFBOARD")
+    if not ok:
+        for _ in range(12): px4.sp_ned(x, y, z, yaw); time.sleep(0.05)
+        for _ in range(6):                           # the mode command travels over the radio and can be lost
+            px4.cmd_long(176, 1, 6, 0)
+            for _ in range(15): px4.sp_ned(x, y, z, yaw); time.sleep(0.08)
+            if RS.get_state()["telem"].get("mode") == "OFFBOARD": ok = True; break
     print("  [path] OFFBOARD", "engaged" if ok else "NOT engaged -> path skipped", flush=True)
-    if not ok: return
+    if not ok: return False
     nsnap = 0
     for (tx, ty, talt, tyaw, do_snap, name) in pts:
         tz = zg - talt; dyaw = (tyaw - yaw + math.pi) % (2 * math.pi) - math.pi
         n = max(1, int(max(math.hypot(tx - x, ty - y) / SPEED, abs(tz - z) / 0.25, abs(dyaw) / math.radians(8.0)) / 0.08))
         log.append((time.time(), "leg_start", name, tx, ty, talt, tyaw))
         for i in range(1, n + 1):
-            if stop_evt.is_set(): return
+            if stop_evt.is_set(): return False
             px4.sp_ned(x + (tx - x) * i / n, y + (ty - y) * i / n, z + (tz - z) * i / n, yaw + dyaw * i / n); time.sleep(0.08)
         x, y, z, yaw = tx, ty, tz, tyaw
         log.append((time.time(), "leg_end", name, tx, ty, talt, tyaw))
@@ -84,7 +85,9 @@ def fly_path(px4, pts, stop_evt, log, yaw0=0.0, zg=None):
             for _ in range(15): px4.sp_ned(x, y, z, yaw); time.sleep(0.08)
             t = threading.Thread(target=CD.snap, args=(nsnap,)); t.start(); log.append((time.time(), "snap", name, nsnap)); nsnap += 1
             while t.is_alive(): px4.sp_ned(x, y, z, yaw); time.sleep(0.08)
-    px4.cmd_long(176, 1, 4, 3)                   # AUTO.LOITER
+    if not keep_offboard:
+        px4.cmd_long(176, 1, 4, 3)                   # AUTO.LOITER
+    return True
 
 
 def telem_logger(path, stop_evt):
