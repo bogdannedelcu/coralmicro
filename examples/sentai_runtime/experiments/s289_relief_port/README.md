@@ -385,3 +385,4 @@ excursion (> VBLANK/2 - 40 us) asks for the trim at once, a phase stuck between 
 is trimmed, mode switches are written in one critical section, flip delay VBLANK/2 - 4 us (pin moves ~4 us
 after the compare). Ground: six steps of 5-6 lines (phase to +226..+230 / -214..-273 us): 0 wrong labels in
 ~15 000 frames, phase back to 0-11 us within 10 s each time; the boot phase (62-75 us) is now trimmed to < 10 us.
+- 2026-12-07: MIS_TAKEOFF_ALT 15.0 -> 5.0 (operator approved; drones climbed to 14.2 m at every take-off). Restore: px4_param_radio.py set MIS_TAKEOFF_ALT 15
