@@ -107,6 +107,8 @@ int sentai_relief_set_dense(void* arena, size_t bytes);
 int sentai_relief_residual(int gi, int gj, float* mean, int* n);
 
 int sentai_relief_get_stats(sentai_relief_stats_t* out);
+// Read stats for camera `cam` (0 = nadir, 1 = forward) without mutating the selected context.
+int sentai_relief_get_stats_cam(int cam, sentai_relief_stats_t* out);
 
 // Optional microsecond clock (wrapping uint32) for the per-stage times in the stats.  Null = no timing.
 void sentai_relief_set_clock(uint32_t (*now_us_fn)(void));

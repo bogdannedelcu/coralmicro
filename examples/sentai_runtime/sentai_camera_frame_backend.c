@@ -69,6 +69,7 @@ static volatile uint32_t s_rgb_full_pub_frame_seq[2];
 #else
 static uint8_t s_rgb_full_pub[SENTAI_CAMERA_FRAME_W * SENTAI_CAMERA_FRAME_H * 3]
     SENTAI_CAMERA_FRAME_BSS;
+static volatile uint32_t s_rgb_full_seqlock;
 #endif
 static volatile uint32_t s_rgb_full_seq;
 static uint32_t s_last_grab_seq;
@@ -129,7 +130,11 @@ static int choose_rgb_write_slot(void) {
 
 static SemaphoreHandle_t frame_sem(void) {
     if (!s_frame_sem) {
-        s_frame_sem = xSemaphoreCreateBinaryStatic(&s_frame_sem_buf);
+        taskENTER_CRITICAL();
+        if (!s_frame_sem) {
+            s_frame_sem = xSemaphoreCreateBinaryStatic(&s_frame_sem_buf);
+        }
+        taskEXIT_CRITICAL();
     }
     return s_frame_sem;
 }
@@ -243,8 +248,12 @@ extern int sentai_camera_backend_publish_rgb888(uint32_t seq,
     __atomic_thread_fence(__ATOMIC_RELEASE);
     __atomic_store_n(&s_rgb_full_pub_seq, pub_seq, __ATOMIC_RELEASE);
 #else
+    __atomic_fetch_add(&s_rgb_full_seqlock, 1u, __ATOMIC_RELEASE); /* -> odd */
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     memcpy(s_rgb_full_pub, rgb, need);
-    __sync_synchronize();
+    __atomic_store_n(&s_rgb_full_seq, next_frame_seq, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_fetch_add(&s_rgb_full_seqlock, 1u, __ATOMIC_RELEASE); /* -> even */
 #endif
     s_rgb_full_seq = next_frame_seq;
     s_last_capture_id = s_current_id;
@@ -409,7 +418,7 @@ extern size_t sim_camera_latest_rgb(uint8_t* dst, size_t max_bytes,
         if (s1 == 0u) break;
         const uint32_t rd = s1 & 1u;
         memcpy(dst, s_rgb_full_pub[rd], need);
-        const uint32_t fseq = s_rgb_full_pub_frame_seq[rd];
+        const uint32_t fseq = __atomic_load_n(&s_rgb_full_pub_frame_seq[rd], __ATOMIC_ACQUIRE);
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         const uint32_t w2 = __atomic_load_n(&s_rgb_full_pub_wr_seq, __ATOMIC_ACQUIRE);
         if ((w2 - s1) < 2u) {
@@ -420,15 +429,20 @@ extern size_t sim_camera_latest_rgb(uint8_t* dst, size_t max_bytes,
     if (out_seq) *out_seq = 0;
     return 0;
 #else
-    uint32_t s0 = s_rgb_full_seq;
-    memcpy(dst, s_rgb_full_pub, need);
-    uint32_t s1 = s_rgb_full_seq;
-    if (s1 != s0) {
+    for (int tries = 0; tries < 4; ++tries) {
+        const uint32_t g0 = __atomic_load_n(&s_rgb_full_seqlock, __ATOMIC_ACQUIRE);
+        if (g0 & 1u) continue;
         memcpy(dst, s_rgb_full_pub, need);
-        s0 = s_rgb_full_seq;
+        const uint32_t fseq = __atomic_load_n(&s_rgb_full_seq, __ATOMIC_ACQUIRE);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        const uint32_t g1 = __atomic_load_n(&s_rgb_full_seqlock, __ATOMIC_ACQUIRE);
+        if (g0 == g1) {
+            if (out_seq) *out_seq = fseq;
+            return need;
+        }
     }
-    if (out_seq) *out_seq = s0;
-    return need;
+    if (out_seq) *out_seq = 0;
+    return 0;
 #endif
 }
 

@@ -267,16 +267,18 @@ static void link_reader_task(void* arg) {
     fprintf(stderr, "sentai.link: reader task started (s_sock=open=%d)\r\n",
             sentai_uart_serial_is_open());
     while (!s_reader_stop.load()) {
-        int n = sentai_uart_serial_read(rxbuf, sizeof rxbuf, 100);   /* 100ms timeout */
+        int n = sentai_uart_serial_read(rxbuf, sizeof rxbuf, 0);     /* non-blocking */
         if (n <= 0) {
-            /* No data → loop back (timeout already bounded inside the read). */
+            /* Yield via FreeRTOS delay so POSIX SIGALRM/EINTR never starves REPL. */
+            vTaskDelay(pdMS_TO_TICKS(5));
             continue;
         }
         s_stats.rx_total.fetch_add((uint32_t)n);
         /* Feed bytes through MAVLink parser, channel 0. */
         mavlink_message_t msg;
-        mavlink_status_t  st;
+        mavlink_status_t  st = {};
         for (int i = 0; i < n; ++i) {
+            st.parse_error = 0;
             if (mavlink_parse_char(MAVLINK_COMM_0, rxbuf[i], &msg, &st)) {
                 const uint32_t now_ms =
                     (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);

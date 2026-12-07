@@ -535,7 +535,7 @@ struct PipeEv { uint32_t t_us; uint16_t kind; uint16_t slot; uint32_t seq; };
 static PipeEv s_pipe_ev[128];
 static volatile uint32_t s_pipe_ev_n = 0;
 static inline void pipe_trace(uint16_t kind, uint16_t slot, uint32_t seq, uint32_t t_us = 0) {
-    uint32_t n = s_pipe_ev_n++;
+    uint32_t n = __atomic_fetch_add(&s_pipe_ev_n, 1u, __ATOMIC_RELAXED);
     PipeEv& e = s_pipe_ev[n & 127u];
     e.t_us = t_us ? t_us : vPortGetRunTimeCounterValue(); e.kind = kind; e.slot = slot; e.seq = seq;
 }
@@ -1167,10 +1167,8 @@ static void prep_task_fn(void* /*param*/) {
                 if (elapsed_us < min_period_us) {
                     uint32_t delay_ms = (min_period_us - elapsed_us) / 1000u;
                     if (delay_ms > 0) {
-                    const uint32_t t_th0 = vPortGetRunTimeCounterValue();
-                    vTaskDelay(pdMS_TO_TICKS(delay_ms));
-                    s_us_phase[5] += vPortGetRunTimeCounterValue() - t_th0;
-                }
+                        vTaskDelay(pdMS_TO_TICKS(delay_ms));
+                    }
                 }
             }
             if (s_pipeline_loop_delay_ms > 0) {
@@ -1957,12 +1955,8 @@ static void infer_task_fn(void* /*param*/) {
         SemaphoreHandle_t sem_free = direct ? s_sem_bufs_free   : s_sem_staging_free;
         if (!sem_prep || !sem_free) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
 
-        // Wait for PrepTask to deliver a new frame
-#if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
-        const TickType_t prep_wait_ticks = portMAX_DELAY;
-#else
+        // Wait for PrepTask to deliver a new frame (bounded so stop always wakes <= 100 ms)
         const TickType_t prep_wait_ticks = pdMS_TO_TICKS(100);
-#endif
         TickType_t t_iwait_start = xTaskGetTickCount();
         const uint32_t t_iwait_us = vPortGetRunTimeCounterValue();
         pipe_trace(10, (uint16_t)(s_infer_count_dt & 1u), s_infer_count_dt);
@@ -2004,7 +1998,10 @@ static void infer_task_fn(void* /*param*/) {
         int w = 0, h = 0, ch = 0, type = 0, zp = 0;
         uint8_t* tensor_buf = nullptr;
         if (sentai_get_tensor_info(&w, &h, &ch, &tensor_buf, &type, &zp) != 0) {
-            if (direct) s_dt_pointer_swap_fail++;
+            if (direct) {
+                s_dt_pointer_swap_fail++;
+                s_infer_count_dt++;
+            }
             xSemaphoreGive(sem_free);
             continue;
         }
@@ -2690,11 +2687,6 @@ extern "C" int sentai_detection_stop(void) {
     if (s_sem_bufs_free)    xSemaphoreGive(s_sem_bufs_free);
     if (s_sem_prep_done_c)  xSemaphoreGive(s_sem_prep_done_c);
     if (s_det_event_sem)    xSemaphoreGive(s_det_event_sem);
-
-#if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
-    SERR_LOG(SERR_DET_STOPPED, s_frames_processed);
-    return 0;
-#endif
 
     // PIP-C1: Bounded join via static binary exit barriers (Prep, Infer, Post).
     // PostTask drains its <= 2 queued jobs before exiting.  If ANY task fails

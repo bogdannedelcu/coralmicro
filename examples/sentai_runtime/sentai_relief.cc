@@ -1387,6 +1387,14 @@ RELIEF_COLD int sentai_relief_get_stats(sentai_relief_stats_t* out) {
     return SENTAI_RELIEF_OK;
 }
 
+RELIEF_COLD int sentai_relief_get_stats_cam(int cam, sentai_relief_stats_t* out) {
+    if (cam < 0 || cam > 1 || out == nullptr) return SENTAI_RELIEF_E_ARG;
+    const Ctx* c = g_ctx[cam];
+    if (c == nullptr || c->magic != MAGIC) return SENTAI_RELIEF_E_ARG;
+    *out = c->st;
+    return SENTAI_RELIEF_OK;
+}
+
 void sentai_relief_downsample2(const uint8_t* src320, uint8_t* dst160) {
     if (src320 == nullptr || dst160 == nullptr) return;
     for (int y = 0; y < H; ++y) {

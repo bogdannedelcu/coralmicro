@@ -57,13 +57,19 @@ static volatile int      g_link_task_active = 0;
 static volatile uint32_t g_link_baudrate = 0;
 static volatile int      g_link_debug = 0;  // 0=off, 1=summary, 2=hex
 static TaskHandle_t      g_link_rx_task = nullptr;
+static constexpr uint32_t kLinkRxStackWords = 6144u / sizeof(StackType_t);
+static StaticTask_t      s_link_rx_tcb;
+static StackType_t       s_link_rx_stack[kLinkRxStackWords]
+    __attribute__((section(".sdram_bss"), aligned(8)));
 // Persistent static RTOS primitives (COM-C2: never deleted, zero UAF)
 static StaticQueue_t     s_link_rx_queue_buf;
 static uint8_t           s_link_rx_queue_storage[LINK_RX_QUEUE_DEPTH * sizeof(link_rx_msg_t)]
-    __attribute__((section(".sdram_bss,\"aw\",%nobits @"), aligned(4)));
+    __attribute__((section(".sdram_bss"), aligned(4)));
 static QueueHandle_t     g_link_rx_queue = nullptr;
 static StaticSemaphore_t s_link_tx_mutex_buf;
 static SemaphoreHandle_t g_link_tx_mutex = nullptr;
+static StaticSemaphore_t s_link_vision_mutex_buf;
+static SemaphoreHandle_t g_link_vision_mutex = nullptr;
 static StaticSemaphore_t s_link_exit_sem_buf;
 static SemaphoreHandle_t g_link_exit_sem = nullptr;
 static uint8_t           g_link_sysid = 1;
@@ -79,6 +85,9 @@ static void link_ensure_primitives(void) {
     }
     if (!g_link_tx_mutex) {
         g_link_tx_mutex = xSemaphoreCreateMutexStatic(&s_link_tx_mutex_buf);
+    }
+    if (!g_link_vision_mutex) {
+        g_link_vision_mutex = xSemaphoreCreateMutexStatic(&s_link_vision_mutex_buf);
     }
     if (!g_link_exit_sem) {
         g_link_exit_sem = xSemaphoreCreateBinaryStatic(&s_link_exit_sem_buf);
@@ -146,7 +155,9 @@ static void link_rate_note(int idx, uint32_t now_ms) {
 static bool link_rates_ok(uint32_t now_ms) {
     for (int i = 0; i < 3; ++i) {
         if (s_rate_hz_x10[i] < kRateMinHz[i] * 10u) return false;
-        if ((now_ms - s_rate_last_ms[i]) > kRateMaxAgeMs[i]) return false;
+        const int32_t diff = (int32_t)(now_ms - s_rate_last_ms[i]);
+        const uint32_t age = (diff < 0) ? 0u : (uint32_t)diff;
+        if (age > kRateMaxAgeMs[i]) return false;
     }
     return true;
 }
@@ -197,6 +208,7 @@ static mavlink_message_t s_tx_msg;
 static uint8_t           s_tx_wire[MAVLINK_MAX_PACKET_LEN];
 
 static bool link_tx_lock(void) {
+    if (!g_link_tx_mutex) return false;
     for (int retry = 0; retry < kLinkTxRetries; retry++) {
         if (xSemaphoreTake(g_link_tx_mutex, kLinkTxMutexTimeout) == pdTRUE) {
             return true;
@@ -210,6 +222,10 @@ static bool link_tx_lock(void) {
 
 // Must be called with g_link_tx_mutex HELD; releases g_link_tx_mutex before returning!
 static int link_send_locked(mavlink_message_t* msg) {
+    if (!g_link_running) {
+        xSemaphoreGive(g_link_tx_mutex);
+        return -1;
+    }
     uint16_t len = mavlink_msg_to_send_buffer(s_tx_wire, msg);
     if (len == 0) {
         xSemaphoreGive(g_link_tx_mutex);
@@ -460,9 +476,9 @@ extern "C" int sentai_link_init(uint32_t baudrate, uint8_t sysid, uint8_t compid
         return -1;
     }
 
-    // Persistent static queue, mutex, and exit semaphore (COM-C2).
+    // Persistent static queue, mutexes, and exit semaphore (COM-C2).
     link_ensure_primitives();
-    if (!g_link_rx_queue || !g_link_tx_mutex || !g_link_exit_sem) {
+    if (!g_link_rx_queue || !g_link_tx_mutex || !g_link_vision_mutex || !g_link_exit_sem) {
         printf("[link] queue/mutex create failed\r\n");
         sentai_uart_restore_baudrate();
         sentai_uart_serial_close();
@@ -477,10 +493,11 @@ extern "C" int sentai_link_init(uint32_t baudrate, uint8_t sysid, uint8_t compid
     g_link_task_active = 1;
     g_link_vision_msg_id = (uint16_t)(xTaskGetTickCount() & 0xFFFF);
 
-    // Create RX task (priority just above idle, 6 KB stack for MAVLink parser)
-    BaseType_t rc = xTaskCreate(link_rx_task, "link_rx", 6144 / sizeof(StackType_t),
-                                nullptr, tskIDLE_PRIORITY + 2, &g_link_rx_task);
-    if (rc != pdPASS) {
+    // Create static RX task (priority just above idle, 6 KB stack in .sdram_bss)
+    g_link_rx_task = xTaskCreateStatic(link_rx_task, "link_rx", kLinkRxStackWords,
+                                       nullptr, tskIDLE_PRIORITY + 2,
+                                       s_link_rx_stack, &s_link_rx_tcb);
+    if (!g_link_rx_task) {
         printf("[link] task create failed\r\n");
         g_link_running = 0;
         g_link_task_active = 0;
@@ -515,8 +532,14 @@ extern "C" int sentai_link_stop(void) {
             return -1;
         }
     }
-    vTaskDelay(pdMS_TO_TICKS(2));
+    vTaskDelay(pdMS_TO_TICKS(10));
     g_link_rx_task = nullptr;
+
+    // Drain any in-flight UART TX under g_link_tx_mutex before closing/releasing UART.
+    bool tx_locked = false;
+    if (g_link_tx_mutex) {
+        tx_locked = (xSemaphoreTake(g_link_tx_mutex, pdMS_TO_TICKS(500)) == pdTRUE);
+    }
 
     // Reset queue without deleting (persistent primitives avoid UAF).
     if (g_link_rx_queue) xQueueReset(g_link_rx_queue);
@@ -524,6 +547,10 @@ extern "C" int sentai_link_stop(void) {
     sentai_uart_restore_baudrate();
     sentai_uart_serial_close();
     sentai_uart_release(kUartOwnerLink);
+
+    if (tx_locked) {
+        xSemaphoreGive(g_link_tx_mutex);
+    }
 
     printf("[link] stopped\r\n");
     return 0;
@@ -599,30 +626,36 @@ extern "C" int sentai_link_send_statustext(uint8_t severity, const char* text) {
 }
 
 // ===================== TX: Chunked STATUSTEXT with base64 payload =====================
-// Sends base64 data split into 50-char STATUSTEXT chunks with id + chunk_seq.
-static int link_send_base64_chunks(const uint8_t* data, int data_len, uint8_t severity) {
-    // Base64 encode
-    int b64_max = ((data_len + 2) / 3) * 4 + 1;
-    char* b64 = (char*)pvPortMalloc(b64_max);
-    if (!b64) return -3;
+// Static base64 buffer in .sdram_bss (guarded by g_link_vision_mutex; zero steady-state heap).
+static constexpr int kTxB64Max = ((visionmesh_VisionMessage_size + 2) / 3) * 4 + 1;
+static char s_tx_b64[kTxB64Max] __attribute__((section(".sdram_bss"), aligned(4)));
 
-    int b64_len = base64_encode(data, data_len, b64, b64_max);
+// Sends base64 data split into 50-char STATUSTEXT chunks with id + chunk_seq.
+// Must be called with g_link_vision_mutex HELD.
+static int link_send_base64_chunks_locked(const uint8_t* data, int data_len, uint8_t severity) {
+    if (!data || data_len <= 0 || data_len > (int)visionmesh_VisionMessage_size) {
+        return -2;
+    }
+
+    int b64_len = base64_encode(data, data_len, s_tx_b64, kTxB64Max);
 
     uint16_t msg_id = g_link_vision_msg_id++;
     int chunk_seq = 0;
     int offset = 0;
 
     while (offset < b64_len) {
+        if (!g_link_running) return -1;
+        if (chunk_seq > 255) return -2;
+
         int remain = b64_len - offset;
         int chunk_len = (remain > 50) ? 50 : remain;
 
         // Build a 50-char text buffer (null-padded)
         char text[50];
         memset(text, 0, sizeof(text));
-        memcpy(text, b64 + offset, chunk_len);
+        memcpy(text, s_tx_b64 + offset, chunk_len);
 
         if (!link_tx_lock()) {
-            vPortFree(b64);
             return -3;
         }
         mavlink_msg_statustext_pack(
@@ -635,7 +668,6 @@ static int link_send_base64_chunks(const uint8_t* data, int data_len, uint8_t se
 
         int rc = link_send_locked(&s_tx_msg);
         if (rc != 0) {
-            vPortFree(b64);
             return rc;
         }
 
@@ -648,22 +680,22 @@ static int link_send_base64_chunks(const uint8_t* data, int data_len, uint8_t se
         }
     }
 
-    vPortFree(b64);
     return 0;
 }
 
-// Per-transport pose/config tracking state (shared logic in sentai_vision_common.h)
+// Per-transport pose/config tracking state (guarded by g_link_vision_mutex)
 static VisionTxState g_link_tx_state = VISION_TX_STATE_INIT;
 
 // Encode VisionMessage and send as base64 STATUSTEXT chunks.
-static int link_encode_and_send(const visionmesh_VisionMessage* vision, uint8_t severity) {
+// Must be called with g_link_vision_mutex HELD.
+static int link_encode_and_send_locked(const visionmesh_VisionMessage* vision, uint8_t severity) {
     uint8_t pb_buf[visionmesh_VisionMessage_size];
     pb_ostream_t stream = pb_ostream_from_buffer(pb_buf, sizeof(pb_buf));
     if (!pb_encode(&stream, visionmesh_VisionMessage_fields, vision)) {
         printf("[link] pb_encode VisionMessage failed: %s\r\n", PB_GET_ERROR(&stream));
         return -2;
     }
-    return link_send_base64_chunks(pb_buf, (int)stream.bytes_written, severity);
+    return link_send_base64_chunks_locked(pb_buf, (int)stream.bytes_written, severity);
 }
 
 // ===================== TX: VisionMessage (NewDetection) as base64 chunks =====================
@@ -676,6 +708,10 @@ extern "C" int sentai_link_send_vision(
     uint8_t severity)
 {
     if (!g_link_running) return -1;
+    if (!g_link_vision_mutex ||
+        xSemaphoreTake(g_link_vision_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+        return -3;
+    }
 
     visionmesh_VisionMessage vision = visionmesh_VisionMessage_init_zero;
     vision_fill_header(&vision, sensor_id, track_id, alarm_type, timestamp_utc, seq);
@@ -683,7 +719,9 @@ extern "C" int sentai_link_send_vision(
     vision_fill_new_detection(&vision, x, y, w, h, conf, class_id,
                               gx_cm, gy_cm, width_cm);
 
-    return link_encode_and_send(&vision, severity);
+    int rc = link_encode_and_send_locked(&vision, severity);
+    xSemaphoreGive(g_link_vision_mutex);
+    return rc;
 }
 
 // ===================== TX: VisionMessage (UpdateDetection) as base64 chunks =====================
@@ -696,13 +734,19 @@ extern "C" int sentai_link_send_vision_update(
     uint8_t severity)
 {
     if (!g_link_running) return -1;
+    if (!g_link_vision_mutex ||
+        xSemaphoreTake(g_link_vision_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+        return -3;
+    }
 
     visionmesh_VisionMessage vision = visionmesh_VisionMessage_init_zero;
     vision_fill_header(&vision, sensor_id, track_id, alarm_type, timestamp_utc, seq);
     vision_attach_metadata(&vision, &g_link_tx_state);
     vision_fill_update(&vision, x, y, w, h, conf, age, gx_cm, gy_cm);
 
-    return link_encode_and_send(&vision, severity);
+    int rc = link_encode_and_send_locked(&vision, severity);
+    xSemaphoreGive(g_link_vision_mutex);
+    return rc;
 }
 
 // ===================== TX: VisionMessage (DeleteDetection) as base64 chunks =====================
@@ -714,13 +758,19 @@ extern "C" int sentai_link_send_vision_delete(
     uint8_t severity)
 {
     if (!g_link_running) return -1;
+    if (!g_link_vision_mutex ||
+        xSemaphoreTake(g_link_vision_mutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+        return -3;
+    }
 
     visionmesh_VisionMessage vision = visionmesh_VisionMessage_init_zero;
     vision_fill_header(&vision, sensor_id, track_id, alarm_type, timestamp_utc, seq);
     vision_attach_metadata(&vision, &g_link_tx_state);
     vision_fill_delete(&vision, reason, age, total_hits, last_gx_cm, last_gy_cm);
 
-    return link_encode_and_send(&vision, severity);
+    int rc = link_encode_and_send_locked(&vision, severity);
+    xSemaphoreGive(g_link_vision_mutex);
+    return rc;
 }
 
 // ===================== TX: COMMAND_LONG =====================
@@ -806,7 +856,8 @@ static void obstacle_add_point(uint16_t* bins,
     }
 
     // Paint every bin within [rel_center - half_span, rel_center + half_span].
-    const int n_bins = (int)ceilf((2.0f * half_span_deg) / increment_deg) + 1;
+    int n_bins = (int)ceilf((2.0f * half_span_deg) / increment_deg) + 1;
+    if (n_bins > kObstacleBins) n_bins = kObstacleBins;
     for (int k = 0; k < n_bins; ++k) {
         const float deg = wrap_deg_360((rel_center_deg - half_span_deg) + k * increment_deg);
         int bin = (int)floorf(deg / increment_deg);
@@ -972,23 +1023,23 @@ extern "C" void sentai_link_set_debug(int level) {
 // Used by modsentai.c (C code) which cannot include mavlink.h directly.
 
 extern "C" uint32_t sentai_link_rx_msgid(const link_rx_msg_t* m) {
-    return m->msg.msgid;
+    return m ? m->msg.msgid : 0u;
 }
 
 extern "C" uint8_t sentai_link_rx_sysid(const link_rx_msg_t* m) {
-    return m->msg.sysid;
+    return m ? m->msg.sysid : 0u;
 }
 
 extern "C" uint8_t sentai_link_rx_compid(const link_rx_msg_t* m) {
-    return m->msg.compid;
+    return m ? m->msg.compid : 0u;
 }
 
 extern "C" uint8_t sentai_link_rx_seq(const link_rx_msg_t* m) {
-    return m->msg.seq;
+    return m ? m->msg.seq : 0u;
 }
 
 extern "C" uint8_t sentai_link_rx_len(const link_rx_msg_t* m) {
-    return m->msg.len;
+    return m ? m->msg.len : 0u;
 }
 
 // ===================== Decode: LOCAL_POSITION_NED (msgid 32) =====================
@@ -999,15 +1050,16 @@ extern "C" void sentai_link_rx_local_pos(
     float* x, float* y, float* z,
     float* vx, float* vy, float* vz)
 {
+    if (!m) return;
     mavlink_local_position_ned_t pos;
     mavlink_msg_local_position_ned_decode(&m->msg, &pos);
-    *time_boot_ms = pos.time_boot_ms;
-    *x  = pos.x;
-    *y  = pos.y;
-    *z  = pos.z;
-    *vx = pos.vx;
-    *vy = pos.vy;
-    *vz = pos.vz;
+    if (time_boot_ms) *time_boot_ms = pos.time_boot_ms;
+    if (x)  *x  = pos.x;
+    if (y)  *y  = pos.y;
+    if (z)  *z  = pos.z;
+    if (vx) *vx = pos.vx;
+    if (vy) *vy = pos.vy;
+    if (vz) *vz = pos.vz;
 }
 
 // ===================== Decode: GLOBAL_POSITION_INT (msgid 33) =====================
@@ -1020,17 +1072,18 @@ extern "C" void sentai_link_rx_global_pos(
     int32_t* lat, int32_t* lon, int32_t* alt, int32_t* relative_alt,
     int16_t* vx, int16_t* vy, int16_t* vz, uint16_t* hdg)
 {
+    if (!m) return;
     mavlink_global_position_int_t gpos;
     mavlink_msg_global_position_int_decode(&m->msg, &gpos);
-    *time_boot_ms  = gpos.time_boot_ms;
-    *lat           = gpos.lat;
-    *lon           = gpos.lon;
-    *alt           = gpos.alt;
-    *relative_alt  = gpos.relative_alt;
-    *vx            = gpos.vx;
-    *vy            = gpos.vy;
-    *vz            = gpos.vz;
-    *hdg           = gpos.hdg;
+    if (time_boot_ms)  *time_boot_ms  = gpos.time_boot_ms;
+    if (lat)           *lat           = gpos.lat;
+    if (lon)           *lon           = gpos.lon;
+    if (alt)           *alt           = gpos.alt;
+    if (relative_alt)  *relative_alt  = gpos.relative_alt;
+    if (vx)            *vx            = gpos.vx;
+    if (vy)            *vy            = gpos.vy;
+    if (vz)            *vz            = gpos.vz;
+    if (hdg)           *hdg           = gpos.hdg;
 }
 
 // ===================== Decode: STATUSTEXT (msgid 253) =====================
@@ -1041,6 +1094,7 @@ extern "C" void sentai_link_rx_statustext(
     uint16_t* id,
     uint8_t* chunk_seq)
 {
+    if (!m) return;
     mavlink_statustext_t st;
     mavlink_msg_statustext_decode(&m->msg, &st);
     if (severity)  *severity  = st.severity;
@@ -1060,6 +1114,7 @@ extern "C" void sentai_link_rx_command_long(
     float* p1, float* p2, float* p3, float* p4,
     float* p5, float* p6, float* p7)
 {
+    if (!m) return;
     mavlink_command_long_t cmd;
     mavlink_msg_command_long_decode(&m->msg, &cmd);
     if (target_sys)   *target_sys   = cmd.target_system;
@@ -1082,6 +1137,7 @@ extern "C" void sentai_link_rx_attitude(
     float* roll, float* pitch, float* yaw,
     float* rollspeed, float* pitchspeed, float* yawspeed)
 {
+    if (!m) return;
     mavlink_attitude_t att;
     mavlink_msg_attitude_decode(&m->msg, &att);
     if (time_boot_ms) *time_boot_ms = att.time_boot_ms;
@@ -1108,7 +1164,8 @@ extern "C" int sentai_link_get_rates(uint32_t* out7) {
     if (out7) {
         for (int i = 0; i < 3; ++i) {
             out7[i] = s_rate_hz_x10[i];
-            out7[3 + i] = now_ms - s_rate_last_ms[i];
+            const int32_t diff = (int32_t)(now_ms - s_rate_last_ms[i]);
+            out7[3 + i] = (diff < 0) ? 0u : (uint32_t)diff;
         }
         out7[6] = s_rate_requests + (s_unw_cmds << 16);       // low 16 bits: rate requests, high: "off" commands
     }

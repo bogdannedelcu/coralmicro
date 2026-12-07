@@ -234,6 +234,8 @@ extern "C" int sentai_flow_get_use_prep_slot(void) {
 // visual odometry).  Applied in sentai_flow_enable; tune from script via
 // sentai.flow.slot_div(n) BEFORE flow.start().
 volatile int g_sentai_flow_slot_div = 2;
+static bool s_prep_slot_held = false;
+static volatile bool s_pub_in_pxp = false;
 extern "C" void sentai_flow_set_slot_div(int n) {
     if (n < 1) n = 1;
     if (n > 255) n = 255;
@@ -933,8 +935,17 @@ static void publisher_task_fn(void* /*arg*/) {
             uint32_t ticket = 0;
             if (sentai_prep_slot_begin_read(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
                                             &gray, &gray_w, &gray_h,
-                                            &ticket) != 0 ||
-                    !gray || gray_w != FLOW_GRAY_W || gray_h != FLOW_GRAY_H) {
+                                            &ticket) != 0) {
+                s_pub_grab_fail_total++;
+                uint32_t streak = ++s_pub_grab_fail_streak;
+                if (streak == kPubGrabFailEscalate) {
+                    SERR_LOG(SERR_FLOW_PUB_GRAB, streak);
+                }
+                continue;
+            }
+            if (!gray || gray_w != FLOW_GRAY_W || gray_h != FLOW_GRAY_H) {
+                (void)sentai_prep_slot_end_read(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
+                                                ticket);
                 s_pub_grab_fail_total++;
                 uint32_t streak = ++s_pub_grab_fail_streak;
                 if (streak == kPubGrabFailEscalate) {
@@ -983,8 +994,10 @@ static void publisher_task_fn(void* /*arg*/) {
 
             // Runtime source geometry (W24-T20): at SXGA the VGA constants
             // scaled a wrong-pitch window -> dx/dy noise with normal confidence.
+            __atomic_store_n(&s_pub_in_pxp, true, __ATOMIC_RELEASE);
             sentai_flow_publish_frame(raw, flow_cam_src_w(), flow_cam_src_h(),
                                       (cam_id >= 0) ? cam_id : s_cam_id);
+            __atomic_store_n(&s_pub_in_pxp, false, __ATOMIC_RELEASE);
             s_pub_frames++;
             s_t_loop_cyc = dwt_now() - loop_t0;
             sentai_cam_return_raw(idx);
@@ -1038,8 +1051,12 @@ extern "C" void sentai_flow_poll_once(void) {
     uint32_t ticket = 0;
     if (sentai_prep_slot_begin_read(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
                                     &gray, &gray_w, &gray_h,
-                                    &ticket) != 0 ||
-            !gray || gray_w != FLOW_GRAY_W || gray_h != FLOW_GRAY_H) {
+                                    &ticket) != 0) {
+        return;
+    }
+    if (!gray || gray_w != FLOW_GRAY_W || gray_h != FLOW_GRAY_H) {
+        (void)sentai_prep_slot_end_read(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
+                                        ticket);
         return;
     }
     if (ticket != s_sim_last_prep_seq) {
@@ -1213,6 +1230,7 @@ static void diamond_search_(const uint8_t* curr, const uint8_t* prev,
 }
 
 extern "C" uint32_t sentai_flow_test_sad(int shift_px) {
+    if (sentai_detection_is_running()) return 0;
     if (shift_px < FLOW_BENCH_SHIFT_MIN) shift_px = FLOW_BENCH_SHIFT_MIN;
     if (shift_px > FLOW_BENCH_SHIFT_MAX) shift_px = FLOW_BENCH_SHIFT_MAX;
     const int W = FLOW_BENCH_GRAY_W, H = FLOW_BENCH_GRAY_H;
@@ -1297,18 +1315,22 @@ extern "C" int sentai_flow_enable(void) {
     sh->m4_heartbeat     = 0xFFFFFFFFu;   // sentinel: M4 NOT used
 #if defined(SENTAI_FLOW_HAVE_PREP_SLOT)
     if (g_sentai_flow_use_prep_slot) {
-        // Shared path: refcount PrepTask's FLOW_GRAY_80x60 slot so the
-        // detection PrepTask produces it.  Balanced by _disable in flow_stop.
-        (void)sentai_prep_slot_enable(SENTAI_PREP_SLOT_FLOW_GRAY_80x60);
+        // Shared path: refcount PrepTask's FLOW_GRAY_80x60 slot once (idempotent).
+        if (!s_prep_slot_held) {
+            (void)sentai_prep_slot_enable(SENTAI_PREP_SLOT_FLOW_GRAY_80x60);
+            s_prep_slot_held = true;
+        }
         // Throttle flow-slot production to cut M7/SEMC load under concurrent
         // detection (the extra consumer aggravates the pipeline's sustained-
         // load instability).  Runtime-tunable via sentai.flow.slot_div().
         (void)sentai_prep_slot_set_div(SENTAI_PREP_SLOT_FLOW_GRAY_80x60,
                                        g_sentai_flow_slot_div);
-        s_pub_frames = 0;
-        s_sim_last_prep_seq = 0;
-        sentai_flow_phase_corr_reset();
-        s_have_prev = 0;
+        if (!s_pub_running) {
+            s_pub_frames = 0;
+            s_sim_last_prep_seq = 0;
+            sentai_flow_phase_corr_reset();
+            s_have_prev = 0;
+        }
     }
 #endif
     return 0;
@@ -1355,6 +1377,9 @@ extern "C" int sentai_flow_start(int cam_id) {
     if (cam_id != -1 && flow_cam_packed()) {
         SERR_LOG(SERR_FLOW_CAM_FORMAT, 1);
         return -4;
+    }
+    if (s_pub_running) {
+        return 0;
     }
     volatile flow_shared_t* sh = &FLOW_SHARED();
     sentai_flow_enable();
@@ -1404,11 +1429,19 @@ extern "C" int sentai_flow_stop(void) {
             // s_pub_running == false promptly (harmless in prep-slot mode).
             xTaskNotifyGive(s_pub_task);
         }
+        // Wait bounded for any in-flight standalone PXP scale to complete so an
+        // immediate sentai_detection_start() cannot overlap DEMO_PXP.
+        for (int wait = 0;
+             wait < 20 && __atomic_load_n(&s_pub_in_pxp, __ATOMIC_ACQUIRE);
+             ++wait) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
     }
 #if defined(SENTAI_FLOW_HAVE_PREP_SLOT)
-    // Release the slot refcount only if we took it (prep-slot path).
-    if (g_sentai_flow_use_prep_slot) {
+    // Release the slot refcount only if we actually acquired it.
+    if (s_prep_slot_held) {
         (void)sentai_prep_slot_disable(SENTAI_PREP_SLOT_FLOW_GRAY_80x60);
+        s_prep_slot_held = false;
     }
 #endif
     return 0;
