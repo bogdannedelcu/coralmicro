@@ -1,16 +1,17 @@
-# SentAI patches for the `micropython` submodule
+# Vendored: MicroPython v1.23.0 (part used for the embed package)
 
-Apply on top of the upstream MicroPython v1.23.0 pinned by
-`third_party/micropython`.  Applied automatically at configure time by
-[`scripts/apply_sdk_patches.sh`](../../scripts/apply_sdk_patches.sh)
-(same mechanism as `patches/coralmicro-rt1176-sdk/`).
+Upstream https://github.com/micropython/micropython commit a61c446c0 (v1.23.0): py/, extmod/, shared/,
+tools/, ports/embed/ and LICENSE (MIT), the part the embed packaging (ports/embed/embed.mk) reads.  Until
+2026-12-07 this was a submodule + patches/micropython/; our changes are now commits, marked `sentai`.
 
-The ARM build compiles the embed-package copy under
-`examples/sentai_runtime/micropython_embed/py/` (tracked in git).  That
-copy must carry the same change; `/qstr-regen` regenerates it from the
-(patched) submodule, so keep both in sync.
+The board build does not compile this tree: it compiles examples/sentai_runtime/micropython_embed/
+(tracked), regenerated from here by the /qstr-regen recipe.  Without git here mpversion.h says
+"v1.23.0" / "<no hash>" instead of "v1.23.0-dirty" / "a61c446c0".
 
-## Patch index
+Note (2026-12-07): a regeneration today does not reproduce the tracked qstrdefs.generated.h byte for
+byte (some dunder QSTRs move between pools); that predates this import (same result from the old submodule).
+
+## Notes of the former patches
 
 ### `0001-objint-longlong-from-str-len-honour-len.patch`
 
