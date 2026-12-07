@@ -45,6 +45,12 @@ static status_t flexspi_nand_write_enable(FLEXSPI_Type *base, flexspi_port_t por
 }
 
 /* NAND Flash wait status busy */
+/* SentAI patch 0013 (audit C6): bound busy-wait polling so a stuck NAND status
+ * bit or bus fault cannot hang indefinitely (including pre-WDOG boot).
+ * Worst-case SPI NAND block erase (tBERS) is <= 10 ms; 100,000 status reads
+ * (~1-2 us each at 24-50 MHz SPI, ~100-200 ms total) provides >10x margin while
+ * remaining strictly bounded without requiring RTOS or DWT timers. */
+#define FLEXSPI_NAND_WAIT_BUSY_MAX_POLLS (100000U)
 static status_t flexspi_nand_wait_bus_busy(FLEXSPI_Type *base, flexspi_mem_nand_handle_t *handle, uint32_t baseAddr)
 {
     /* Wait status ready. */
@@ -52,6 +58,7 @@ static status_t flexspi_nand_wait_bus_busy(FLEXSPI_Type *base, flexspi_mem_nand_
     uint32_t readValue;
     status_t status;
     flexspi_transfer_t flashXfer;
+    uint32_t polls = 0U;
 
     flashXfer.deviceAddress = baseAddr;
     flashXfer.port          = handle->port;
@@ -77,6 +84,11 @@ static status_t flexspi_nand_wait_bus_busy(FLEXSPI_Type *base, flexspi_mem_nand_
         else
         {
             isBusy = readValue & (1 << handle->busyOffset);
+        }
+
+        if (isBusy && (++polls >= FLEXSPI_NAND_WAIT_BUSY_MAX_POLLS))
+        {
+            return kStatus_Timeout;
         }
 
     } while (isBusy);
