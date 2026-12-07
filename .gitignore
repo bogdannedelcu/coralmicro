@@ -19,7 +19,6 @@ __pycache__
 /venv_edgetpu
 /venv-coral
 
-third_party/nxp/rt1176-sdk
 
 # MicroPython embed generated tree (entire build-embed dir under any example)
 **/build-embed/
