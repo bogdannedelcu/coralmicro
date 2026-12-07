@@ -30,8 +30,20 @@ extern volatile uint32_t g_cam_dirty_consecutive_n;
 extern volatile uint32_t g_cam_flip_delay_us;
 extern volatile uint32_t g_cam_flips_deferred;
 extern volatile uint32_t g_cam_flips_executed;
+extern volatile uint32_t g_cam_csi_queue_faults;
+extern volatile uint32_t g_cam_csi_queue_fault_kind;
 
 int sentai_verbose_get(void);
+
+// Internal hooks into sentai_watchdog.cc (called from sentai_runtime.cc).
+void sentai_boot_log_init(void);
+void sentai_boot_log_fs_init(void);
+void sentai_set_recovery_mode(int on);
+void sentai_start_network_watchdog(void);
+void sentai_start_recovery_watchdog(const char* task_name);
+void sentai_crash_log(const char* event, const char* details);
+bool sentai_is_recovery_mode(void);
+void sentai_fs_prepare_poweroff(void);
 
 int sentai_pxp_scale(const uint8_t* src, int sw, int sh, uint8_t* dst, int dw, int dh);
 int sentai_pxp_xrgb_to_y8(const uint8_t* src, int src_w, int src_h,
@@ -56,6 +68,8 @@ int sentai_detection_is_running(void);
 void sentai_cam_genlock_on_init(void);
 void sentai_cam_apply_module_regs(void);
 void sentai_cam_note_stale_skip(void);
+int sentai_cam_phase_from_log(int32_t* phi_us, uint32_t* T_us);
+void sentai_cam_phase_monitor_note(int32_t phi_us);
 
 int sentai_get_tensor_info(int* w, int* h, int* ch,
                            uint8_t** buf, int* type, int* zp);
