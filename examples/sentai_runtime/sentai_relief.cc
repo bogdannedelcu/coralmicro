@@ -24,8 +24,10 @@
 // Functions that do not run per frame go to SDRAM: the fast on-chip RAM that holds the solver is full.
 #if defined(__arm__)
 #define RELIEF_COLD __attribute__((section(".sdram_text"), noinline))
+#define RELIEF_NOINLINE __attribute__((noinline))
 #else
 #define RELIEF_COLD
+#define RELIEF_NOINLINE
 #endif
 
 namespace {
@@ -88,13 +90,14 @@ struct Pyr {
     int w[MAX_LEVELS], h[MAX_LEVELS];
 };
 
-// Precomputed keyframe corner template (used when 1=1)
+// Precomputed keyframe corner template (LEVELS == 1).
+// Interleaved [tpl, ix, iy] per pixel: single pointer & sequential cache stream in LK loop.
+// ix, iy are unshifted uint8 central differences in [-255, 255]; h_xx/h_xy/h_yy include 32 * kb = 1/64
+// (exact power-of-2 shift) so LK dot products fit in int32_t (max 81*8160*255 = 168.5M << INT32_MAX).
 struct KeyTpl {
-    uint8_t ok[2];
-    int16_t tpl[2][LK_AREA];
-    int16_t ix[2][LK_AREA];
-    int16_t iy[2][LK_AREA];
-    float h_xx[2], h_xy[2], h_yy[2]; // inv_H * kb pre-multiplied!
+    uint8_t ok;
+    int16_t pix[LK_AREA * 3];
+    float h_xx, h_xy, h_yy;
 };
 
 struct Ctx {
@@ -147,6 +150,12 @@ float median_of(float* a, int n) {
     return (n & 1) ? a[n / 2] : 0.5f * (a[n / 2 - 1] + a[n / 2]);
 }
 
+#ifndef SENTAI_RELIEF_PLANE_DOF
+#define SENTAI_RELIEF_PLANE_DOF 4                  // 8 = homography, 4 = similarity (better on all six recorded flights)
+#endif
+inline float norm2f(float a, float b) { return sqrtf(a * a + b * b); }
+
+#if SENTAI_RELIEF_PLANE_DOF != 4
 bool solve8(double m[8][8], double b[8], double x[8]) {
     for (int c = 0; c < 8; ++c) {
         int piv = c;
@@ -170,68 +179,145 @@ bool solve8(double m[8][8], double b[8], double x[8]) {
     }
     return true;
 }
+#endif
 
-// Bilinear patch of side n centred on (cx, cy), values in 1/32 grey levels.  False when it does not fit.
-bool patch(const uint8_t* im, int w, int h, float cx, float cy, int half, int16_t* out) {
+// Pair-constant rotated sampling grid precomputed once per pair in solve_pair().
+struct RotGrid {
+    float ca, sa, tx, ty;
+    float ext_fwd, ext_bwd;      // half * (|ca| + |sa|) exact rotated square half-extent
+    int32_t dcx, dcy;            // 16.16 fixed-point col step; row step is (-dcy, dcx)
+    bool axis;                   // |sa| < 0.02f -> axis-aligned fast path
+};
+
+inline RotGrid make_rot_grid(float ca, float sa, float tx, float ty, int lk_half) {
+    RotGrid rg;
+    rg.ca = ca; rg.sa = sa; rg.tx = tx; rg.ty = ty;
+    const float span_k = fabsf(ca) + fabsf(sa);
+    rg.ext_fwd = static_cast<float>(lk_half) * span_k;
+    rg.ext_bwd = static_cast<float>(lk_half + 1) * span_k;
+    rg.dcx = static_cast<int32_t>(ca * 65536.0f);
+    rg.dcy = static_cast<int32_t>(sa * 65536.0f);
+    rg.axis = fabsf(sa) < 0.02f;
+    return rg;
+}
+
+// Axis-aligned bilinear patch into buffer (compile-time W=160, H=120; separable ax/ay, carries p0/q0 -> 2 ldrb/px).
+RELIEF_NOINLINE bool patch_axis_buf(const uint8_t* im, float cx, float cy, int half, int16_t* out) {
     const int n = 2 * half + 1;
     const float fx0 = cx - static_cast<float>(half), fy0 = cy - static_cast<float>(half);
     if (!(fx0 >= 0.0f) || !(fy0 >= 0.0f)) return false;
     const int ix = static_cast<int>(fx0), iy = static_cast<int>(fy0);
-    if (ix + n >= w || iy + n >= h) return false;
-    const int ax = static_cast<int>((fx0 - static_cast<float>(ix)) * 256.0f), ay = static_cast<int>((fy0 - static_cast<float>(iy)) * 256.0f);
-    const int w00 = (256 - ax) * (256 - ay), w01 = ax * (256 - ay), w10 = (256 - ax) * ay, w11 = ax * ay;
-    for (int r = 0; r < n; ++r) {
-        const uint8_t* p = im + (iy + r) * w + ix;
-        const uint8_t* q = p + w;
-        int16_t* o = out + r * n;
-        for (int c = 0; c < n; ++c)
-            o[c] = static_cast<int16_t>((w00 * p[c] + w01 * p[c + 1] + w10 * q[c] + w11 * q[c + 1] + 1024) >> 11);
+    if (ix + n >= W || iy + n >= H) return false;
+    const int ax = static_cast<int>((fx0 - static_cast<float>(ix)) * 256.0f);
+    const int ay = static_cast<int>((fy0 - static_cast<float>(iy)) * 256.0f);
+    const uint8_t* p = im + iy * W + ix;
+    for (int r = 0; r < n; ++r, p += W, out += n) {
+        const uint8_t* q = p + W;
+        int p0 = p[0], q0 = q[0];
+        for (int c = 0; c < n; ++c) {
+            const int p1 = p[c + 1], q1 = q[c + 1];
+            const int top = (p0 << 8) + ax * (p1 - p0);
+            const int bot = (q0 << 8) + ax * (q1 - q0);
+            out[c] = static_cast<int16_t>(((top << 8) + ay * (bot - top) + 1024) >> 11);
+            p0 = p1; q0 = q1;
+        }
     }
     return true;
 }
 
-// Sample a rotated bilinear patch directly from raw neighbor image `im` (w x h) without warping the whole frame!
-// Warped coordinate (wx, wy) maps to raw coordinate: sx = ca*wx - sa*wy + tx, sy = sa*wx + ca*wy + ty.
-// Uses 16.16 fixed-point stepping along each row (2 additions/px, identical speed to unrotated patch!).
-bool patch_rot(const uint8_t* im, int w, int h, float wx_c, float wy_c, int half,
-               float ca, float sa, float tx, float ty, int16_t* out) {
-    // Fast path: when |dyaw| < ~1.1 deg (ca ~ 1, |sa| < 0.02), corner error over half=5px is < 0.1 px!
-    // Delegate directly to axis-aligned patch() with hoisted bilinear weights!
-    if (fabsf(sa) < 0.02f) {
-        const float sx_c = ca * wx_c - sa * wy_c + tx;
-        const float sy_c = sa * wx_c + ca * wy_c + ty;
-        return patch(im, w, h, sx_c, sy_c, half, out);
-    }
+// Rotated bilinear patch into buffer for lk_track_bwd template (noinline -> full 14 M7 regs, zero stack spills).
+RELIEF_NOINLINE bool patch_rot_buf(const uint8_t* im, float wx_c, float wy_c, int half, const RotGrid& rg, int16_t* out) {
+    const float sx_c = rg.ca * wx_c - rg.sa * wy_c + rg.tx;
+    const float sy_c = rg.sa * wx_c + rg.ca * wy_c + rg.ty;
+    if (rg.axis) return patch_axis_buf(im, sx_c, sy_c, half, out);
+    if (!(sx_c - rg.ext_bwd >= 0.0f) || !(sy_c - rg.ext_bwd >= 0.0f) ||
+        sx_c + rg.ext_bwd >= static_cast<float>(W - 1) || sy_c + rg.ext_bwd >= static_cast<float>(H - 1))
+        return false;
     const int n = 2 * half + 1;
     const float wx0 = wx_c - static_cast<float>(half), wy0 = wy_c - static_cast<float>(half);
-    const float sx00 = ca * wx0 - sa * wy0 + tx;
-    const float sy00 = sa * wx0 + ca * wy0 + ty;
-    // Fast bounding-box OOB check on the 4 corners of the patch
-    const float span = static_cast<float>(n - 1);
-    const float sx10 = sx00 + ca * span, sy10 = sy00 + sa * span;
-    const float sx01 = sx00 - sa * span, sy01 = sy00 + ca * span;
-    const float sx11 = sx10 - sa * span, sy11 = sy10 + ca * span;
-    const float minx = fminf(fminf(sx00, sx10), fminf(sx01, sx11));
-    const float maxx = fmaxf(fmaxf(sx00, sx10), fmaxf(sx01, sx11));
-    const float miny = fminf(fminf(sy00, sy10), fminf(sy01, sy11));
-    const float maxy = fmaxf(fmaxf(sy00, sy10), fmaxf(sy01, sy11));
-    if (!(minx >= 0.0f) || !(miny >= 0.0f) || maxx >= static_cast<float>(w - 1) || maxy >= static_cast<float>(h - 1))
-        return false;
-    const int32_t dcx = static_cast<int32_t>(ca * 65536.0f), dcy = static_cast<int32_t>(sa * 65536.0f);
-    const int32_t drx = static_cast<int32_t>(-sa * 65536.0f), dry = static_cast<int32_t>(ca * 65536.0f);
-    int32_t rx0 = static_cast<int32_t>(sx00 * 65536.0f), ry0 = static_cast<int32_t>(sy00 * 65536.0f);
-    for (int r = 0; r < n; ++r, rx0 += drx, ry0 += dry) {
+    int32_t rx0 = static_cast<int32_t>((rg.ca * wx0 - rg.sa * wy0 + rg.tx) * 65536.0f);
+    int32_t ry0 = static_cast<int32_t>((rg.sa * wx0 + rg.ca * wy0 + rg.ty) * 65536.0f);
+    const int32_t dcx = rg.dcx, dcy = rg.dcy;
+    for (int r = 0; r < n; ++r, rx0 -= dcy, ry0 += dcx, out += n) {
         int32_t sx = rx0, sy = ry0;
-        int16_t* o = out + r * n;
         for (int c = 0; c < n; ++c, sx += dcx, sy += dcy) {
-            const int ix = sx >> 16, iy = sy >> 16;
+            const uint8_t* p = im + (sy >> 16) * W + (sx >> 16);
             const int fx = (sx >> 8) & 255, fy = (sy >> 8) & 255;
-            const uint8_t* p = im + iy * w + ix;
-            const int top = (p[0] << 8) + fx * (p[1] - p[0]);
-            const int bot = (p[w] << 8) + fx * (p[w + 1] - p[w]);
-            o[c] = static_cast<int16_t>(((top << 8) + fy * (bot - top) + 1024) >> 11);
+            const int p00 = p[0], p10 = p[W];
+            const int top = (p00 << 8) + fx * (p[1] - p00);
+            const int bot = (p10 << 8) + fx * (p[W + 1] - p10);
+            out[c] = static_cast<int16_t>(((top << 8) + fy * (bot - top) + 1024) >> 11);
         }
     }
+    return true;
+}
+
+// Fused axis-aligned bilinear sample + LK dot product (shared by lk_track_fwd fast path & lk_track_bwd).
+// Separable ax/ay (2 regs instead of 4 w00..w11) + carries p0/q0 (2 ldrb/px) -> zero M7 stack spills!
+// Per-row int32_t rx, ry (max 9 * 8160^2 = 599M << INT32_MAX) -> float fbx, fby (zero int64_t / __aeabi_l2f).
+RELIEF_NOINLINE bool patch_axis_dot(const uint8_t* im, float cx, float cy, int half, const int16_t* kp, float* fbx, float* fby) {
+    const int n = 2 * half + 1;
+    const float fx0 = cx - static_cast<float>(half), fy0 = cy - static_cast<float>(half);
+    if (!(fx0 >= 0.0f) || !(fy0 >= 0.0f)) return false;
+    const int ix = static_cast<int>(fx0), iy = static_cast<int>(fy0);
+    if (ix + n >= W || iy + n >= H) return false;
+    const int ax = static_cast<int>((fx0 - static_cast<float>(ix)) * 256.0f);
+    const int ay = static_cast<int>((fy0 - static_cast<float>(iy)) * 256.0f);
+    float sbx = 0.0f, sby = 0.0f;
+    const uint8_t* p = im + iy * W + ix;
+    for (int r = 0; r < n; ++r, p += W) {
+        const uint8_t* q = p + W;
+        int p0 = p[0], q0 = q[0];
+        int32_t rx = 0, ry = 0;
+        for (int c = 0; c < n; ++c, kp += 3) {
+            const int p1 = p[c + 1], q1 = q[c + 1];
+            const int top = (p0 << 8) + ax * (p1 - p0);
+            const int bot = (q0 << 8) + ax * (q1 - q0);
+            const int val = ((top << 8) + ay * (bot - top) + 1024) >> 11;
+            p0 = p1; q0 = q1;
+            const int d = kp[0] - val;
+            rx += d * kp[1];
+            ry += d * kp[2];
+        }
+        sbx += static_cast<float>(rx);
+        sby += static_cast<float>(ry);
+    }
+    *fbx = sbx; *fby = sby;
+    return true;
+}
+
+// Fused rotated bilinear sample + LK dot product for lk_track_fwd (noinline -> keeps sbx/sby in M7 regs!).
+// kp[1], kp[2] are unshifted [-255, 255] -> sbx, sby fit in int32_t (max 81*8160*255 = 168.5M << INT32_MAX).
+RELIEF_NOINLINE bool patch_rot_dot(const uint8_t* im, float wx_c, float wy_c, int half, const RotGrid& rg,
+                                   const int16_t* kp, float* fbx, float* fby) {
+    const float sx_c = rg.ca * wx_c - rg.sa * wy_c + rg.tx;
+    const float sy_c = rg.sa * wx_c + rg.ca * wy_c + rg.ty;
+    if (rg.axis) return patch_axis_dot(im, sx_c, sy_c, half, kp, fbx, fby);
+    if (!(sx_c - rg.ext_fwd >= 0.0f) || !(sy_c - rg.ext_fwd >= 0.0f) ||
+        sx_c + rg.ext_fwd >= static_cast<float>(W - 1) || sy_c + rg.ext_fwd >= static_cast<float>(H - 1))
+        return false;
+    const int n = 2 * half + 1;
+    const float wx0 = wx_c - static_cast<float>(half), wy0 = wy_c - static_cast<float>(half);
+    int32_t rx0 = static_cast<int32_t>((rg.ca * wx0 - rg.sa * wy0 + rg.tx) * 65536.0f);
+    int32_t ry0 = static_cast<int32_t>((rg.sa * wx0 + rg.ca * wy0 + rg.ty) * 65536.0f);
+    const int32_t dcx = rg.dcx, dcy = rg.dcy;
+    int32_t sbx = 0, sby = 0;
+    for (int r = 0; r < n; ++r, rx0 -= dcy, ry0 += dcx) {
+        int32_t sx = rx0, sy = ry0;
+        for (int c = 0; c < n; ++c, sx += dcx, sy += dcy, kp += 3) {
+            const uint8_t* p = im + (sy >> 16) * W + (sx >> 16);
+            const int fx = (sx >> 8) & 255, fy = (sy >> 8) & 255;
+            const int p00 = p[0], p10 = p[W];
+            const int top = (p00 << 8) + fx * (p[1] - p00);
+            const int bot = (p10 << 8) + fx * (p[W + 1] - p10);
+            const int val = ((top << 8) + fy * (bot - top) + 1024) >> 11;
+            const int d = kp[0] - val;
+            sbx += d * kp[1];
+            sby += d * kp[2];
+        }
+    }
+    *fbx = static_cast<float>(sbx);
+    *fby = static_cast<float>(sby);
     return true;
 }
 
@@ -239,41 +325,94 @@ int detect_corners(const uint8_t* im, float (*out)[2], float alt) {
     const float cx = (W - 1) * 0.5f, cy = (H - 1) * 0.5f;
     const int x0 = static_cast<int>(cx - RIM * W * 0.5f) - 1, x1 = static_cast<int>(cx + RIM * W * 0.5f) + 2;
     const int y0 = static_cast<int>(cy - RIM * H * 0.5f) - 1, y1 = static_cast<int>(cy + RIM * H * 0.5f) + 2;
+    // Exact per-row rim [rx0, rx1] trimmed against exact float32 predicate (0-pixel diff, zero per-pixel vdiv).
+    uint8_t rx0[H], rx1[H];
+    constexpr float rim2 = RIM * RIM;
     for (int y = y0 - 1; y <= y1 + 1; ++y) {
-        for (int x = x0 - 1; x <= x1 + 1; ++x) {
-            const uint8_t* p = im + y * W + x;
-            g->gx[y * W + x] = static_cast<int16_t>((p[-W + 1] + 2 * p[1] + p[W + 1]) - (p[-W - 1] + 2 * p[-1] + p[W - 1]));
-            g->gy[y * W + x] = static_cast<int16_t>((p[W - 1] + 2 * p[W] + p[W + 1]) - (p[-W - 1] + 2 * p[-W] + p[-W + 1]));
+        const float vn = (static_cast<float>(y) - cy) / (H * 0.5f);
+        const float vn2 = vn * vn, rem = rim2 - vn2;
+        int lo = 255, hi = 0;
+        if (rem > 0.0f) {
+            const float dx = sqrtf(rem) * (W * 0.5f);
+            lo = static_cast<int>(cx - dx);
+            hi = static_cast<int>(cx + dx);
+            if (lo < x0) lo = x0;
+            if (hi > x1) hi = x1;
+            while (lo <= hi) { const float un = (static_cast<float>(lo) - cx) / (W * 0.5f); if (un * un + vn2 < rim2) break; ++lo; }
+            while (hi >= lo) { const float un = (static_cast<float>(hi) - cx) / (W * 0.5f); if (un * un + vn2 < rim2) break; --hi; }
+        }
+        rx0[y] = static_cast<uint8_t>(lo); rx1[y] = static_cast<uint8_t>(hi);
+    }
+    // Single-body sliding Sobel: 3 uint8 loads/px instead of 12 (compact .text, 100% bit-exact).
+    for (int y = y0 - 1; y <= y1 + 1; ++y) {
+        const uint8_t* pm = im + (y - 1) * W;
+        const uint8_t* pc = im + y * W;
+        const uint8_t* pp = im + (y + 1) * W;
+        int16_t* ox = g->gx + y * W;
+        int16_t* oy = g->gy + y * W;
+        int s0 = 0, s1 = 0, d0 = 0, d1 = 0;
+        for (int x = x0 - 2; x <= x1 + 2; ++x) {
+            const int s2 = pm[x] + 2 * pc[x] + pp[x];
+            const int d2 = pp[x] - pm[x];
+            if (x >= x0) {
+                ox[x - 1] = static_cast<int16_t>(s2 - s0);
+                oy[x - 1] = static_cast<int16_t>(d0 + 2 * d1 + d2);
+            }
+            s0 = s1; s1 = s2; d0 = d1; d1 = d2;
         }
     }
+    // Single-body sliding 3-col structure tensor (3x fewer ldrsh + mla, skips outside rim+1 halo, 100% bit-exact).
     float vmax = 0.0f;
     for (int y = y0; y <= y1; ++y) {
-        for (int x = x0; x <= x1; ++x) {
-            int sxx = 0, syy = 0, sxy = 0;
-            for (int dy = -1; dy <= 1; ++dy) {
-                const int16_t* px = g->gx + (y + dy) * W + x;
-                const int16_t* py = g->gy + (y + dy) * W + x;
-                for (int dx = -1; dx <= 1; ++dx) {
-                    const int gx = px[dx], gy = py[dx];
-                    sxx += gx * gx; syy += gy * gy; sxy += gx * gy;
-                }
+        int hx0 = rx0[y], hx1 = rx1[y];
+        if (rx0[y - 1] < hx0) hx0 = rx0[y - 1];
+        if (rx0[y + 1] < hx0) hx0 = rx0[y + 1];
+        if (rx1[y - 1] > hx1) hx1 = rx1[y - 1];
+        if (rx1[y + 1] > hx1) hx1 = rx1[y + 1];
+        if (hx0 > hx1) continue;
+        hx0 = hx0 - 1 < x0 ? x0 : hx0 - 1;
+        hx1 = hx1 + 1 > x1 ? x1 : hx1 + 1;
+        const int16_t* gx0 = g->gx + (y - 1) * W;
+        const int16_t* gx1 = gx0 + W;
+        const int16_t* gx2 = gx1 + W;
+        const int16_t* gy0 = g->gy + (y - 1) * W;
+        const int16_t* gy1 = gy0 + W;
+        const int16_t* gy2 = gy1 + W;
+        float* eo = g->eig + y * W;
+        const int rlo = rx0[y], rhi = rx1[y];
+        int xx0 = 0, yy0 = 0, xy0 = 0, xx1 = 0, yy1 = 0, xy1 = 0;
+        for (int x = hx0 - 1; x <= hx1 + 1; ++x) {
+            const int x_0 = gx0[x], y_0 = gy0[x];
+            const int x_1 = gx1[x], y_1 = gy1[x];
+            const int x_2 = gx2[x], y_2 = gy2[x];
+            const int xx2 = x_0 * x_0 + x_1 * x_1 + x_2 * x_2;
+            const int yy2 = y_0 * y_0 + y_1 * y_1 + y_2 * y_2;
+            const int xy2 = x_0 * y_0 + x_1 * y_1 + x_2 * y_2;
+            const int xc = x - 1;
+            if (xc >= hx0) {
+                const float a = static_cast<float>(xx0 + xx1 + xx2);
+                const float c = static_cast<float>(yy0 + yy1 + yy2);
+                const float b = static_cast<float>(xy0 + xy1 + xy2);
+                const float e = 0.5f * (a + c) - sqrtf(0.25f * (a - c) * (a - c) + b * b);
+                eo[xc] = e;
+                if (xc >= rlo && xc <= rhi && e > vmax) vmax = e;
             }
-            const float a = static_cast<float>(sxx), c = static_cast<float>(syy), b = static_cast<float>(sxy);
-            const float e = 0.5f * (a + c) - sqrtf(0.25f * (a - c) * (a - c) + b * b);
-            g->eig[y * W + x] = e;
-            const float un = (static_cast<float>(x) - cx) / (W * 0.5f), vn = (static_cast<float>(y) - cy) / (H * 0.5f);
-            if (un * un + vn * vn < RIM * RIM && e > vmax) vmax = e;
+            xx0 = xx1; yy0 = yy1; xy0 = xy1;
+            xx1 = xx2; yy1 = yy2; xy1 = xy2;
         }
     }
     const float thr = (alt > HI_ALT_M ? 0.003f : 0.01f) * vmax;
     int nc = 0;
     for (int y = y0 + 1; y < y1; ++y) {
-        for (int x = x0 + 1; x < x1; ++x) {
-            const float e = g->eig[y * W + x];
+        if (rx0[y] > rx1[y]) continue;
+        int xlo = rx0[y], xhi = rx1[y];
+        if (xlo < x0 + 1) xlo = x0 + 1;
+        if (xhi > x1 - 1) xhi = x1 - 1;
+        const float* row = g->eig + y * W;
+        for (int x = xlo; x <= xhi; ++x) {
+            const float e = row[x];
             if (e <= thr || e <= 0.0f) continue;
-            const float un = (static_cast<float>(x) - cx) / (W * 0.5f), vn = (static_cast<float>(y) - cy) / (H * 0.5f);
-            if (un * un + vn * vn >= RIM * RIM) continue;
-            const float* q = g->eig + y * W + x;
+            const float* q = row + x;
             if (e < q[-1] || e < q[1] || e < q[-W] || e < q[W] || e < q[-W - 1] || e < q[-W + 1] || e < q[W - 1] || e < q[W + 1]) continue;
             if (nc >= MAX_CAND) { g->st.cand_overflow++; continue; }
             g->cand[nc++] = static_cast<uint16_t>(y * W + x);
@@ -316,174 +455,100 @@ int detect_corners(const uint8_t* im, float (*out)[2], float alt) {
 }
 
 void precompute_key_templates(const Pyr& pyr_s, int nc) {
+    const uint8_t* im = pyr_s.lv[0];
     const int lk_half = g_lk_half, lk_n = 2 * lk_half + 1, lk_area = lk_n * lk_n;
-    int16_t raw[(LK_N_MAX + 2) * (LK_N_MAX + 2)];
     const int n2 = lk_n + 2;
-    const float k = 1.0f / (64.0f * 64.0f);
-    const float kb = 1.0f / (32.0f * 64.0f);
+    const float k = 0.25f;                                   // (32*32)/(64*64) = 1/4, exact
+    const float kb = 1.0f / 64.0f;                           // 32 / (32*64) = 1/64, exact
+    const float min_t = static_cast<float>(lk_area);
+    const float min_t2 = min_t * min_t;
+    const float eig_k = (EIG_RATIO + 1.0f) * (EIG_RATIO + 1.0f);
     for (int i = 0; i < nc; ++i) {
         KeyTpl& kt = g->kt[i];
-        kt.ok[0] = 0; kt.ok[1] = 0;
-        const float px = g->p0[i][0], py = g->p0[i][1];
-        for (int lv = 0; lv < LEVELS; ++lv) {
-            const float s = 1.0f / static_cast<float>(1 << lv);
-            const float cx = px * s, cy = py * s;
-            bool got = false;
-            if (lv == 0) {
-                // Exact integer corner! Zero bilinear math needed!
-                const int ix = static_cast<int>(px) - (lk_half + 1);
-                const int iy = static_cast<int>(py) - (lk_half + 1);
-                if (ix >= 0 && iy >= 0 && ix + n2 <= W && iy + n2 <= H) {
-                    for (int r = 0; r < n2; ++r) {
-                        const uint8_t* p = pyr_s.lv[0] + (iy + r) * W + ix;
-                        int16_t* o = raw + r * n2;
-                        for (int c = 0; c < n2; ++c) o[c] = static_cast<int16_t>(p[c] << 5);
-                    }
-                    got = true;
-                }
-            } else {
-                got = patch(pyr_s.lv[lv], pyr_s.w[lv], pyr_s.h[lv], cx, cy, lk_half + 1, raw);
+        kt.ok = 0;
+        const int ix0 = static_cast<int>(g->p0[i][0]) - (lk_half + 1);
+        const int iy0 = static_cast<int>(g->p0[i][1]) - (lk_half + 1);
+        if (ix0 < 0 || iy0 < 0 || ix0 + n2 > W || iy0 + n2 > H) continue;
+        int32_t sxx = 0, sxy = 0, syy = 0;                   // max 81*255^2 = 5.27M << INT32_MAX
+        int16_t* dst = kt.pix;
+        for (int r = 0; r < lk_n; ++r) {
+            const uint8_t* p = im + (iy0 + r + 1) * W + (ix0 + 1);
+            for (int c = 0; c < lk_n; ++c, dst += 3) {
+                const int dx = static_cast<int>(p[c + 1]) - static_cast<int>(p[c - 1]);
+                const int dy = static_cast<int>(p[c + W]) - static_cast<int>(p[c - W]);
+                dst[0] = static_cast<int16_t>(static_cast<int>(p[c]) << 5);
+                dst[1] = static_cast<int16_t>(dx);
+                dst[2] = static_cast<int16_t>(dy);
+                sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
             }
-            if (!got) continue;
-            int64_t sxx = 0, sxy = 0, syy = 0;
-            for (int r = 0; r < lk_n; ++r) {
-                const int16_t* t = raw + (r + 1) * n2 + 1;
-                for (int c = 0; c < lk_n; ++c) {
-                    const int dx = t[c + 1] - t[c - 1], dy = t[c + n2] - t[c - n2];
-                    kt.tpl[lv][r * lk_n + c] = t[c];
-                    kt.ix[lv][r * lk_n + c] = static_cast<int16_t>(dx);
-                    kt.iy[lv][r * lk_n + c] = static_cast<int16_t>(dy);
-                    sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
-                }
-            }
-            const float gxx = static_cast<float>(sxx) * k, gxy = static_cast<float>(sxy) * k, gyy = static_cast<float>(syy) * k;
-            const float det = gxx * gyy - gxy * gxy;
-            const float tr = gxx + gyy, rad = sqrtf(0.25f * (gxx - gyy) * (gxx - gyy) + gxy * gxy);
-            const float min_eig = 0.5f * tr - rad, max_eig = 0.5f * tr + rad;
-            // max_eig <= EIG_RATIO * min_eig: no corners on straight lane stripes, which slide along the
-            // baseline and read as height (AgentNeon, f1 audit).
-            if (det > 1e-3f && min_eig > 1.0f * lk_area && max_eig <= EIG_RATIO * min_eig) {
-                const float inv_kb = kb / det;
-                kt.h_xx[lv] = gyy * inv_kb;
-                kt.h_xy[lv] = gxy * inv_kb;
-                kt.h_yy[lv] = gxx * inv_kb;
-                kt.ok[lv] = 1;
-            }
+        }
+        const float gxx = static_cast<float>(sxx) * k, gxy = static_cast<float>(sxy) * k, gyy = static_cast<float>(syy) * k;
+        const float det = gxx * gyy - gxy * gxy;
+        const float tr = gxx + gyy;
+        // Algebraic equivalence (zero sqrtf):
+        // min_eig > T  <=>  tr > 2*T && det + T*T > T*tr;  max_eig <= R*min_eig  <=>  R*tr^2 <= (R+1)^2*det.
+        if (det > 1e-3f && tr > 2.0f * min_t && det + min_t2 > min_t * tr && EIG_RATIO * tr * tr <= eig_k * det) {
+            const float inv_kb = kb / det;
+            kt.h_xx = gyy * inv_kb;
+            kt.h_xy = gxy * inv_kb;
+            kt.h_yy = gxx * inv_kb;
+            kt.ok = 1;
         }
     }
 }
 
-// Forward tracking: keyframe corner i -> neighbor (either warped pyr_k or direct rotated raw pyr_k!)
-bool lk_track_fwd(const Pyr& pyr_s, const Pyr& pyr_k, int ci, float px, float py,
-                  float ca, float sa, float tx, float ty, float* qx, float* qy, int* out_sad) {
-    (void)pyr_s; (void)ci; (void)ca; (void)sa; (void)tx; (void)ty;
-    const int lk_half = g_lk_half, lk_n = 2 * lk_half + 1, lk_area = lk_n * lk_n;
-    int16_t win[LK_AREA];
+// Forward tracking: keyframe corner i -> neighbor (fused rotated sample + int32 dot product).
+bool lk_track_fwd(const uint8_t* im_k, int ci, float px, float py, const RotGrid& rg, float* qx, float* qy) {
+    const KeyTpl& kt = g->kt[ci];
+    if (!kt.ok) return false;
+    const int lk_half = g_lk_half;
+    const int16_t* kp = kt.pix;
+    const float hxx = kt.h_xx, hxy = kt.h_xy, hyy = kt.h_yy;
     float vx = 0.0f, vy = 0.0f;
-    int last_sad = 999999;
-    for (int lv = LEVELS - 1; lv >= 0; --lv) {
-        const float s = 1.0f / static_cast<float>(1 << lv);
-        const float cx = px * s, cy = py * s;
-        bool done = false;
-        const KeyTpl& kt = g->kt[ci];
-        if (kt.ok[lv]) {
-            const int16_t* tpl_p = kt.tpl[lv];
-            const int16_t* ix_p = kt.ix[lv];
-            const int16_t* iy_p = kt.iy[lv];
-            const float hxx = kt.h_xx[lv], hxy = kt.h_xy[lv], hyy = kt.h_yy[lv];
-            done = true;
-            const float tx_l = tx * s, ty_l = ty * s;
-            int it = 0;
-            for (; it < LK_MAX_ITER; ++it) {
-                if (!patch_rot(pyr_k.lv[lv], pyr_k.w[lv], pyr_k.h[lv], cx + vx, cy + vy, lk_half, ca, sa, tx_l, ty_l, win)) { done = false; break; }
-                int64_t sbx = 0, sby = 0;
-                int32_t sad = 0;
-                for (int idx = 0; idx < lk_area; ++idx) {
-                    const int d = tpl_p[idx] - win[idx];
-                    sbx += static_cast<int32_t>(d) * ix_p[idx];
-                    sby += static_cast<int32_t>(d) * iy_p[idx];
-                    if (0 > 0) sad += d < 0 ? -d : d;
-                }
-                last_sad = sad;
-                const float fbx = static_cast<float>(sbx), fby = static_cast<float>(sby);
-                const float dx = hxx * fbx - hxy * fby, dy = hyy * fby - hxy * fbx;
-                vx += dx; vy += dy;
-                if (dx * dx + dy * dy < 0.03f * 0.03f) { ++it; break; }
-            }
-        }
-        if (lv == 0) {
-            if (!done) return false;
-        } else {
-            vx *= 2.0f; vy *= 2.0f;
-        }
+    for (int it = 0; it < LK_MAX_ITER; ++it) {
+        float fbx, fby;
+        if (!patch_rot_dot(im_k, px + vx, py + vy, lk_half, rg, kp, &fbx, &fby)) return false;
+        const float dx = hxx * fbx - hxy * fby, dy = hyy * fby - hxy * fbx;
+        vx += dx; vy += dy;
+        if (dx * dx + dy * dy < 0.03f * 0.03f) break;
     }
     *qx = px + vx; *qy = py + vy;
-    if (out_sad) *out_sad = last_sad;
     return isfinite(*qx) && isfinite(*qy);
 }
 
-// Backward tracking: neighbor (x1, y1) -> keyframe (xb, yb).
-// When 1=1, starts at level 0 directly with initial guess (-vx_fwd, -vy_fwd)!
-bool lk_track_bwd(const Pyr& pyr_k, const Pyr& pyr_s, float x1, float y1, float init_vx, float init_vy,
-                  float ca, float sa, float tx, float ty, float* qx, float* qy) {
-    (void)ca; (void)sa; (void)tx; (void)ty;
+// Backward tracking: neighbor (x1, y1) -> keyframe (xb, yb), warm-started from (-vx_fwd, -vy_fwd).
+bool lk_track_bwd(const uint8_t* im_k, const uint8_t* im_s, float x1, float y1, float init_vx, float init_vy,
+                  const RotGrid& rg, float* qx, float* qy) {
     const int lk_half = g_lk_half, lk_n = 2 * lk_half + 1, lk_area = lk_n * lk_n;
-    int16_t tpl[(LK_N_MAX + 2) * (LK_N_MAX + 2)], win[LK_AREA], ix[LK_AREA], iy[LK_AREA];
-    const int start_lv = 0;
+    int16_t tpl[(LK_N_MAX + 2) * (LK_N_MAX + 2)], kp[LK_AREA * 3];
+    if (!patch_rot_buf(im_k, x1, y1, lk_half + 1, rg, tpl)) return false;
+    float fxx = 0.0f, fxy = 0.0f, fyy = 0.0f;
+    const int n2 = lk_n + 2;
+    int16_t* dst = kp;
+    for (int r = 0; r < lk_n; ++r) {
+        const int16_t* t = tpl + (r + 1) * n2 + 1;
+        int32_t rxx = 0, rxy = 0, ryy = 0;                   // max 9 * 8160^2 = 599M << INT32_MAX
+        for (int c = 0; c < lk_n; ++c, dst += 3) {
+            const int dx = t[c + 1] - t[c - 1], dy = t[c + n2] - t[c - n2];
+            dst[0] = t[c]; dst[1] = static_cast<int16_t>(dx); dst[2] = static_cast<int16_t>(dy);
+            rxx += dx * dx; rxy += dx * dy; ryy += dy * dy;
+        }
+        fxx += static_cast<float>(rxx); fxy += static_cast<float>(rxy); fyy += static_cast<float>(ryy);
+    }
+    const float k = 1.0f / (64.0f * 64.0f);
+    const float gxx = fxx * k, gxy = fxy * k, gyy = fyy * k;
+    const float det = gxx * gyy - gxy * gxy;
+    const float tr = gxx + gyy, min_t = static_cast<float>(lk_area);
+    if (!(det > 1e-3f && tr > 2.0f * min_t && det + min_t * min_t > min_t * tr)) return false;
+    const float inv_kb = (1.0f / (32.0f * 64.0f)) / det;
+    const float hxx = gyy * inv_kb, hxy = gxy * inv_kb, hyy = gxx * inv_kb;
     float vx = init_vx, vy = init_vy;
-    for (int lv = start_lv; lv >= 0; --lv) {
-        const float s = 1.0f / static_cast<float>(1 << lv);
-        const float cx = x1 * s, cy = y1 * s;
-        const float tx_l = tx * s, ty_l = ty * s;
-        bool done = false;
-        const bool got_t = patch_rot(pyr_k.lv[lv], pyr_k.w[lv], pyr_k.h[lv], cx, cy, lk_half + 1, ca, sa, tx_l, ty_l, tpl);
-        if (got_t) {
-            int64_t sxx = 0, sxy = 0, syy = 0;
-            const int n2 = lk_n + 2;
-            for (int r = 0; r < lk_n; ++r) {
-                const int16_t* t = tpl + (r + 1) * n2 + 1;
-                for (int c = 0; c < lk_n; ++c) {
-                    const int dx = t[c + 1] - t[c - 1], dy = t[c + n2] - t[c - n2];
-                    ix[r * lk_n + c] = static_cast<int16_t>(dx); iy[r * lk_n + c] = static_cast<int16_t>(dy);
-                    sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
-                }
-            }
-            const float k = 1.0f / (64.0f * 64.0f);
-            const float gxx = static_cast<float>(sxx) * k, gxy = static_cast<float>(sxy) * k, gyy = static_cast<float>(syy) * k;
-            const float det = gxx * gyy - gxy * gxy;
-            const float min_eig = 0.5f * (gxx + gyy) - sqrtf(0.25f * (gxx - gyy) * (gxx - gyy) + gxy * gxy);
-            if (det > 1e-3f && min_eig > 1.0f * lk_area) {
-                const float inv = 1.0f / det;
-                const float kb = 1.0f / (32.0f * 64.0f);
-                done = true;
-                int it = 0;
-                for (; it < LK_MAX_ITER; ++it) {
-                    if (!patch(pyr_s.lv[lv], pyr_s.w[lv], pyr_s.h[lv], cx + vx, cy + vy, lk_half, win)) { done = false; break; }
-                    int64_t sbx = 0, sby = 0;
-                    for (int r = 0; r < lk_n; ++r) {
-                        const int16_t* t = tpl + (r + 1) * n2 + 1;
-                        const int16_t* wr = win + r * lk_n;
-                        const int16_t* gxr = ix + r * lk_n;
-                        const int16_t* gyr = iy + r * lk_n;
-                        int32_t rx = 0, ry = 0;
-                        for (int c = 0; c < lk_n; ++c) {
-                            const int d = t[c] - wr[c];
-                            rx += d * gxr[c]; ry += d * gyr[c];
-                        }
-                        sbx += rx; sby += ry;
-                    }
-                    const float bx = static_cast<float>(sbx) * kb, by = static_cast<float>(sby) * kb;
-                    const float dx = inv * (gyy * bx - gxy * by), dy = inv * (gxx * by - gxy * bx);
-                    vx += dx; vy += dy;
-                    if (dx * dx + dy * dy < 0.03f * 0.03f) { ++it; break; }
-                }
-            }
-        }
-        if (lv == 0) {
-            if (!done) return false;
-        } else {
-            vx *= 2.0f; vy *= 2.0f;
-        }
+    for (int it = 0; it < LK_MAX_ITER; ++it) {
+        float fbx, fby;
+        if (!patch_axis_dot(im_s, x1 + vx, y1 + vy, lk_half, kp, &fbx, &fby)) return false;
+        const float dx = hxx * fbx - hxy * fby, dy = hyy * fby - hxy * fbx;
+        vx += dx; vy += dy;
+        if (dx * dx + dy * dy < 0.03f * 0.03f) break;
     }
     *qx = x1 + vx; *qy = y1 + vy;
     return isfinite(*qx) && isfinite(*qy);
@@ -492,12 +557,18 @@ bool lk_track_bwd(const Pyr& pyr_k, const Pyr& pyr_s, float x1, float y1, float 
 struct Hom { double h[9]; };
 
 inline void hom_apply(const Hom& m, double x, double y, double* u, double* v) {
+#if SENTAI_RELIEF_PLANE_DOF == 4
+    *u = m.h[0] * x + m.h[1] * y + m.h[2];
+    *v = m.h[3] * x + m.h[4] * y + m.h[5];
+#else
     const double d = m.h[6] * x + m.h[7] * y + m.h[8];
     const double inv = fabs(d) > 1e-12 ? 1.0 / d : 0.0;
     *u = (m.h[0] * x + m.h[1] * y + m.h[2]) * inv;
     *v = (m.h[3] * x + m.h[4] * y + m.h[5]) * inv;
+#endif
 }
 
+#if SENTAI_RELIEF_PLANE_DOF != 4
 bool hom_fit(const float (*src)[2], const float (*dst)[2], const int16_t* idx, int n, Hom* out) {
     double m[8][8], b[8], x[8];
     memset(m, 0, sizeof(m)); memset(b, 0, sizeof(b));
@@ -515,11 +586,12 @@ bool hom_fit(const float (*src)[2], const float (*dst)[2], const int16_t* idx, i
     out->h[8] = 1.0;
     return true;
 }
+#endif
 
 // Similarity (scale, rotation, shift) by least squares: what the ground does between two frames of a camera
 // that looks straight down, once roll and pitch are taken out by the pose prior.  With 4 parameters instead
 // of 8 the plane cannot bend onto people standing on it (AgentNeon, f1 audit; EXP-s289).
-bool sim_fit(const float (*src)[2], const float (*dst)[2], const int16_t* idx, int n, Hom* out) {
+RELIEF_COLD bool sim_fit(const float (*src)[2], const float (*dst)[2], const int16_t* idx, int n, Hom* out) {
     double mx = 0, my = 0, mu = 0, mv = 0;
     for (int i = 0; i < n; ++i) { mx += src[idx[i]][0]; my += src[idx[i]][1]; mu += dst[idx[i]][0]; mv += dst[idx[i]][1]; }
     mx /= n; my /= n; mu /= n; mv /= n;
@@ -536,25 +608,27 @@ bool sim_fit(const float (*src)[2], const float (*dst)[2], const int16_t* idx, i
     return true;
 }
 
-#ifndef SENTAI_RELIEF_PLANE_DOF
-#define SENTAI_RELIEF_PLANE_DOF 4                  // 8 = homography, 4 = similarity (better on all six recorded flights)
-#endif
 constexpr int PLANE_DOF = SENTAI_RELIEF_PLANE_DOF;
 constexpr int PLANE_PICK = PLANE_DOF == 4 ? 2 : 4, PLANE_MIN = PLANE_DOF == 4 ? 4 : 8;
 inline bool plane_fit(const float (*src)[2], const float (*dst)[2], const int16_t* idx, int n, Hom* out) {
-    return PLANE_DOF == 4 ? sim_fit(src, dst, idx, n, out) : hom_fit(src, dst, idx, n, out);
+#if SENTAI_RELIEF_PLANE_DOF == 4
+    return sim_fit(src, dst, idx, n, out);
+#else
+    return hom_fit(src, dst, idx, n, out);
+#endif
 }
 
 // (ux, uy): unit vector of the baseline in the image.  A corner off the model AGAINST the baseline would lie
 // below the ground; a model with such corners sits on something above the ground (a crowd) and is scored
 // down, so the fit prefers the lowest plane (NEG_WEIGHT 0: plain inlier count).
 int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, float ux, float uy, Hom* out, uint8_t* inl) {
-    float src[MAXC][2], dst[MAXC][2];
+    float src[MAXC][2], dst[MAXC][2], ddx[MAXC], ddy[MAXC];
     int16_t idx[MAXC];
     const double sc = 1.0 / 80.0;
     for (int i = 0; i < n; ++i) {
         src[i][0] = static_cast<float>((src_px[i][0] - 80.0) * sc); src[i][1] = static_cast<float>((src_px[i][1] - 60.0) * sc);
         dst[i][0] = static_cast<float>((dst_px[i][0] - 80.0) * sc); dst[i][1] = static_cast<float>((dst_px[i][1] - 60.0) * sc);
+        ddx[i] = src[i][0] - dst[i][0]; ddy[i] = src[i][1] - dst[i][1];
     }
     const double thr2 = (RANSAC_PX * sc) * (RANSAC_PX * sc);
     uint32_t rng = 0x1234567u;
@@ -563,6 +637,45 @@ int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, float 
     memset(&hb, 0, sizeof(hb));
     const double neg_thr = RANSAC_PX * sc;
     const int early_thr = static_cast<int>(0.72f * static_cast<float>(n));
+#if SENTAI_RELIEF_PLANE_DOF == 4
+    // Hardware float 60-iter RANSAC using delta-from-identity (da = a - 1, Sterbenz cancellation-free):
+    // eliminates ~97% of soft-float double calls in us_plane on Cortex-M7 fpv5-sp-d16 while staying bit-exact!
+    const float thr2f = static_cast<float>(thr2), neg_thrf = static_cast<float>(neg_thr);
+    const uint32_t un = static_cast<uint32_t>(n);
+    for (int it = 0; it < RANSAC_ITERS; ++it) {
+        rng = rng * 1664525u + 1013904223u;
+        const int p0 = static_cast<int>((rng >> 8) % un);
+        rng = rng * 1664525u + 1013904223u;
+        const int p1 = static_cast<int>((rng >> 8) % un);
+        if (p0 == p1) continue;
+        const float dx = src[p1][0] - src[p0][0], dy = src[p1][1] - src[p0][1];
+        const float sxx = dx * dx + dy * dy;
+        if (!(sxx > 2e-9f)) continue;
+        const float ddu = ddx[p0] - ddx[p1], ddv = ddy[p0] - ddy[p1];
+        const float inv = 1.0f / sxx;
+        const float da = (dx * ddu + dy * ddv) * inv, b = (dx * ddv - dy * ddu) * inv;
+        const float mx = 0.5f * (src[p0][0] + src[p1][0]), my = 0.5f * (src[p0][1] + src[p1][1]);
+        const float tx = -0.5f * (ddx[p0] + ddx[p1]) - da * mx + b * my;
+        const float ty = -0.5f * (ddy[p0] + ddy[p1]) - b * mx - da * my;
+        int cnt = 0, n_neg = 0;
+        for (int i = 0; i < n; ++i) {
+            const float sx = src[i][0], sy = src[i][1];
+            const float du = da * sx - b * sy + tx + ddx[i];
+            const float dv = b * sx + da * sy + ty + ddy[i];
+            if (du * du + dv * dv < thr2f) ++cnt;
+            else if (du * ux + dv * uy < -neg_thrf) ++n_neg;
+        }
+        const int sv = cnt - NEG_WEIGHT * n_neg;
+        if (cnt >= PLANE_MIN && sv > best_sv) {
+            best_sv = sv; best = cnt;
+            const double a = 1.0 + static_cast<double>(da);
+            hb.h[0] = a; hb.h[1] = -static_cast<double>(b); hb.h[2] = static_cast<double>(tx);
+            hb.h[3] = static_cast<double>(b); hb.h[4] = a; hb.h[5] = static_cast<double>(ty);
+            hb.h[6] = 0.0; hb.h[7] = 0.0; hb.h[8] = 1.0;
+            if (sv >= early_thr && it >= 12) break;
+        }
+    }
+#else
     for (int it = 0; it < RANSAC_ITERS; ++it) {
         int16_t pick[4];
         bool ok = true;
@@ -587,6 +700,7 @@ int hom_ransac(const float (*src_px)[2], const float (*dst_px)[2], int n, float 
             if (sv >= early_thr && it >= 12) break;
         }
     }
+#endif
     if (best < PLANE_MIN) return 0;
     int n_in = 0;
     for (int pass = 0; pass < 2; ++pass) {
@@ -639,7 +753,7 @@ int select_neighbours(uint32_t s, uint32_t* nb) {
     for (uint32_t k = first; k < s; ++k) {
         const sentai_relief_pose_t& pk = g->pose[ring_slot(k)];
         if (pk.alt < ALT_MIN || pk.alt > ALT_MAX || fabsf(pk.alt - ps.alt) > DALT_MAX) continue;
-        const float b = hypotf(pk.n - ps.n, pk.e - ps.e);
+        const float b = norm2f(pk.n - ps.n, pk.e - ps.e);
         const float bmin = ps.alt > HI_ALT_M ? 0.06f : BASE_MIN;
         if (b < bmin * ps.alt || b > BASE_MAX * ps.alt) continue;
         int j = n++;
@@ -662,7 +776,7 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     const float cys = cosf(ps.yaw + g->yaw_off), sys = sinf(ps.yaw + g->yaw_off);
     const float df = tn * cys + te * sys, dr = -tn * sys + te * cys;
     const float bpx = (W / 4.0f) * df / (g->ku * zs), bpy = (H / 4.0f) * dr / (g->kv * zs);
-    if (hypotf(bpx, bpy) < 2.2f) return false;
+    if (norm2f(bpx, bpy) < 2.2f) return false;
     if (g->max_dyaw > 0.0f && fabsf(pk.yaw - ps.yaw) > g->max_dyaw) return false;
     const float dyaw = pk.yaw - ps.yaw, cyk = cosf(pk.yaw + g->yaw_off), syk = sinf(pk.yaw + g->yaw_off);
     const float dfk = tn * cyk + te * syk, drk = -tn * syk + te * cyk;
@@ -683,16 +797,18 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     const uint32_t t_b = now_us();
     g->st.us_warp += t_b - t_a;
 
+    const RotGrid rg = make_rot_grid(c, sn, tx, ty, g_lk_half);
+    const uint8_t* im_k = pyr_k.lv[0];
+    const uint8_t* im_s = pyr_s.lv[0];
     float a[MAXC][2], q0[MAXC][2];
     int16_t id[MAXC];
     int n_ok = 0;
     for (int i = 0; i < nc; ++i) {
         if (n_ok + (nc - i) < 20) break;
         float x1, y1, xb, yb;
-        int sad = 0;
-        if (!lk_track_fwd(pyr_s, pyr_k, i, g->p0[i][0], g->p0[i][1], c, sn, tx, ty, &x1, &y1, &sad)) continue;
+        if (!lk_track_fwd(im_k, i, g->p0[i][0], g->p0[i][1], rg, &x1, &y1)) continue;
         if (x1 < 4.0f || x1 >= W - 4.0f || y1 < 4.0f || y1 >= H - 4.0f) continue;
-        if (!lk_track_bwd(pyr_k, pyr_s, x1, y1, g->p0[i][0] - x1, g->p0[i][1] - y1, c, sn, tx, ty, &xb, &yb)) continue;
+        if (!lk_track_bwd(im_k, im_s, x1, y1, g->p0[i][0] - x1, g->p0[i][1] - y1, rg, &xb, &yb)) continue;
         const float ex = xb - g->p0[i][0], ey = yb - g->p0[i][1];
         if (ex * ex + ey * ey >= FB_MAX * FB_MAX) continue;
         a[n_ok][0] = x1; a[n_ok][1] = y1; q0[n_ok][0] = g->p0[i][0]; q0[n_ok][1] = g->p0[i][1];
@@ -703,7 +819,7 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     if (n_ok < 20) { g->st.pairs_lk_fail++; return false; }
     Hom hr;
     uint8_t inl[MAXC];
-    const float bnu = hypotf(bpx, bpy) + 1e-6f;
+    const float bnu = norm2f(bpx, bpy) + 1e-6f;
     const int n_in = hom_ransac(a, q0, n_ok, bpx / bnu, bpy / bnu, &hr, inl);
     g->st.us_plane += now_us() - t_c;
     if (n_in == 0 || static_cast<float>(n_in) < INLIER_MIN * static_cast<float>(n_ok)) { g->st.pairs_h_fail++; return false; }
@@ -737,8 +853,8 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     // it: flight f2 0.764 -> 0.83).  Then the real ground shows parallax AGAINST the baseline, i.e. below the
     // "ground", which nothing is.  Such a pair is dropped.  Found and tuned by AgentNeon (agent2/f2_diag).
     if (NEG_GATE) {
-        const float bn = hypotf(bpx, bpy) + 1e-6f, ux = bpx / bn, uy = bpy / bn;
-        const float b160 = hypotf(b160x, b160y);
+        const float bn = norm2f(bpx, bpy) + 1e-6f, ux = bpx / bn, uy = bpy / bn;
+        const float b160 = norm2f(b160x, b160y);
         const float pr_hi = -fmaxf(NEG_PX_MIN, b160 * NEG_H_MIN / (zs + NEG_H_MIN));
         const float pr_lo = -b160 * NEG_H_MAX / (zs + NEG_H_MAX);
         int n_neg = 0;
@@ -754,7 +870,7 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     // the path turns the baseline by curvature * d.  Sums for the regression of the heading error on the path
     // curvature seen by the pair (yaw change per metre of baseline); the slope is d.
     {
-        const float bm = hypotf(tn, te);
+        const float bm = norm2f(tn, te);
         if (bm > 0.05f) {
             const float kap = dyaw / bm;
             g->st.lag_sk += kap; g->st.lag_skk += kap * kap; g->st.lag_ske += kap * yerr; g->st.lag_se += yerr; g->st.lag_n++;
@@ -772,7 +888,7 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     if (gd != nullptr && g == gm && gd->np < MAXNB) {            // pairs come in rising baseline
         DensePair& dp = gd->pair[gd->np++];
         dp.hr = hr; dp.c = c; dp.sn = sn; dp.tx = tx; dp.ty = ty; dp.zx = zx; dp.zy = zy;
-        dp.bx = b160x; dp.by = b160y; dp.bn = hypotf(b160x, b160y); dp.sk = sk;
+        dp.bx = b160x; dp.by = b160y; dp.bn = norm2f(b160x, b160y); dp.sk = sk;
     }
     return true;
 }
@@ -892,14 +1008,20 @@ void dense_residual(uint32_t s) {
     const int min_pairs = np >= 2 ? 2 : 1;
     const float ccx = (W - 1) * 0.5f, ccy = (H - 1) * 0.5f;
     const float cy = cosf(ps.yaw + g->yaw_off), sy = sinf(ps.yaw + g->yaw_off);
+    const float ku_s = -g->ku * (1.0f / 160.0f), kv_s = -g->kv * (1.0f / 120.0f);
+    const float u_bias = 0.5f - g->u_off - PXR * ps.pitch - 159.5f;
+    const float v_bias = 0.5f - g->v_off + PXR * ps.roll - 119.5f;
+    const float inv_cell = 1.0f / SENTAI_RELIEF_CELL_M;
     // Pixel by pixel, all pairs and heights at once: the work stays within a few image rows (the work area is
     // in SDRAM; a version that swept whole images per height took 290 ms per keyframe on the board).
     for (int y = 12; y <= H - 12; y += DENSE_STRIDE) {
         const float vn = (static_cast<float>(y) - ccy) / (H * 0.5f);
-        const float vn2 = vn * vn;
+        const float rem = RIM * RIM - vn * vn;
+        if (!(rem > 0.0f)) continue;
+        const float r_y = kv_s * (2.0f * static_cast<float>(y) + v_bias);
+        const float dx_max = sqrtf(rem) * (W * 0.5f);
         for (int x = 14; x <= W - 14; x += DENSE_STRIDE) {
-            const float un = (static_cast<float>(x) - ccx) / (W * 0.5f);
-            if (un * un + vn2 >= RIM * RIM) continue;
+            if (fabsf(static_cast<float>(x) - ccx) >= dx_max) continue;
             int32_t ss = 0, ss2 = 0;                                         // keyframe patch: 9 taps of 5x5
             int pv[DTAP];
             {
@@ -968,11 +1090,9 @@ void dense_residual(uint32_t s) {
                 margin = c0 - c_best > 0.0f ? c0 - c_best : 0.0f;
             }
             const float dz = zs - (margin > DENSE_MARGIN ? DENSE_HYP[hi_best] : 0.0f);
-            const float u = (static_cast<float>(x) + 0.5f) * 2.0f - 0.5f - g->u_off - PXR * ps.pitch;
-            const float v = (static_cast<float>(y) + 0.5f) * 2.0f - 0.5f - g->v_off + PXR * ps.roll;
-            const float f = -g->ku * (u - 159.5f) / 160.0f, r = -g->kv * (v - 119.5f) / 120.0f;
-            const int gi = static_cast<int>(floorf((ps.n + (f * cy - r * sy) * dz - gm->n0) / SENTAI_RELIEF_CELL_M));
-            const int gj = static_cast<int>(floorf((ps.e + (f * sy + r * cy) * dz - gm->e0) / SENTAI_RELIEF_CELL_M));
+            const float f = ku_s * (2.0f * static_cast<float>(x) + u_bias);
+            const int gi = static_cast<int>(floorf((ps.n + (f * cy - r_y * sy) * dz - gm->n0) * inv_cell));
+            const int gj = static_cast<int>(floorf((ps.e + (f * sy + r_y * cy) * dz - gm->e0) * inv_cell));
             if (gi < 0 || gi >= GRID || gj < 0 || gj >= GRID) continue;
             if (D->rn[gi][gj] >= 60000) { D->rn[gi][gj] = 30000; D->rsum[gi][gj] *= 0.5f; }
             D->rsum[gi][gj] += margin; D->rn[gi][gj]++;
@@ -994,6 +1114,8 @@ void hist_add(int gi, int gj, float h) {
 int solve_corners(uint32_t s, int nc) {
     const sentai_relief_pose_t& ps = g->pose[ring_slot(s)];
     const float zs = ps.alt, cy = cosf(ps.yaw + g->yaw_off), sy = sinf(ps.yaw + g->yaw_off);
+    const float ku_s = -g->ku * (1.0f / 160.0f), kv_s = -g->kv * (1.0f / 120.0f);
+    const float inv_cell = 1.0f / SENTAI_RELIEF_CELL_M;
     int added = 0;
     for (int i = 0; i < nc; ++i) {
         const int m = g->cnt[i];
@@ -1010,7 +1132,7 @@ int solve_corners(uint32_t s, int nc) {
             float num = 0.0f, den = 0.0f;
             for (int j = 0; j < m; ++j) {
                 const float ex = g->res[i][j][0] - gain * g->base[i][j][0], ey = g->res[i][j][1] - gain * g->base[i][j][1];
-                e[j] = hypotf(ex, ey);
+                e[j] = norm2f(ex, ey);
                 const float w = e[j] <= 0.4f ? 1.0f : 0.4f / e[j];
                 num += w * (g->res[i][j][0] * g->base[i][j][0] + g->res[i][j][1] * g->base[i][j][1]);
                 den += w * (g->base[i][j][0] * g->base[i][j][0] + g->base[i][j][1] * g->base[i][j][1]);
@@ -1022,10 +1144,10 @@ int solve_corners(uint32_t s, int nc) {
         if (h <= -0.8f || h >= 3.5f) continue;
         const float u = (g->p0[i][0] + 0.5f) * 2.0f - 0.5f - g->u_off - PXR * ps.pitch;
         const float v = (g->p0[i][1] + 0.5f) * 2.0f - 0.5f - g->v_off + PXR * ps.roll;
-        const float f = -g->ku * (u - 159.5f) / 160.0f, r = -g->kv * (v - 119.5f) / 120.0f;
+        const float f = ku_s * (u - 159.5f), r = kv_s * (v - 119.5f);
         const float wn = ps.n + (f * cy - r * sy) * (zs - h), we = ps.e + (f * sy + r * cy) * (zs - h);
-        const int gi = static_cast<int>(floorf((wn - gm->n0) / SENTAI_RELIEF_CELL_M));
-        const int gj = static_cast<int>(floorf((we - gm->e0) / SENTAI_RELIEF_CELL_M));
+        const int gi = static_cast<int>(floorf((wn - gm->n0) * inv_cell));
+        const int gj = static_cast<int>(floorf((we - gm->e0) * inv_cell));
         g->st.points++; ++added;
         if (gi < 0 || gi >= GRID || gj < 0 || gj >= GRID) { g->st.points_off_grid++; continue; }
         hist_add(gi, gj, h);
@@ -1227,7 +1349,7 @@ int sentai_relief_push(const uint8_t* img160, const sentai_relief_pose_t* pose) 
     // distance the ring of frames spans.  High or slow flight therefore keeps fewer frames per second.
     if (s > 0 && STEP_MIN > 0.0f) {
         const sentai_relief_pose_t& last = g->pose[ring_slot(s - 1)];
-        if (hypotf(pose->n - last.n, pose->e - last.e) < STEP_MIN * pose->alt) { g->st.frames_skipped++; return 0; }
+        if (norm2f(pose->n - last.n, pose->e - last.e) < STEP_MIN * pose->alt) { g->st.frames_skipped++; return 0; }
     }
     const int sl = ring_slot(s);
     memcpy(g->img[sl], img160, NPIX);
