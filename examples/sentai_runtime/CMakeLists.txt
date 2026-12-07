@@ -196,6 +196,7 @@ add_executable_m7(sentai_runtime
     LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/MIMXRT1176xxxxx_cm7_ram_mp.ld
     sentai_runtime.cc
     sentai_pxp.cc
+    sentai_media.cc
     ${SENTAI_VCAM_SRC}
     sentai_fault.cc
     sentai_tfl_bridge.cc
