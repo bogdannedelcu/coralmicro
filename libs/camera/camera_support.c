@@ -43,6 +43,12 @@ static csi_resource_t csiResource = {
 
 static csi_private_data_t csiPrivateData;
 
+/* EXP-s289: one full buffer and the label queued with it (SDK patch 0013).  The label travels with the
+ * buffer from the CSI queue; no global in between.  Returns the CSI status; *cam = 0/1. */
+status_t sentai_csi_get_full_buffer_cam(uint32_t *buffer, uint8_t *cam) {
+    return CSI_TransferGetFullBufferCam(csiResource.csiBase, &csiPrivateData.csiHandle, buffer, cam);
+}
+
 camera_receiver_handle_t cameraReceiver = {
     .resource    = &csiResource,
     .ops         = &csi_ops,

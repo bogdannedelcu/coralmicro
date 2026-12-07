@@ -2878,6 +2878,21 @@ extern "C" int sentai_cam_grab_latest(uint8_t** raw) {
   return sentai_cam_get_raw_with_recovery(raw);
 }
 
+// Grab and the label of THAT buffer (EXP-s289).  The label comes from the per-buffer array written by the camera
+// task when it dequeued this buffer with its queued label (SDK patch 0013); the buffer stays held by the caller,
+// so the entry cannot change under it.  g_cam_grabbed_id is a single global shared by every caller of
+// sentai_cam_grab_latest() and must not be used for the label of a frame.  *cam = -1 when unknown.
+extern "C" { extern volatile uint8_t g_cam_buf_id_task[]; }   // libs/camera/camera_support.c
+extern volatile int g_cam_grabbed_id;
+extern "C" int sentai_cam_grab_latest_cam(uint8_t** raw, int* cam) {
+  const int idx = sentai_cam_get_raw_with_recovery(raw);
+  if (cam) {
+    if (idx >= 0 && idx < (int)DEMO_CAMERA_BUFFER_COUNT) *cam = (int)g_cam_buf_id_task[idx];
+    else *cam = (idx >= 0) ? g_cam_grabbed_id : -1;   // virtual camera (SIM / EMU): one caller
+  }
+  return idx;
+}
+
 // Peek the first `len` bytes of the most-recent camera framebuffer.
 // Used by visual-A/B / embedded-data probes to inspect raw XRGB8888
 // pixels (and any sensor-injected metadata in the first lines).

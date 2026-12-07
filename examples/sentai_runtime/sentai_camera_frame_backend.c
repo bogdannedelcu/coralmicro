@@ -452,6 +452,12 @@ extern int sentai_cam_grab_latest(uint8_t** raw) {
     return idx;
 }
 
+extern int sentai_cam_grab_latest_cam(uint8_t** raw, int* cam) {   /* EXP-s289: label returned with the frame */
+    int idx = sentai_cam_grab_latest(raw);
+    if (cam) *cam = (idx >= 0) ? (int)s_grabbed_id : -1;
+    return idx;
+}
+
 extern void sentai_cam_return_raw(int idx) {
     sentai_virtual_camera_return_raw(idx);
 }

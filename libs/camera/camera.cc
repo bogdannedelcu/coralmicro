@@ -42,7 +42,7 @@ extern "C" {
     extern volatile uint8_t  g_cam_buf_id[];        // ISR-side per-buffer tag
     extern volatile uint8_t  g_cam_buf_id_task[];
     extern volatile int      g_cam_last_completed_id;
-    extern volatile int      g_csi_last_popped_cam_id;
+    status_t sentai_csi_get_full_buffer_cam(uint32_t* buffer, uint8_t* cam);   // camera_support.c, SDK patch 0013
     extern volatile uint32_t g_cam_buf_task_writes;
     extern volatile uint32_t g_cam_buf_task_unknown;
     extern volatile int      g_cam_current_id;       // build #946 — sync from task ctx
@@ -1249,6 +1249,7 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
   };
   status_t status;
   uint32_t buffer;
+  uint8_t popped_cam = 0xFFu;                         // label queued with the buffer
   if (kCameraUseStatusLed) {
     coralmicro::GpioSet((coralmicro::Gpio) coralmicro::Gpio::kStatusLed, 0);
   }
@@ -1258,7 +1259,7 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
       // Non-blocking path: one DMA probe, return immediately if not ready.
       // Used by TryGetRawFrame() so the pipeline PrepTask can drain the queue
       // without stalling inside the camera task's 4-second polling loop.
-      status = CAMERA_RECEIVER_GetFullBuffer(&cameraReceiver, &buffer);
+      status = ::sentai_csi_get_full_buffer_cam(&buffer, &popped_cam);
       if (status != kStatus_Success) {
         resp.index = -1;
         return resp;
@@ -1273,7 +1274,7 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
       DBG_OUTPUT ("CAMERA_RECEIVER_GetFullBuffer:waiting...\r\n");
 
       while (n--) {
-        status = CAMERA_RECEIVER_GetFullBuffer(&cameraReceiver, &buffer);
+        status = ::sentai_csi_get_full_buffer_cam(&buffer, &popped_cam);
         if (status == kStatus_Success) break;
         vTaskDelay(pdMS_TO_TICKS(5));
         if (kCameraUseStatusLed) {
@@ -1289,7 +1290,7 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
       // Snapshot the per-frame cam_id popped atomically with `buffer` inside
       // CSI_TransferGetFullBuffer BEFORE 1.23 MB D-cache invalidation (zero race,
       // immune to dropped frames and FIFO depth 0/1/2 under camera.ratio(1,1)!).
-      const int popped_cam_id = ::g_csi_last_popped_cam_id;
+      const int popped_cam_id = (int)popped_cam;      // label popped with this buffer (SDK patch 0013)
       DBG_OUTPUT ("CAMERA_RECEIVER_GetFullBuffer:status = OK, invalidate %u bytes\r\n",
                   (unsigned)LiveFrameBytes());
 #if (__CORTEX_M == 7) || (__CORTEX_M == 4)

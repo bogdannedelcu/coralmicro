@@ -126,6 +126,7 @@ extern "C" {
     int  sentai_get_tensor_info(int* w, int* h, int* ch,
                                 uint8_t** buf, int* type, int* zp);
     int  sentai_cam_grab_latest(uint8_t** raw);
+    int  sentai_cam_grab_latest_cam(uint8_t** raw, int* cam);   // label of the grabbed buffer, no global (EXP-s289)
     int  sentai_cam_grab_latest_rgb888(uint8_t** raw, uint32_t* seq,
                                        int* cam_id) __attribute__((weak));
     void sentai_cam_return_rgb888(int idx) __attribute__((weak));
@@ -1050,9 +1051,10 @@ static uint32_t publish_aux_slots_from_raw(uint8_t* raw, int cam_id) {
 extern "C" int sentai_camera_backend_publish_prep_once(void) {
     if (!sentai_cam_is_initialized()) return -1;
     uint8_t* raw = nullptr;
-    const int idx = sentai_cam_grab_latest(&raw);
+    int cam = -1;
+    const int idx = sentai_cam_grab_latest_cam(&raw, &cam);
     if (idx < 0 || !raw) return -2;
-    (void)publish_aux_slots_from_raw(raw, sentai_cam_grabbed_id());
+    (void)publish_aux_slots_from_raw(raw, cam);
     sentai_cam_return_raw(idx);
     return 0;
 }
@@ -1092,8 +1094,7 @@ static void prep_task_fn(void* /*param*/) {
             int idx = rgb_idx;
             if (idx < 0 || !raw) {
                 raw = nullptr;
-                idx = sentai_cam_grab_latest(&raw);
-                prep_cam_id = sentai_cam_grabbed_id();
+                idx = sentai_cam_grab_latest_cam(&raw, &prep_cam_id);
             }
             TickType_t t_cam_end = xTaskGetTickCount();
 
@@ -1116,7 +1117,7 @@ static void prep_task_fn(void* /*param*/) {
                 (void)publish_aux_slots_from_rgb888(raw);
                 sentai_cam_return_rgb888(idx);
             } else {
-                publish_aux_slots_from_raw(raw, sentai_cam_grabbed_id());
+                publish_aux_slots_from_raw(raw, prep_cam_id);
                 sentai_cam_return_raw(idx);
             }
 
@@ -1248,8 +1249,9 @@ static void prep_task_fn(void* /*param*/) {
         TickType_t t_cam_start = xTaskGetTickCount();
         const uint32_t u_cam_start = vPortGetRunTimeCounterValue();
         uint8_t* raw = nullptr;
-        int idx = sentai_cam_grab_latest(&raw);
-        pipe_trace(3, (uint16_t)(sentai_cam_grabbed_id() & 0xFFFF), sentai_cam_get_frame_seq());  // slot = cam id, seq = camera frame seq
+        int prep_cam_id = -1;
+        int idx = sentai_cam_grab_latest_cam(&raw, &prep_cam_id);
+        pipe_trace(3, (uint16_t)(prep_cam_id & 0xFFFF), sentai_cam_get_frame_seq());  // slot = cam id, seq = camera frame seq
 #if defined(SENTAI_PLATFORM_SIM) || defined(SENTAI_ARM_EMU)
         static int s_sim_prep_grab_logs = 0;
         if (s_sim_prep_grab_logs < 8) {
@@ -1257,9 +1259,7 @@ static void prep_task_fn(void* /*param*/) {
             s_sim_prep_grab_logs++;
         }
 #endif
-        // Snapshot the per-buffer cam_id tag set by CSI ISR.  Reflects
-        // which physical camera filled the buffer that grab returned.
-        int prep_cam_id = sentai_cam_grabbed_id();
+        // prep_cam_id: label of THIS buffer, returned with it (EXP-s289).
 
         // force_parity: if this buffer matches the last accepted cam_id,
         // discard and retry (bounded).  Best-effort -- on timeout we
@@ -1298,9 +1298,8 @@ static void prep_task_fn(void* /*param*/) {
                 // CSI ISR has had a chance to fill a fresh slot with the
                 // OTHER camera's data before we re-grab.
                 vTaskDelay(pdMS_TO_TICKS(22));
-                idx = sentai_cam_grab_latest(&raw);
+                idx = sentai_cam_grab_latest_cam(&raw, &prep_cam_id);
                 if (idx < 0 || !raw) break;
-                prep_cam_id = sentai_cam_grabbed_id();
                 retries++;
             }
             if (idx >= 0 && raw &&
