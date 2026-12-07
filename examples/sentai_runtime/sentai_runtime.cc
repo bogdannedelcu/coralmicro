@@ -4088,9 +4088,9 @@ static constexpr int32_t  kGenlockTolUs       = 60;
 static constexpr uint32_t kGenlockMaxSteps    = 3;
 static constexpr uint32_t kGenlockMaxLines    = 200;  // one correction < 1/4 frame
 // Drift thresholds are derived at runtime from the sensor geometry:
-// VBLANK_us = (VTS - 960 active rows) * T / VTS, warn at VBLANK/2, clear at
-// VBLANK/4 (543 us -> 270/135 at VGA45; 814 -> 407/203 at VGA30; 407 ->
-// 203/101 at VGA60).  T = measured period when available, else 1e6/fps.
+// VBLANK_us = (VTS - 960 active rows) * T / VTS, warn at VBLANK/4, clear at
+// VBLANK/8 (543 us -> 135/67 at VGA45; 814 -> 203/101 at VGA30; 407 ->
+// 101/50 at VGA60; EXP-s289, was VBLANK/2 and /4).  T = measured period when available, else 1e6/fps.
 static volatile uint32_t g_cam_vts_lines = 984;   // last TIMING_VTS read from a sensor
 static constexpr uint32_t kActiveRows      = 960; // 2x480 binned rows at VGA
 static constexpr uint32_t kDefaultBlankRows = 24;
@@ -4131,7 +4131,7 @@ static volatile uint32_t g_cam_flip_delay_manual = 0u;
 static void cam_flip_delay_apply(void) {
   if (g_cam_flip_delay_manual) return;
   uint32_t d = sentai_cam_vblank_us() / 2u;
-  if (d < 40u) d = 40u;                            // never earlier than the measured-safe Frame-End margin (EXP-s251)
+  d = (d > 44u) ? d - 4u : 40u;                    // the pin moves ~4 us after the compare (GPT1 interrupt entry)                            // never earlier than the measured-safe Frame-End margin (EXP-s251)
   g_cam_flip_delay_us = d;
 }
 
@@ -4220,27 +4220,40 @@ extern "C" void sentai_cam_phase_monitor_note(int32_t phi_us) {
   g_cam_phase_us = phi_us;
   g_cam_phase_valid = 1;
   int32_t a = phi_us < 0 ? -phi_us : phi_us;
-  const int32_t warn_us  = (int32_t)(sentai_cam_vblank_us() / 2u);
-  const int32_t clear_us = (int32_t)(sentai_cam_vblank_us() / 4u);
+  // EXP-s289 (AgentNeon's audit, 2026-12-07): with the flip in the middle of the blanking the labels stay right
+  // for |phase| < VBLANK/2 minus a few us.  Warning at VBLANK/2 therefore came only after the flips had begun
+  // to hit the other sensor's lines, and 5-10 s of such flips (pairs mode hides them) once left the labels
+  // inverted after the restore.  Warn at VBLANK/4 (135 us at VGA45: 5 lines of margin), clear at VBLANK/8, and
+  // a severe excursion (> VBLANK/2 - 40 us) asks for the trim at once.
+  const int32_t vb = (int32_t)sentai_cam_vblank_us();
+  const int32_t warn_us  = vb / 4;
+  const int32_t clear_us = vb / 8;
+  const bool severe = (a > vb / 2 - 40);
   if (a > warn_us) {
     g_cam_phase_excursions++;
     if (!g_cam_phase_drifting) {
       g_cam_phase_drifting = 1;
       g_cam_phase_drift_cnt++;
       // Protect consumers until the phase is back: re-arm the dirty skip.
-      if (g_cam_fullrate) { g_cam_ratio_unit = 2; g_cam_dirty_consecutive_n = 1; }
+      if (g_cam_fullrate) {                        // dirty skip on before pairs mode, both seen by the CSI interrupt together
+        taskENTER_CRITICAL(); g_cam_dirty_consecutive_n = 1; g_cam_ratio_unit = 2; taskEXIT_CRITICAL();
+      }
       SERR_LOG(SERR_CAM_PHASE_DRIFT, (uint32_t)phi_us);
     }
-    // Two consecutive excursions -> ask cam_tune for one blind trim.
-    if (g_cam_phase_excursions >= 2u && g_cam_autotune_enabled && s_cam_autotune_task) {
+    // Two consecutive excursions (or one severe) -> ask cam_tune for one blind trim.
+    if ((g_cam_phase_excursions >= 2u || severe) && g_cam_autotune_enabled && s_cam_autotune_task) {
       g_cam_autotune_req_phi = phi_us;
       xTaskNotifyGive(s_cam_autotune_task);
     }
   } else {
     g_cam_phase_excursions = 0;
+    if (a >= clear_us && g_cam_phase_drifting && g_cam_autotune_enabled && s_cam_autotune_task) {
+      g_cam_autotune_req_phi = phi_us;             // between clear and warn while protecting: trim, else it never restores
+      xTaskNotifyGive(s_cam_autotune_task);
+    }
     if (a < clear_us && g_cam_phase_drifting) {
       g_cam_phase_drifting = 0;
-      if (g_cam_fullrate) { g_cam_dirty_consecutive_n = 0; g_cam_ratio_unit = 1; }
+      if (g_cam_fullrate) { taskENTER_CRITICAL(); g_cam_dirty_consecutive_n = 0; g_cam_ratio_unit = 1; taskEXIT_CRITICAL(); }
       SERR_LOG(SERR_CAM_PHASE_DRIFT_END, (uint32_t)phi_us);
     }
   }

@@ -377,3 +377,11 @@ before arming), logs `fly_*.log`.
   channel, it does not report it per frame: no hardware label. (4) Diagnostics left in: interrupt trace in
   the CSI / flip interrupts (2 stores and a compare each), label counters in the frame hook, content oracle
   in the map task (off unless task_info(39)).
+
+**Drift monitor (build 1997, AgentNeon's audit `agent2/cam_label_root/trim_restore_audit.md`, reproduced).**
+The warning came at VBLANK/2, i.e. only once the flips already hit the other sensor's lines; pairs mode hid
+that for 5-10 s and one restore left the labels inverted. Now: warn at VBLANK/4, clear at VBLANK/8, a severe
+excursion (> VBLANK/2 - 40 us) asks for the trim at once, a phase stuck between clear and warn while protecting
+is trimmed, mode switches are written in one critical section, flip delay VBLANK/2 - 4 us (pin moves ~4 us
+after the compare). Ground: six steps of 5-6 lines (phase to +226..+230 / -214..-273 us): 0 wrong labels in
+~15 000 frames, phase back to 0-11 us within 10 s each time; the boot phase (62-75 us) is now trimmed to < 10 us.
