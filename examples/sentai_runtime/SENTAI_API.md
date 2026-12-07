@@ -1459,33 +1459,18 @@ print("Ready!")
 
 ---
 
-## Mounting LittleFS on Linux
+## Mounting the User Partition via USB Mass Storage (FAT32)
 
-The board's NAND flash is split into two LittleFS partitions:
+The board's NAND flash is split into two partitions:
 
-| Partition | Blocks     | Size   | Contents                         |
-|-----------|------------|--------|----------------------------------|
-| System    | 12–75      | 8 MB   | `default.elf`, system config     |
-| **User**  | **76–523** | **~56 MB** | Models, images, user data     |
+| Partition | Blocks     | Size       | Filesystem            | Contents                      |
+|-----------|------------|------------|-----------------------|-------------------------------|
+| System    | 12–75      | 8 MB       | LittleFS              | `default.elf`, system config  |
+| **User**  | **76–523** | **~56 MB** | **FileX / LevelX (FAT)** | Models, images, user data  |
 
-**Only the User partition is exposed via USB mass storage.** The system partition (with `default.elf`) is completely isolated and cannot be corrupted from the host.
+**Only the User partition is exposed via USB mass storage.** The system partition (with `default.elf`) is completely isolated and cannot be corrupted from the host. Because the user partition uses standard FAT (via FileX/LevelX), it mounts natively on Linux, macOS, and Windows with no FUSE driver required.
 
-You can mount the user partition on Linux using `littlefs-fuse`.
-
-### Build littlefs-fuse
-
-> **Important**: Use the littlefs-fuse copy bundled in the coralmicro repo — it has
-> LittleFS **v2.0** on-disk format, matching the firmware. Do NOT use upstream
-> `littlefs-fuse` v2.6+ which writes **v2.1** metadata that the board cannot mount.
-
-```bash
-sudo apt install libfuse-dev build-essential
-cd /path/to/coralmicro/third_party/littlefs-fuse
-make -j$(nproc)
-sudo cp lfs /usr/local/bin/littlefs-fuse
-```
-
-### Identify the USB block device
+### Enable USB mass storage & identify the block device
 
 Enable USB mass storage from the Python REPL:
 
@@ -1499,66 +1484,39 @@ Then on the Linux host:
 
 ```bash
 lsblk
-# Look for a new device (usually /dev/sda) with no partitions.
-# Size should be ~64 MB (the board's NAND flash).
+# Look for a new removable device (usually /dev/sdX, ~56 MB).
 # You can also check dmesg:
 dmesg | tail -10
-# Look for: "scsi ... Direct-Access NXP SEMIHOST ..."
 ```
 
-### Mount
-
-The LittleFS parameters must match the **user partition** configuration exactly:
-
-| Parameter      | Value    |
-|----------------|----------|
-| block_size     | 131072   |
-| read_size      | 2048     |
-| prog_size      | 2048     |
-| block_count    | **448**  |
-| cache_size     | 2048     |
-| lookahead_size | 2048     |
+### Mount natively as FAT
 
 ```bash
 sudo mkdir -p /mnt/sentai
-
-sudo littlefs-fuse \
-  --block_size=131072 \
-  --read_size=2048 \
-  --prog_size=2048 \
-  --block_count=448 \
-  --cache_size=2048 \
-  --lookahead_size=2048 \
-  -o allow_other \
-  /dev/sda /mnt/sentai
-```
-
-> **`-o allow_other`** allows non-root users to access the mount. Requires `user_allow_other` in `/etc/fuse.conf`.
-
-Verify:
-
-```bash
+sudo mount -o uid=$(id -u),gid=$(id -g) /dev/sdX /mnt/sentai
 ls /mnt/sentai/
-# Should show the board's filesystem contents
 ```
 
 ### Copy files
 
 ```bash
 # Upload a model
-sudo cp my_model.tflite /mnt/sentai/models/
+cp my_model.tflite /mnt/sentai/models/
 
 # Upload test images
-sudo mkdir -p /mnt/sentai/images
-sudo cp test.jpg /mnt/sentai/images/
+mkdir -p /mnt/sentai/images
+cp test.jpg /mnt/sentai/images/
 
 # Download logs
 cp /mnt/sentai/log.txt ~/
 ```
 
-### Unmount
+### Unmount & return control to firmware
+
+Always unmount and flush buffers on the host **before** disabling the USB drive so the board's FileX driver sees a consistent FAT filesystem:
 
 ```bash
+sync
 sudo umount /mnt/sentai
 ```
 
@@ -1569,48 +1527,15 @@ Then disable USB drive from the REPL:
 0
 ```
 
-### Quick-mount script
-
-Save as `~/mount_sentai.sh`:
-
-```bash
-#!/bin/bash
-DEV=${1:-/dev/sda}
-MNT=${2:-/mnt/sentai}
-
-sudo mkdir -p "$MNT"
-sudo littlefs-fuse \
-  --block_size=131072 \
-  --read_size=2048 \
-  --prog_size=2048 \
-  --block_count=448 \
-  --cache_size=2048 \
-  --lookahead_size=2048 \
-  -o allow_other \
-  "$DEV" "$MNT"
-
-echo "Mounted $DEV at $MNT"
-ls "$MNT"
-```
-
-```bash
-chmod +x ~/mount_sentai.sh
-~/mount_sentai.sh              # uses /dev/sda, /mnt/sentai
-~/mount_sentai.sh /dev/sdb     # custom device
-```
-
 ### Troubleshooting
 
 | Problem | Solution |
 |---------|----------|
-| `mount: wrong fs type` | Device is not LittleFS or parameters are wrong. Double-check `block_size` etc. |
-| `Found older minor version v2.0 < v2.1` | You built littlefs-fuse from upstream (v2.1). **Use the copy in `third_party/littlefs-fuse/`** which is v2.0 matching the firmware. v2.1 writes metadata the board can't read → mount fails → data lost. |
-| `Transport endpoint is not connected` | Board was reset while mounted. Unmount (`sudo umount -f /mnt/sentai`) and remount. |
-| `Permission denied` on files | Use `sudo` for all operations, or add `user_allow_other` to `/etc/fuse.conf`. |
-| Device not appearing | Check `sentai.usb.drive(1)` was called. Try a different USB cable/port. Check `dmesg`. |
-| `FUSE: failed to exec fusermount` | Install fuse: `sudo apt install fuse` |
-| `sentai.fs.ls("/")` returns `[]` after USB | Always `sudo umount /mnt/sentai` **before** calling `sentai.usb.drive(0)`. If data is lost, the LFS version mismatch is likely the cause — rebuild littlefs-fuse from the repo. To recover: `sentai.fs.format()`. |
-| `OSError: flash busy` | Call `sentai.usb.drive(0)` first. All filesystem functions raise this error while USB drive is active. |
+| `mount: wrong fs type` | Verify you targeted the SentAI USB block device from `lsblk` / `dmesg`. If the user partition was never formatted, call `sentai.usb.drive(0)` then `sentai.fs.format()`. |
+| Device not appearing | Check `sentai.usb.drive(1)` was called. Try a different USB cable/port and check `dmesg`. |
+| `Permission denied` on files | Mount with `-o uid=$(id -u),gid=$(id -g)` so files are owned by your user. |
+| `sentai.fs.ls("/")` missing recent files | Always run `sync && sudo umount /mnt/sentai` **before** calling `sentai.usb.drive(0)`. |
+| `OSError: flash busy` | Call `sentai.usb.drive(0)` first. All onboard filesystem functions raise this error while USB mass storage is active. |
 
 ---
 
