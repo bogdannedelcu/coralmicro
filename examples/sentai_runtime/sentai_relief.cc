@@ -36,9 +36,11 @@ constexpr int MAXC = SENTAI_RELIEF_MAX_CORNERS, MAXNB = SENTAI_RELIEF_MAX_NB;
 constexpr int GRID = SENTAI_RELIEF_GRID, BINS = SENTAI_RELIEF_BINS;
 constexpr int MAX_LEVELS = 3;
 constexpr int LEVELS = 1;
-constexpr int LK_HALF = 4;
-constexpr int LK_N = 2 * LK_HALF + 1;
-constexpr int LK_AREA = LK_N * LK_N;
+constexpr int LK_HALF_MAX = 4;
+constexpr int LK_N_MAX = 2 * LK_HALF_MAX + 1;
+constexpr int LK_AREA = LK_N_MAX * LK_N_MAX;
+constexpr float HI_ALT_M = 9.0f;
+int g_lk_half = LK_HALF_MAX;
 constexpr int LK_MAX_ITER = 8;
 constexpr int MAX_CAND = 4800;
 constexpr int RANSAC_ITERS = 60;
@@ -64,16 +66,18 @@ constexpr float RANSAC_PX = 0.7f;
 // to exchanged camera labels, not to this gate (see swap_guard in sentai_relief_task.cc).  The weighted fit
 // below stays on.  Candidate replacement: agent2/safe_neg_gate (G1_B5), reproduced on the host, not flown.
 #ifndef SENTAI_RELIEF_NEG_GATE
-#define SENTAI_RELIEF_NEG_GATE 0
+#define SENTAI_RELIEF_NEG_GATE 1
 #endif
 constexpr bool NEG_GATE = SENTAI_RELIEF_NEG_GATE != 0;
 #ifndef SENTAI_RELIEF_NEG_WEIGHT
 #define SENTAI_RELIEF_NEG_WEIGHT 2
 #endif
 constexpr int NEG_WEIGHT = SENTAI_RELIEF_NEG_WEIGHT;            // ground fit: each corner below the model costs this many inliers (0 = off)
-// Pair dropped when corners below the ground are more than NEG_SHARE of all and more than NEG_RATIO x those
-// above it (0.08 / 0.7 without the weighted fit, 0.10 / 1.0 with it; AgentNeon, agent2/f2_diag).
-constexpr float NEG_SHARE = NEG_WEIGHT > 0 ? 0.10f : 0.08f, NEG_RATIO = NEG_WEIGHT > 0 ? 1.0f : 0.7f;
+// Empty-ground-safe crowd-hijack gate (G1_B5; AgentNeon, agent2/safe_neg_gate): drop pair only when a real
+// epipolar-coherent population (|perp| <= RANSAC_PX) sits physically below the ground model (-3.5 m < h < -0.6 m
+// and pr < -0.50 px, at least NEG_MIN_N corners and > NEG_SHARE of n_ok; no ratio to n_pos).
+constexpr float NEG_SHARE = 0.12f, NEG_PX_MIN = 0.50f, NEG_H_MIN = 0.60f, NEG_H_MAX = 3.50f;
+constexpr int NEG_MIN_N = 6;
 constexpr float INLIER_MIN = 0.42f;
 constexpr float SCALE_MIN = 0.72f, SCALE_MAX = 1.25f;
 constexpr float EIG_RATIO = 20.0f;
@@ -231,7 +235,7 @@ bool patch_rot(const uint8_t* im, int w, int h, float wx_c, float wy_c, int half
     return true;
 }
 
-int detect_corners(const uint8_t* im, float (*out)[2]) {
+int detect_corners(const uint8_t* im, float (*out)[2], float alt) {
     const float cx = (W - 1) * 0.5f, cy = (H - 1) * 0.5f;
     const int x0 = static_cast<int>(cx - RIM * W * 0.5f) - 1, x1 = static_cast<int>(cx + RIM * W * 0.5f) + 2;
     const int y0 = static_cast<int>(cy - RIM * H * 0.5f) - 1, y1 = static_cast<int>(cy + RIM * H * 0.5f) + 2;
@@ -261,7 +265,7 @@ int detect_corners(const uint8_t* im, float (*out)[2]) {
             if (un * un + vn * vn < RIM * RIM && e > vmax) vmax = e;
         }
     }
-    const float thr = 0.01f * vmax;
+    const float thr = (alt > HI_ALT_M ? 0.003f : 0.01f) * vmax;
     int nc = 0;
     for (int y = y0 + 1; y < y1; ++y) {
         for (int x = x0 + 1; x < x1; ++x) {
@@ -312,8 +316,9 @@ int detect_corners(const uint8_t* im, float (*out)[2]) {
 }
 
 void precompute_key_templates(const Pyr& pyr_s, int nc) {
-    int16_t raw[(LK_N + 2) * (LK_N + 2)];
-    const int n2 = LK_N + 2;
+    const int lk_half = g_lk_half, lk_n = 2 * lk_half + 1, lk_area = lk_n * lk_n;
+    int16_t raw[(LK_N_MAX + 2) * (LK_N_MAX + 2)];
+    const int n2 = lk_n + 2;
     const float k = 1.0f / (64.0f * 64.0f);
     const float kb = 1.0f / (32.0f * 64.0f);
     for (int i = 0; i < nc; ++i) {
@@ -326,8 +331,8 @@ void precompute_key_templates(const Pyr& pyr_s, int nc) {
             bool got = false;
             if (lv == 0) {
                 // Exact integer corner! Zero bilinear math needed!
-                const int ix = static_cast<int>(px) - (LK_HALF + 1);
-                const int iy = static_cast<int>(py) - (LK_HALF + 1);
+                const int ix = static_cast<int>(px) - (lk_half + 1);
+                const int iy = static_cast<int>(py) - (lk_half + 1);
                 if (ix >= 0 && iy >= 0 && ix + n2 <= W && iy + n2 <= H) {
                     for (int r = 0; r < n2; ++r) {
                         const uint8_t* p = pyr_s.lv[0] + (iy + r) * W + ix;
@@ -337,17 +342,17 @@ void precompute_key_templates(const Pyr& pyr_s, int nc) {
                     got = true;
                 }
             } else {
-                got = patch(pyr_s.lv[lv], pyr_s.w[lv], pyr_s.h[lv], cx, cy, LK_HALF + 1, raw);
+                got = patch(pyr_s.lv[lv], pyr_s.w[lv], pyr_s.h[lv], cx, cy, lk_half + 1, raw);
             }
             if (!got) continue;
             int64_t sxx = 0, sxy = 0, syy = 0;
-            for (int r = 0; r < LK_N; ++r) {
+            for (int r = 0; r < lk_n; ++r) {
                 const int16_t* t = raw + (r + 1) * n2 + 1;
-                for (int c = 0; c < LK_N; ++c) {
+                for (int c = 0; c < lk_n; ++c) {
                     const int dx = t[c + 1] - t[c - 1], dy = t[c + n2] - t[c - n2];
-                    kt.tpl[lv][r * LK_N + c] = t[c];
-                    kt.ix[lv][r * LK_N + c] = static_cast<int16_t>(dx);
-                    kt.iy[lv][r * LK_N + c] = static_cast<int16_t>(dy);
+                    kt.tpl[lv][r * lk_n + c] = t[c];
+                    kt.ix[lv][r * lk_n + c] = static_cast<int16_t>(dx);
+                    kt.iy[lv][r * lk_n + c] = static_cast<int16_t>(dy);
                     sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
                 }
             }
@@ -357,7 +362,7 @@ void precompute_key_templates(const Pyr& pyr_s, int nc) {
             const float min_eig = 0.5f * tr - rad, max_eig = 0.5f * tr + rad;
             // max_eig <= EIG_RATIO * min_eig: no corners on straight lane stripes, which slide along the
             // baseline and read as height (AgentNeon, f1 audit).
-            if (det > 1e-3f && min_eig > 1.0f * LK_AREA && max_eig <= EIG_RATIO * min_eig) {
+            if (det > 1e-3f && min_eig > 1.0f * lk_area && max_eig <= EIG_RATIO * min_eig) {
                 const float inv_kb = kb / det;
                 kt.h_xx[lv] = gyy * inv_kb;
                 kt.h_xy[lv] = gxy * inv_kb;
@@ -372,6 +377,7 @@ void precompute_key_templates(const Pyr& pyr_s, int nc) {
 bool lk_track_fwd(const Pyr& pyr_s, const Pyr& pyr_k, int ci, float px, float py,
                   float ca, float sa, float tx, float ty, float* qx, float* qy, int* out_sad) {
     (void)pyr_s; (void)ci; (void)ca; (void)sa; (void)tx; (void)ty;
+    const int lk_half = g_lk_half, lk_n = 2 * lk_half + 1, lk_area = lk_n * lk_n;
     int16_t win[LK_AREA];
     float vx = 0.0f, vy = 0.0f;
     int last_sad = 999999;
@@ -389,10 +395,10 @@ bool lk_track_fwd(const Pyr& pyr_s, const Pyr& pyr_k, int ci, float px, float py
             const float tx_l = tx * s, ty_l = ty * s;
             int it = 0;
             for (; it < LK_MAX_ITER; ++it) {
-                if (!patch_rot(pyr_k.lv[lv], pyr_k.w[lv], pyr_k.h[lv], cx + vx, cy + vy, LK_HALF, ca, sa, tx_l, ty_l, win)) { done = false; break; }
+                if (!patch_rot(pyr_k.lv[lv], pyr_k.w[lv], pyr_k.h[lv], cx + vx, cy + vy, lk_half, ca, sa, tx_l, ty_l, win)) { done = false; break; }
                 int64_t sbx = 0, sby = 0;
                 int32_t sad = 0;
-                for (int idx = 0; idx < LK_AREA; ++idx) {
+                for (int idx = 0; idx < lk_area; ++idx) {
                     const int d = tpl_p[idx] - win[idx];
                     sbx += static_cast<int32_t>(d) * ix_p[idx];
                     sby += static_cast<int32_t>(d) * iy_p[idx];
@@ -421,7 +427,8 @@ bool lk_track_fwd(const Pyr& pyr_s, const Pyr& pyr_k, int ci, float px, float py
 bool lk_track_bwd(const Pyr& pyr_k, const Pyr& pyr_s, float x1, float y1, float init_vx, float init_vy,
                   float ca, float sa, float tx, float ty, float* qx, float* qy) {
     (void)ca; (void)sa; (void)tx; (void)ty;
-    int16_t tpl[(LK_N + 2) * (LK_N + 2)], win[LK_AREA], ix[LK_AREA], iy[LK_AREA];
+    const int lk_half = g_lk_half, lk_n = 2 * lk_half + 1, lk_area = lk_n * lk_n;
+    int16_t tpl[(LK_N_MAX + 2) * (LK_N_MAX + 2)], win[LK_AREA], ix[LK_AREA], iy[LK_AREA];
     const int start_lv = 0;
     float vx = init_vx, vy = init_vy;
     for (int lv = start_lv; lv >= 0; --lv) {
@@ -429,15 +436,15 @@ bool lk_track_bwd(const Pyr& pyr_k, const Pyr& pyr_s, float x1, float y1, float 
         const float cx = x1 * s, cy = y1 * s;
         const float tx_l = tx * s, ty_l = ty * s;
         bool done = false;
-        const bool got_t = patch_rot(pyr_k.lv[lv], pyr_k.w[lv], pyr_k.h[lv], cx, cy, LK_HALF + 1, ca, sa, tx_l, ty_l, tpl);
+        const bool got_t = patch_rot(pyr_k.lv[lv], pyr_k.w[lv], pyr_k.h[lv], cx, cy, lk_half + 1, ca, sa, tx_l, ty_l, tpl);
         if (got_t) {
             int64_t sxx = 0, sxy = 0, syy = 0;
-            const int n2 = LK_N + 2;
-            for (int r = 0; r < LK_N; ++r) {
+            const int n2 = lk_n + 2;
+            for (int r = 0; r < lk_n; ++r) {
                 const int16_t* t = tpl + (r + 1) * n2 + 1;
-                for (int c = 0; c < LK_N; ++c) {
+                for (int c = 0; c < lk_n; ++c) {
                     const int dx = t[c + 1] - t[c - 1], dy = t[c + n2] - t[c - n2];
-                    ix[r * LK_N + c] = static_cast<int16_t>(dx); iy[r * LK_N + c] = static_cast<int16_t>(dy);
+                    ix[r * lk_n + c] = static_cast<int16_t>(dx); iy[r * lk_n + c] = static_cast<int16_t>(dy);
                     sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
                 }
             }
@@ -445,21 +452,21 @@ bool lk_track_bwd(const Pyr& pyr_k, const Pyr& pyr_s, float x1, float y1, float 
             const float gxx = static_cast<float>(sxx) * k, gxy = static_cast<float>(sxy) * k, gyy = static_cast<float>(syy) * k;
             const float det = gxx * gyy - gxy * gxy;
             const float min_eig = 0.5f * (gxx + gyy) - sqrtf(0.25f * (gxx - gyy) * (gxx - gyy) + gxy * gxy);
-            if (det > 1e-3f && min_eig > 1.0f * LK_AREA) {
+            if (det > 1e-3f && min_eig > 1.0f * lk_area) {
                 const float inv = 1.0f / det;
                 const float kb = 1.0f / (32.0f * 64.0f);
                 done = true;
                 int it = 0;
                 for (; it < LK_MAX_ITER; ++it) {
-                    if (!patch(pyr_s.lv[lv], pyr_s.w[lv], pyr_s.h[lv], cx + vx, cy + vy, LK_HALF, win)) { done = false; break; }
+                    if (!patch(pyr_s.lv[lv], pyr_s.w[lv], pyr_s.h[lv], cx + vx, cy + vy, lk_half, win)) { done = false; break; }
                     int64_t sbx = 0, sby = 0;
-                    for (int r = 0; r < LK_N; ++r) {
+                    for (int r = 0; r < lk_n; ++r) {
                         const int16_t* t = tpl + (r + 1) * n2 + 1;
-                        const int16_t* wr = win + r * LK_N;
-                        const int16_t* gxr = ix + r * LK_N;
-                        const int16_t* gyr = iy + r * LK_N;
+                        const int16_t* wr = win + r * lk_n;
+                        const int16_t* gxr = ix + r * lk_n;
+                        const int16_t* gyr = iy + r * lk_n;
                         int32_t rx = 0, ry = 0;
-                        for (int c = 0; c < LK_N; ++c) {
+                        for (int c = 0; c < lk_n; ++c) {
                             const int d = t[c] - wr[c];
                             rx += d * gxr[c]; ry += d * gyr[c];
                         }
@@ -633,7 +640,8 @@ int select_neighbours(uint32_t s, uint32_t* nb) {
         const sentai_relief_pose_t& pk = g->pose[ring_slot(k)];
         if (pk.alt < ALT_MIN || pk.alt > ALT_MAX || fabsf(pk.alt - ps.alt) > DALT_MAX) continue;
         const float b = hypotf(pk.n - ps.n, pk.e - ps.e);
-        if (b < BASE_MIN * ps.alt || b > BASE_MAX * ps.alt) continue;
+        const float bmin = ps.alt > HI_ALT_M ? 0.06f : BASE_MIN;
+        if (b < bmin * ps.alt || b > BASE_MAX * ps.alt) continue;
         int j = n++;
         for (; j > 0 && bl[j - 1] > b; --j) { bl[j] = bl[j - 1]; fr[j] = fr[j - 1]; }
         bl[j] = b; fr[j] = k;
@@ -730,12 +738,16 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
     // "ground", which nothing is.  Such a pair is dropped.  Found and tuned by AgentNeon (agent2/f2_diag).
     if (NEG_GATE) {
         const float bn = hypotf(bpx, bpy) + 1e-6f, ux = bpx / bn, uy = bpy / bn;
-        int n_neg = 0, n_pos = 0;
+        const float b160 = hypotf(b160x, b160y);
+        const float pr_hi = -fmaxf(NEG_PX_MIN, b160 * NEG_H_MIN / (zs + NEG_H_MIN));
+        const float pr_lo = -b160 * NEG_H_MAX / (zs + NEG_H_MAX);
+        int n_neg = 0;
         for (int i = 0; i < n_ok; ++i) {
-            const float pr = (rx[i] - zx) * ux + (ry[i] - zy) * uy;
-            if (pr < -RANSAC_PX) ++n_neg; else if (pr > RANSAC_PX) ++n_pos;
+            const float dx = rx[i] - zx, dy = ry[i] - zy;
+            const float pr = dx * ux + dy * uy, perp = fabsf(-dx * uy + dy * ux);
+            if (perp <= RANSAC_PX && pr < pr_hi && pr > pr_lo) ++n_neg;
         }
-        if (static_cast<float>(n_neg) > NEG_SHARE * static_cast<float>(n_ok) && static_cast<float>(n_neg) > NEG_RATIO * static_cast<float>(n_pos)) { g->st.pairs_neg_fail++; return false; }
+        if (n_neg >= NEG_MIN_N && static_cast<float>(n_neg) > NEG_SHARE * static_cast<float>(n_ok)) { g->st.pairs_neg_fail++; return false; }
     }
     g->st.yaw_err_sum += yerr; g->st.yaw_err_n++;
     // Along-track test of the pose time stamp: in a turn, a pose that is d metres ahead of the image along
@@ -777,6 +789,8 @@ bool solve_pair(uint32_t s, uint32_t k, const Pyr& pyr_s, int nc) {
 constexpr float DENSE_MIN_BASE = 4.5f, DENSE_MARGIN = 0.06f, DENSE_REG = 16.0f;
 constexpr float DENSE_VETO = 0.045f;              // mean margin of a cell from which it counts as an obstacle (set on r4 / r7, held out s4)
 constexpr int DENSE_MIN_PIX = 9;                  // scaled from 20 for stride=3 (2.25x fewer pixels)
+constexpr int DENSE_CTR_PIX = 36;                 // U8_MONO* center dense count (80 * 4/9 for stride=3)
+constexpr int DENSE_NB_PIX = 18;                  // U8_MONO* neighbour dense count (40 * 4/9 for stride=3)
 constexpr int DENSE_STRIDE = 3;
 constexpr float DENSE_C0_SKIP = 0.11f;            // contrast-invariant ground-match early-out: c0 - 16/(vs+16) <= 0.11
 constexpr float DENSE_HYP[DHYP] = {0.0f, 0.5f, 1.0f, 1.5f, 2.2f, -0.5f};
@@ -1028,7 +1042,8 @@ int solve_keyframe(uint32_t s) {
     const uint8_t* im = g->img[ring_slot(s)];
     g->st.us_corners = 0; g->st.us_warp = 0; g->st.us_track = 0; g->st.us_plane = 0;
     const uint32_t t_k = now_us();
-    const int nc = detect_corners(im, g->p0);
+    g_lk_half = ps.alt > HI_ALT_M ? 3 : LK_HALF_MAX;
+    const int nc = detect_corners(im, g->p0, ps.alt);
     g->st.us_corners = now_us() - t_k;
     g->st.last_corners = static_cast<uint32_t>(nc);
     if (nc < MIN_CORNERS) { g->st.key_no_corners++; return 0; }
@@ -1075,7 +1090,7 @@ extern "C" {
 
 size_t sentai_relief_arena_bytes(void) { return sizeof(Ctx); }
 
-int sentai_relief_init(void* arena, size_t bytes, float n0, float e0) {
+RELIEF_COLD int sentai_relief_init(void* arena, size_t bytes, float n0, float e0) {
     if (arena == nullptr || bytes < sizeof(Ctx) || (reinterpret_cast<uintptr_t>(arena) & 7u) != 0) return SENTAI_RELIEF_E_ARG;
     if (!isfinite(n0) || !isfinite(e0)) return SENTAI_RELIEF_E_ARG;
     g = static_cast<Ctx*>(arena);
@@ -1087,7 +1102,7 @@ int sentai_relief_init(void* arena, size_t bytes, float n0, float e0) {
 
 size_t sentai_relief_dense_bytes(void) { return sizeof(Dense); }
 
-int sentai_relief_set_dense(void* arena, size_t bytes) {
+RELIEF_COLD int sentai_relief_set_dense(void* arena, size_t bytes) {
     if (gm == nullptr || gm->magic != MAGIC) return SENTAI_RELIEF_E_ARG;
     if (arena == nullptr) { gd = nullptr; return SENTAI_RELIEF_OK; }
     if (bytes < sizeof(Dense) || (reinterpret_cast<uintptr_t>(arena) & 7u) != 0) return SENTAI_RELIEF_E_ARG;
@@ -1097,7 +1112,7 @@ int sentai_relief_set_dense(void* arena, size_t bytes) {
     return SENTAI_RELIEF_OK;
 }
 
-int sentai_relief_add_camera(void* arena, size_t bytes) {
+RELIEF_COLD int sentai_relief_add_camera(void* arena, size_t bytes) {
     if (gm == nullptr || gm->magic != MAGIC) return SENTAI_RELIEF_E_ARG;
     if (arena == nullptr || arena == gm || bytes < sizeof(Ctx) || (reinterpret_cast<uintptr_t>(arena) & 7u) != 0) return SENTAI_RELIEF_E_ARG;
     Ctx* c = static_cast<Ctx*>(arena);
@@ -1113,13 +1128,13 @@ int sentai_relief_select(int cam) {
     return SENTAI_RELIEF_OK;
 }
 
-int sentai_relief_set_yaw_offset(float rad) {
+RELIEF_COLD int sentai_relief_set_yaw_offset(float rad) {
     if (g == nullptr || g->magic != MAGIC || !(rad > -0.3f && rad < 0.3f)) return SENTAI_RELIEF_E_ARG;
     g->yaw_off = rad;
     return SENTAI_RELIEF_OK;
 }
 
-int sentai_relief_set_max_yaw_change(float rad) {
+RELIEF_COLD int sentai_relief_set_max_yaw_change(float rad) {
     if (g == nullptr || g->magic != MAGIC || !(rad >= 0.0f && rad < 4.0f)) return SENTAI_RELIEF_E_ARG;
     g->max_dyaw = rad;
     return SENTAI_RELIEF_OK;
@@ -1195,7 +1210,7 @@ void sentai_relief_rectify_fwd(const uint8_t* src320, float roll, float pitch, c
     }
 }
 
-int sentai_relief_set_camera(float ku, float kv, float u_off_px, float v_off_px) {
+RELIEF_COLD int sentai_relief_set_camera(float ku, float kv, float u_off_px, float v_off_px) {
     if (g == nullptr || g->magic != MAGIC) return SENTAI_RELIEF_E_ARG;
     if (!(ku > 0.1f && ku < 2.0f && kv > 0.1f && kv < 2.0f) || !isfinite(u_off_px) || !isfinite(v_off_px)) return SENTAI_RELIEF_E_ARG;
     g->ku = ku; g->kv = kv; g->u_off = u_off_px; g->v_off = v_off_px;
@@ -1223,7 +1238,7 @@ int sentai_relief_push(const uint8_t* img160, const sentai_relief_pose_t* pose) 
     return solve_keyframe(s);
 }
 
-int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) {
+RELIEF_COLD int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) {
     if (gm == nullptr || gm->magic != MAGIC || h_m == nullptr || gi < 0 || gi >= GRID || gj < 0 || gj >= GRID || pct < 1 || pct > 100)
         return SENTAI_RELIEF_E_ARG;
     const uint8_t* cell = gm->hist[gi][gj];
@@ -1243,21 +1258,35 @@ int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) {
 // Landing rule (AgentNeon, landing_rules; checked with pad_pick.py on six flights): a cell is safe when its
 // 90th percentile is below 0.3 m and none of its 4 neighbours is flagged at 0.5 m (85th percentile).  A cell
 // that holds ground and the skirt of an obstacle reads low itself, but its neighbour gives it away.
+static inline bool dense_is_obs(int gi, int gj) {
+    return gd != nullptr && gi >= 0 && gi < GRID && gj >= 0 && gj < GRID &&
+           gd->rn[gi][gj] >= DENSE_MIN_PIX &&
+           gd->rsum[gi][gj] >= DENSE_VETO * static_cast<float>(gd->rn[gi][gj]);
+}
+
+// Monotonic sparse/dense safe-cell rule (U8_MONO*; AgentNeon, agent2/safe_rule_b1980; rescaled 4/9 for stride=3).
+// Falls back bit-exact to b1988 when dense evidence is off (gd == nullptr).
 RELIEF_COLD int sentai_relief_cell_safe(int gi, int gj) {
+    if (gm == nullptr || gm->magic != MAGIC || gi < 0 || gi >= GRID || gj < 0 || gj >= GRID) return 0;
     float h = 0.0f;
-    // At least 5 points: cells with fewer are near chance (EXP-s289: wrong 1 m squares on five flights 7 of 303
-    // with 2 points, 2 of 206 with 5).
-    if (sentai_relief_cell(gi, gj, 90, 5, &h) != 1 || h >= 0.3f) return 0;
-    if (gd != nullptr && gd->rn[gi][gj] >= DENSE_MIN_PIX && gd->rsum[gi][gj] >= DENSE_VETO * static_cast<float>(gd->rn[gi][gj])) return 0;   // dense evidence of an obstacle
-    // The 4 neighbours: each must have been seen (unknown is not free: flight z1 chose a pad whose corner
-    // touched an unseen cell with a person in it) and must stay below 0.5 m at the 85th percentile (a cell that
-    // holds ground and the skirt of an obstacle reads low itself, but its neighbour gives it away).  Seven
-    // board flights, 1 m squares of safe cells with an obstacle in the plaza scan: 35 of 252 without the
-    // "seen" condition, 2 of 83 with it.  Stricter neighbour tests (90th percentile, dense flag) only lost
-    // free space.
+    if (sentai_relief_cell(gi, gj, 90, 1, &h) == 1 && h >= 0.3f) return 0;
+    const bool ctr_sp = sentai_relief_cell(gi, gj, 90, 5, &h) == 1;
+    const bool ctr_dn = gd != nullptr && gd->rn[gi][gj] >= DENSE_CTR_PIX;
+    if (!ctr_sp && !ctr_dn) return 0;
+    for (int di = -1; di <= 1; ++di)
+        for (int dj = -1; dj <= 1; ++dj)
+            if (dense_is_obs(gi + di, gj + dj)) return 0;
     static const int8_t d[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-    for (int k = 0; k < 4; ++k)
-        if (sentai_relief_cell(gi + d[k][0], gj + d[k][1], 85, 2, &h) != 1 || h >= 0.5f) return 0;
+    for (int k = 0; k < 4; ++k) {
+        const int ni = gi + d[k][0], nj = gj + d[k][1];
+        if (ni < 0 || ni >= GRID || nj < 0 || nj >= GRID) return 0;
+        if (sentai_relief_cell(ni, nj, 85, 2, &h) == 1) {
+            if (h >= 0.5f) return 0;
+        } else {
+            if (gd == nullptr || gd->rn[ni][nj] < DENSE_NB_PIX) return 0;
+            if (sentai_relief_cell(ni, nj, 90, 1, &h) == 1 && h >= 0.3f) return 0;
+        }
+    }
     return 1;
 }
 
@@ -1344,7 +1373,7 @@ RELIEF_COLD int sentai_relief_pop_dirty_chunk(uint32_t now_ms, uint32_t min_gap_
 
 void sentai_relief_set_clock(uint32_t (*now_us_fn)(void)) { g_clock = now_us_fn; }
 
-int sentai_relief_residual(int gi, int gj, float* mean, int* n) {
+RELIEF_COLD int sentai_relief_residual(int gi, int gj, float* mean, int* n) {
     if (gm == nullptr || gm->magic != MAGIC || mean == nullptr || n == nullptr || gi < 0 || gi >= GRID || gj < 0 || gj >= GRID) return SENTAI_RELIEF_E_ARG;
     if (gd == nullptr) { *n = 0; *mean = 0.0f; return SENTAI_RELIEF_E_ARG; }     // dense evidence not switched on
     *n = gd->rn[gi][gj];
@@ -1352,7 +1381,7 @@ int sentai_relief_residual(int gi, int gj, float* mean, int* n) {
     return SENTAI_RELIEF_OK;
 }
 
-int sentai_relief_get_stats(sentai_relief_stats_t* out) {
+RELIEF_COLD int sentai_relief_get_stats(sentai_relief_stats_t* out) {
     if (g == nullptr || g->magic != MAGIC || out == nullptr) return SENTAI_RELIEF_E_ARG;
     *out = g->st;
     return SENTAI_RELIEF_OK;
