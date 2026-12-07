@@ -501,10 +501,15 @@ extern "C" void sentai_fs_task_start(void) {
         xTaskCreate(LfsTaskFn, "lfs_task", LFS_TASK_STACK, nullptr,
                     LFS_TASK_PRIORITY, nullptr) != pdPASS) {
         // HTTP /api/* is served through this task; without it every request
-        // times out.  Say so once instead of failing silently.
+        // times out.  Delete/null s_req_queue so sentai_fs_try_serve() fails
+        // fast instead of blocking tcpip_thread on a dead queue (Slice 1).
         printf("[fs_task] ERROR: start failed (mutex=%p queue=%p) -- "
                "HTTP file API unavailable\r\n",
                (void*)s_lfs_mutex, (void*)s_req_queue);
+        if (s_req_queue != nullptr) {
+            vQueueDelete(s_req_queue);
+            s_req_queue = nullptr;
+        }
         return;
     }
 

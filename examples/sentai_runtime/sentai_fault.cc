@@ -90,15 +90,23 @@ static __attribute__((noreturn)) void fault_system_reset(void) {
     for (;;) {}
 }
 
-// Return the exclusive end address of the valid readable RAM region containing
-// `addr`, or 0 if `addr` does not point into a valid stack-bearing RAM region
-// (DTCM, OCRAM, or SDRAM).  Prevents nested HardFault / CPU lockup on a
-// corrupted PSP/MSP or upward stack scan past __StackTop (FLT-C1, FLT-H1).
-static uint32_t fault_ram_region_end(uint32_t addr, bool sdram_ok) {
-    if (addr >= 0x20000000UL && addr < 0x20040000UL) return 0x20040000UL; // DTCM (ends at __StackTop)
-    if (addr >= 0x20240000UL && addr < 0x20340000UL) return 0x20340000UL; // OCRAM1+2
-    if (sdram_ok && addr >= 0x80000000UL && addr < 0x84000000UL) return 0x84000000UL; // 64 MB SDRAM
-    return 0UL;
+// Return the [start, end) bounds of the valid stack-bearing RAM region
+// containing `addr` (DTCM, OCRAM1+2, or SDRAM heap+sdram), or false if `addr`
+// is outside all valid stack regions.  Prevents nested HardFault / CPU lockup
+// on a corrupted PSP/MSP or stack dump crossing a region boundary (FLT-C1, C-04).
+static bool fault_ram_region_bounds(uint32_t addr, bool sdram_ok,
+                                    uint32_t *start, uint32_t *end) {
+    if (addr >= 0x20000000UL && addr < 0x20040000UL) {
+        *start = 0x20000000UL; *end = 0x20040000UL; return true;  // DTCM (__StackTop)
+    }
+    if (addr >= 0x20240000UL && addr < 0x20340000UL) {
+        *start = 0x20240000UL; *end = 0x20340000UL; return true;  // OCRAM1+2
+    }
+    if (sdram_ok && addr >= 0x80000000UL && addr < 0x82000000UL) {
+        *start = 0x80000000UL; *end = 0x82000000UL; return true;  // SDRAM heap + m_sdram
+    }
+    *start = 0UL; *end = 0UL;
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -212,9 +220,11 @@ extern "C" void sentai_fault_c(uint32_t *frame, uint16_t fault_code, uint32_t ex
     // a nested HardFault / CPU lockup (FLT-C1).
     const uint32_t sp = (uint32_t)(uintptr_t)frame;
     const bool stack_err = (cfsr & (CFSR_MSTKERR | CFSR_BSTKERR)) != 0UL;
-    const uint32_t region_end = fault_ram_region_end(sp, !sdram_bus_fault);
+    uint32_t region_start = 0UL, region_end = 0UL;
+    const bool in_ram = fault_ram_region_bounds(sp, !sdram_bus_fault,
+                                                &region_start, &region_end);
     const bool frame_ok = !stack_err && ((sp & 3UL) == 0UL) &&
-                          (region_end != 0UL) && ((region_end - sp) >= 32UL);
+                          in_ram && ((region_end - sp) >= 32UL);
 
     uint32_t pc = 0, lr = 0, r0 = sp, r1 = 0, r2 = 0, r3 = 0;
     if (frame_ok) {
@@ -283,7 +293,8 @@ extern "C" void sentai_fault_c(uint32_t *frame, uint16_t fault_code, uint32_t ex
     }
     fault_puts("\r\n");
     // Raw words around the frame: 8 below it (stale saves of the last switch), the frame, 16 above.
-    if (frame_ok && (((sp - 256UL) & 0xFFF00000UL) == (sp & 0xFFF00000UL))) {
+    // Strictly require [sp - 32, sp + 96) to remain within [region_start, region_end) (C-04).
+    if (frame_ok && (sp >= region_start + 32UL) && ((region_end - sp) >= 96UL)) {
         fault_puts("  raw-8..+23:");
         for (int32_t i = -8; i < 24; i++) {
             char b[10]; uint32_t n = 0; b[n++] = (i == 0 || i == 8) ? '|' : ' ';

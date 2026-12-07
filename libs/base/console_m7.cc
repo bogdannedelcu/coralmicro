@@ -97,7 +97,8 @@ void ConsoleM7::EmergencyWrite(const char* fmt, ...) {
 }
 
 void ConsoleM7::Write(char* buffer, int size) {
-  if (!tx_task_) {
+  // Never allocate heap or call non-ISR xQueueSend from interrupt context (C-07).
+  if (!tx_task_ || size <= 0 || xPortIsInsideInterrupt()) {
     return;
   }
   ConsoleMessage msg = {
@@ -349,10 +350,12 @@ bool ConsoleM7::UsbSerialOpen() {
   if (repl_target_ != ReplTarget::kUart) return false;  // USB is used by REPL
   if (usb_serial_mode_) return true;  // already open
 
-  // Flush USB RX buffer
+  // Flush USB RX buffer atomically against UsbRxHandler (Slice 1).
+  taskENTER_CRITICAL();
   usb_rx_read_ = 0;
   usb_rx_write_ = 0;
   usb_rx_available_ = 0;
+  taskEXIT_CRITICAL();
   xSemaphoreTake(usb_rx_sem_, 0);  // clear any pending signal
 
   usb_serial_mode_ = true;
@@ -360,11 +363,13 @@ bool ConsoleM7::UsbSerialOpen() {
 }
 
 void ConsoleM7::UsbSerialClose() {
+  taskENTER_CRITICAL();
   usb_serial_mode_ = false;
   // Drain pending RX
   usb_rx_read_ = 0;
   usb_rx_write_ = 0;
   usb_rx_available_ = 0;
+  taskEXIT_CRITICAL();
 }
 
 bool ConsoleM7::UsbTransmit(const uint8_t* buf, size_t len) {
@@ -436,9 +441,11 @@ void ConsoleM7::SetReplTarget(ReplTarget target) {
     rx_buffer_write_ = 0;
     rx_buffer_available_ = 0;
   }
+  taskENTER_CRITICAL();
   usb_rx_read_ = 0;
   usb_rx_write_ = 0;
   usb_rx_available_ = 0;
+  taskEXIT_CRITICAL();
   if (usb_rx_sem_) xSemaphoreTake(usb_rx_sem_, 0);
   if (rx_sem_) xSemaphoreTake(rx_sem_, 0);
 
@@ -525,13 +532,26 @@ int ConsoleM7::UartAvailable() const {
 //    names the failing CHECK (W24-T6, 2026-10-31).
 // ---------------------------------------------------------------------
 extern "C" void sentai_check_fail(const char* file, int line, const char* expr) {
-  coralmicro::ConsoleM7::GetSingleton()->EmergencyWrite(
-      "%s:%d %s was not true.\r\n", file, line, expr);
-  if (xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED) return;
+  if (xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED) {
+    coralmicro::ConsoleM7::GetSingleton()->EmergencyWrite(
+        "%s:%d %s was not true.\r\n", file, line, expr);
+    return;
+  }
+  // Persist the SRC GPR crash breadcrumb BEFORE attempting any console I/O so
+  // an ISR/critical-section fault or USB stall can never lose it (Slice 1).
   g_sentai_assert_expr = expr;
   g_sentai_assert_file = file;
   sentai_assert_fail((uint32_t)(uintptr_t)__builtin_return_address(0));
-  (*(volatile uint32_t*)0xE000ED0CUL) = (0x5FAUL << 16U) | (1UL << 2U);
+  if (!xPortIsInsideInterrupt() && (__get_PRIMASK() & 1U) == 0U &&
+      __get_BASEPRI() == 0U) {
+    coralmicro::ConsoleM7::GetSingleton()->EmergencyWrite(
+        "%s:%d %s was not true.\r\n", file, line, expr);
+  }
+  __asm volatile("dsb 0xF" ::: "memory");
+  volatile uint32_t* aircr = (volatile uint32_t*)0xE000ED0CUL;
+  uint32_t prigroup = (*aircr) & 0x00000700UL;
+  *aircr = (0x5FAUL << 16U) | prigroup | (1UL << 2U);
+  __asm volatile("dsb 0xF" ::: "memory");
   for (;;) {
   }
 }

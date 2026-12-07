@@ -1360,3 +1360,10 @@ extern "C" void sentai_power_restore_pdm_clk(void) {
     (void)g_t5838_aad.AadModeDisable();
     g_t5838_aad.RestorePdmClk();
 }
+// Disarm LIS2DUX12 wake-on-motion/tap when power_off() is refused or dry==1 (Slice 1).
+extern "C" void sentai_power_disarm_imu(void) {
+    if (!imu_lock(500u)) return;
+    g_imu.DisableEvents();
+    g_imu.ClearWakeUpInterrupt();
+    imu_unlock();
+}

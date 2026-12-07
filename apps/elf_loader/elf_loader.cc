@@ -333,7 +333,7 @@ void elfloader_SetClassHandle(class_handle_t class_handle) {
 
 usb_status_t elfloader_Handler(class_handle_t class_handle, uint32_t event,
                                void *param) {
-  uint8_t dummy = 0;
+  static uint8_t s_hid_dummy[32] __attribute__((aligned(32))) = {0};
   usb_status_t ret = kStatus_USB_Success;
   usb_device_endpoint_callback_message_struct_t *message =
       static_cast<usb_device_endpoint_callback_message_struct_t *>(param);
@@ -342,9 +342,13 @@ usb_status_t elfloader_Handler(class_handle_t class_handle, uint32_t event,
       if (message->length != USB_UNINITIALIZED_VAL_32) {
         elfloader_recv(message->buffer, message->length);
       }
+      if (SCB->CCR & SCB_CCR_DC_Msk) {
+        SCB_CleanDCache_by_Addr(reinterpret_cast<uint32_t *>(s_hid_dummy),
+                                sizeof(s_hid_dummy));
+      }
       USB_DeviceHidSend(elfloader_class_handle,
                         elfloader_hid_endpoints[kTxEndpoint].endpointAddress,
-                        &dummy, 1);
+                        s_hid_dummy, 1);
       USB_DeviceHidRecv(elfloader_class_handle,
                         elfloader_hid_endpoints[kRxEndpoint].endpointAddress,
                         elfloader_data, sizeof(elfloader_data));
@@ -511,7 +515,9 @@ extern "C" int main(int argc, char **argv) {
     WDOG_GetDefaultConfig(&wdog);
     wdog.timeoutValue = (20U * 2U) - 1U;     // register value = seconds * 2 - 1
     wdog.enableWdog = true;
-    wdog.workMode.enableWait = true;
+    // RT1176 WCR.WDW is write-once until reset; must stay 0 so WDOG1 keeps
+    // counting during tickless-idle WFI on flash boots (C-01).
+    wdog.workMode.enableWait = false;
     wdog.workMode.enableStop = false;
     wdog.workMode.enableDebug = false;
     wdog.enableInterrupt = false;

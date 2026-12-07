@@ -26,6 +26,7 @@ extern "C" int sentai_power_arm_motion(int mg);
 extern "C" int sentai_power_arm_tap(int count);
 extern "C" int sentai_power_arm_sound(int db);
 extern "C" void sentai_power_restore_pdm_clk(void);
+extern "C" void sentai_power_disarm_imu(void);
 extern "C" int sentai_power_motion_latched(void);
 extern "C" void sentai_fs_prepare_poweroff(void);   // sentai_runtime.cc
 extern "C" void sentai_safe_boot_clear(void);       // micropython_task.c
@@ -265,6 +266,10 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
   const bool pin_armed = (armed & (kArmMotion | kArmSound)) != 0u;
   if (rc == 0 && pin_armed && !(GPIO13->PSR & kWakeupPinMask)) rc = kPwrWakeLow;
   if (rc != 0) {
+    // Disarm SRTC alarm and restore any already-armed sensors on refusal (Slice 1).
+    (void)lpcr_update(SNVS_LPCR_LPTA_EN_MASK, 0);
+    SNVS->LPSR = SNVS_LPSR_LPTA_MASK;
+    if (armed & kArmMotion) sentai_power_disarm_imu();
     if (sound_pin_touched) sentai_power_restore_pdm_clk();
     SERR_LOG(SERR_SYS_PWR_ARM_FAIL, (uint32_t)(-rc));
     return rc;
@@ -274,8 +279,14 @@ extern "C" int sentai_power_off(uint32_t wake_s, int motion_mg, int sound_db, in
     printf("[POWER] dry run: LPCR 0x%08lX LPSR 0x%08lX LPTAR %lu now %lu armed 0x%lX WAKEUP pin %lu\r\n",
            (unsigned long)SNVS->LPCR, (unsigned long)SNVS->LPSR, (unsigned long)SNVS->LPTAR,
            (unsigned long)srtc_now_s(), (unsigned long)armed, (unsigned long)(GPIO13->PSR & kWakeupPinMask));
-    // dry==1 restores PDMCLK cleanly; dry==2 leaves sensors armed for live WAKEUP-pin diagnostics.
-    if (dry == 1 && sound_pin_touched) sentai_power_restore_pdm_clk();
+    // Always disarm LPTA_EN after a dry run so a stale SRTC alarm is not left active.
+    (void)lpcr_update(SNVS_LPCR_LPTA_EN_MASK, 0);
+    SNVS->LPSR = SNVS_LPSR_LPTA_MASK;
+    // dry==1 restores IMU/PDMCLK cleanly; dry==2 leaves sensors armed for live WAKEUP-pin diagnostics.
+    if (dry == 1) {
+      if (armed & kArmMotion) sentai_power_disarm_imu();
+      if (sound_pin_touched) sentai_power_restore_pdm_clk();
+    }
     return 0;
   }
 

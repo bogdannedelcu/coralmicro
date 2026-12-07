@@ -367,6 +367,10 @@ void CdcNcm::ProcessRxNtb(uint8_t *buffer, uint32_t length) {
   if (ndp->signature != NDP16_SIGNATURE) {
     return;
   }
+  if (ndp->length < sizeof(NcmNdp16Header) ||
+      static_cast<uint32_t>(nth->ndp_index) + ndp->length > length) {
+    return;
+  }
 
   // Parse datagram entries
   NcmNdp16Datagram *entries = reinterpret_cast<NcmNdp16Datagram *>(
@@ -378,7 +382,9 @@ void CdcNcm::ProcessRxNtb(uint8_t *buffer, uint32_t length) {
     if (entries[i].datagram_index == 0 && entries[i].datagram_length == 0) {
       break;  // Terminator
     }
-    if (entries[i].datagram_index + entries[i].datagram_length > length) {
+    if (static_cast<uint32_t>(entries[i].datagram_index) +
+            entries[i].datagram_length >
+        length) {
       break;  // Invalid
     }
 

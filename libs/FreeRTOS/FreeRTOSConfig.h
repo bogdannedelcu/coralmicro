@@ -103,30 +103,40 @@
 #define configTIMER_TASK_STACK_DEPTH            (configMINIMAL_STACK_SIZE * 2)
 
 /* Define to trap errors during development.
- * On assert failure: save a crash breadcrumb to SRC GPR registers via the
- * sentai_assert_fail() hook (weak default: no-op; strong: sentai_fault.cc),
- * print the failing expression, then immediately trigger a system reset via
- * SCB->AIRCR (SYSRESETREQ).  This integrates with the anti-brick boot counter
- * in app_main(): repeated assert crashes increment boot_attempts and
- * eventually enter recovery mode automatically.
- * The crash breadcrumb is written to /log/crash.log on the next boot. */
+ * On assert failure: disable interrupts, save a crash breadcrumb to SRC GPR
+ * registers via sentai_assert_fail() (weak default: no-op; strong:
+ * sentai_fault.cc), then trigger a system reset via SCB->AIRCR (SYSRESETREQ)
+ * preserving PRIGROUP with DSB barriers.  Never call printf() here (C-03):
+ * _write() takes RTOS locks and allocates with IRQs masked -> recursive fault.
+ * This integrates with the anti-brick boot counter in app_main(); the crash
+ * breadcrumb is written to /log/crash.log on the next boot. */
+#include <stdint.h>
 #include <stdio.h>
+#if defined(__cplusplus)
+extern "C" {
+#endif
+void sentai_assert_fail(uint32_t lr);
+extern volatile const char* g_sentai_assert_expr;
+extern volatile const char* g_sentai_assert_file;
+#if defined(__cplusplus)
+}
+#endif
 #define configASSERT(x) \
-    if (( x) == 0) { \
-        taskDISABLE_INTERRUPTS(); \
-        printf("configASSERT: " #x "\r\n"); \
-        { void sentai_assert_fail(unsigned int lr); \
-          extern volatile const char* g_sentai_assert_expr; \
-          extern volatile const char* g_sentai_assert_file; \
-          /* Reuse the printf literal above (merged by the compiler): no new */ \
-          /* rodata per assert site.  Breadcrumb: r0 = expr text, BFAR = file. */ \
-          g_sentai_assert_expr = "configASSERT: " #x "\r\n"; \
-          g_sentai_assert_file = __FILE__; \
-          sentai_assert_fail((unsigned int)__builtin_return_address(0)); } \
-        /* SCB->AIRCR = VECTKEY | SYSRESETREQ — no CMSIS header needed */ \
-        (*(volatile unsigned int*)0xE000ED0CUL) = (0x5FAUL << 16U) | (1UL << 2U); \
-        for (;;); \
-    }
+    do { \
+        if ((x) == 0) { \
+            taskDISABLE_INTERRUPTS(); \
+            g_sentai_assert_expr = "configASSERT: " #x; \
+            g_sentai_assert_file = __FILE__; \
+            sentai_assert_fail((uint32_t)(uintptr_t)__builtin_return_address(0)); \
+            /* SCB->AIRCR = VECTKEY | PRIGROUP | SYSRESETREQ — no CMSIS header needed */ \
+            __asm volatile("dsb 0xF" ::: "memory"); \
+            { volatile uint32_t* _aircr = (volatile uint32_t*)0xE000ED0CUL; \
+              uint32_t _prigroup = (*_aircr) & 0x00000700UL; \
+              *_aircr = (0x5FAUL << 16U) | _prigroup | (1UL << 2U); } \
+            __asm volatile("dsb 0xF" ::: "memory"); \
+            for (;;); \
+        } \
+    } while (0)
 
 /* Optional functions - most linkers will remove unused functions anyway. */
 #define INCLUDE_vTaskPrioritySet                1

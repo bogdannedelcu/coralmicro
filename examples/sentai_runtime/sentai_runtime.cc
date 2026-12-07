@@ -303,7 +303,6 @@ extern "C" void sentai_boot_stamp(int i);   // SRTC stamps, sentai.sys.boot_stam
 
 extern "C" void app_main(void* param) {
   (void)param;
-  sentai_power_boot_snapshot();   // why are we up: rtc / motion / sound / power (EXP-s279)
 
   // Diagnostic checkpoint: app_main reached.
   sentai_boot_progress_mark(0x10);
@@ -335,6 +334,10 @@ extern "C" void app_main(void* param) {
       enter_recovery_mode(boot_attempts);  // [[noreturn]]
     }
   }
+
+  // Record wake reason after the 3-strike recovery gate so an I2C5 IMU fault
+  // during boot_snapshot() can never bypass anti-brick recovery (Slice 1).
+  sentai_power_boot_snapshot();   // why are we up: rtc / motion / sound / power (EXP-s279)
 
   // Initialize health monitoring FIRST
   sentai_health_init();

@@ -58,7 +58,7 @@ __attribute__((weak)) void vApplicationStackOverflowHook(
 // Weak no-op — configASSERT calls sentai_assert_fail() before resetting.
 // sentai_fault.cc provides the strong version that saves the GPR breadcrumb.
 // This fallback lets non-sentai firmware builds link without sentai_fault.cc.
-__attribute__((weak)) void sentai_assert_fail(unsigned int lr) {
+__attribute__((weak)) void sentai_assert_fail(uint32_t lr) {
   (void)lr;
 }
 // Weak default for the failing-expression pointer configASSERT/CHECK set

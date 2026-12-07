@@ -258,7 +258,7 @@ extern "C" {
 #define SERR_LFX_SD_LOST        (SERR_MOD_LFX | 0x36)  // N consecutive SD command failures -> card considered removed; FS unmounted, SAFE MODE (val=consecutive_errors)
 #define SERR_LFX_STORAGE_NO_CARD (SERR_MOD_LFX | 0x37) // storage mode: SD block layer unavailable, MSC reports no medium (val=0)
 #define SERR_LFX_LOCK_RECLAIMED (SERR_MOD_LFX | 0x38)  // fs lock already owned by the calling task: a binding leaked it via an exception; reclaimed (val=task handle)
-#define SERR_LFX_CLEAN_UNMOUNT_FAIL (SERR_MOD_LFX | 0x39) // FxUserUnmountClean: flush or close failed, volume left marked dirty (val=flush_status<<8 | close_status)
+#define SERR_LFX_CLEAN_UNMOUNT_FAIL (SERR_MOD_LFX | 0x3B) // FxUserUnmountClean: flush or close failed, volume left marked dirty (val=flush_status<<8 | close_status)
 #define SERR_LFX_CLEAN_BIT_IO   (SERR_MOD_LFX | 0x3A)  // FAT32 clean-shutdown bit could not be read or written (val=1 at mount, 2 at dismount); the next mount recounts the FAT
 #define SERR_LFX_LXONLY_FAIL_SAFE (SERR_MOD_LFX | 0x2D) // FxUserOpenLxOnly: failed; refusing implicit format (val=lx_status)
 #define SERR_LFX_RESTORE_LFS    (SERR_MOD_LFX | 0xF0)  // LfsUserInit re-format failed after smoke

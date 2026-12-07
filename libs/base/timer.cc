@@ -29,8 +29,8 @@
 
 namespace coralmicro {
 namespace {
-// Number of times the microseconds counter has rolled over.
-uint64_t g_micros_rollover = 0;
+// Number of times the microseconds counter has rolled over (updated in GPT1 ISR).
+volatile uint64_t g_micros_rollover = 0;
 bool g_rtc_set = false;
 }  // namespace
 
@@ -74,8 +74,16 @@ void TimerInit() {
 }
 
 uint64_t TimerMicros() {
-  return g_micros_rollover * (uint64_t{1} << 32) +
-         static_cast<uint64_t>(GPT_GetCurrentTimerCount(GPT1));
+  const uint32_t primask = DisableGlobalIRQ();
+  uint64_t hi = g_micros_rollover;
+  uint32_t lo = GPT_GetCurrentTimerCount(GPT1);
+  // Account for a pending rollover whose ISR has not run yet (e.g. inside an
+  // ISR or critical section) once the 32-bit hardware counter has wrapped.
+  if ((GPT1->SR & GPT_SR_ROV_MASK) != 0U && lo < 0x80000000U) {
+    ++hi;
+  }
+  EnableGlobalIRQ(primask);
+  return (hi << 32) | static_cast<uint64_t>(lo);
 }
 
 void TimerGetRtcTime(struct tm *time) {
