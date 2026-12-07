@@ -22,6 +22,9 @@ import subprocess
 #   "vX.Y.Z-preview.N.gHASH.dirty" -- building at any subsequent commit in the cycle
 #                                     with local changes
 def get_version_info_from_git(repo_path):
+    # sentai: vendored tree has no own .git; do not walk up to parent repo
+    if not os.path.exists(os.path.join(repo_path, ".git")):
+        return None
     # Python 2.6 doesn't have check_output, so check for that
     try:
         subprocess.check_output
@@ -48,6 +51,9 @@ def get_version_info_from_git(repo_path):
 
 
 def get_hash_from_git(repo_path):
+    # sentai: vendored tree has no own .git; do not walk up to parent repo
+    if not os.path.exists(os.path.join(repo_path, ".git")):
+        return None
     # Python 2.6 doesn't have check_output, so check for that.
     try:
         subprocess.check_output

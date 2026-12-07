@@ -5,13 +5,22 @@ tools/, ports/embed/ and LICENSE (MIT), the part the embed packaging (ports/embe
 2026-12-07 this was a submodule + patches/micropython/; our changes are now commits, marked `sentai`.
 
 The board build does not compile this tree: it compiles examples/sentai_runtime/micropython_embed/
-(tracked), regenerated from here by the /qstr-regen recipe.  Without git here mpversion.h says
-"v1.23.0" / "<no hash>" instead of "v1.23.0-dirty" / "a61c446c0".
+(tracked), regenerated from here by the /qstr-regen recipe.  `py/makeversionhdr.py` checks for a
+local `.git` entry so vendored regeneration falls back cleanly to `mpconfig.h` ("v1.23.0" /
+"<no hash>") instead of walking up into the parent coralmicro git repo.
 
-Note (2026-12-07): a regeneration today does not reproduce the tracked qstrdefs.generated.h byte for
-byte (some dunder QSTRs move between pools); that predates this import (same result from the old submodule).
+Resolved (2026-12-07): the prior byte-for-byte drift in `qstrdefs.generated.h` was purely sort
+order (commit `1d6e1180` had patched 29 QSTRs grouping all `QDEF0` before `QDEF1`, whereas
+upstream `makeqstrdata.py` sorts strictly by string value; binary/runtime pools are identical).
+Re-regenerated canonically so subsequent `/qstr-regen` runs produce a 0-byte diff.
 
 ## Notes of the former patches
+
+### `sentai: py/makeversionhdr.py` (do not walk up to parent git repo)
+
+`get_version_info_from_git()` and `get_hash_from_git()` return `None` when `repo_path/.git` does
+not exist, preventing `git describe` / `git rev-parse` from embedding the parent `coralmicro`
+commit hash in `micropython_embed/genhdr/mpversion.h`.
 
 ### `0001-objint-longlong-from-str-len-honour-len.patch`
 
