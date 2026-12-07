@@ -98,7 +98,9 @@ void EdgeTpuManager::NotifyConnected(
 void EdgeTpuManager::NotifyError() { usb_error_ = true; }
 
 // W24-T7 diagnosability: OpenDevice gave up waiting for the USB instance.
-extern "C" volatile uint32_t g_sentai_tpu_open_timeouts = 0;
+extern "C" {
+volatile uint32_t g_sentai_tpu_open_timeouts = 0;
+}
 
 std::shared_ptr<EdgeTpuContext> EdgeTpuManager::OpenDevice(
     PerformanceMode mode) {

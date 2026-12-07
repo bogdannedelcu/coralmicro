@@ -1193,7 +1193,7 @@ extern "C" uint8_t* coralmicro_tpu_output_pool(uint32_t* size_out) {
 
 uint8_t tensor_arena[2 * 1024 * 1024]
     __attribute__((aligned(32)))
-    __attribute__((section(".sdram_noinit,\"aw\",%nobits @")));   // EXP-s279: not zeroed at boot (TFLM initialises what it allocates)
+    __attribute__((section(".sdram_noinit")));   // EXP-s279: not zeroed at boot (TFLM initialises what it allocates)
 
 // Multi-slot extension (Phase 1 retry, 2026-04-28).  Slots 1 and 2
 // arenas are HEAP-allocated, NOT placed in .sdram_bss — adding more
@@ -3267,7 +3267,9 @@ extern "C" int sentai_cam_is_initialized(void) {
 // 7-8 ms, scale ~5 ms); an SXGA XYUV frame is 4x the pixels and the repack
 // measured 42 ms at a 15 fps camera on the 16-bit SDRAM, so the deadline is
 // scaled with the sensor geometry in sentai_cam_set_hw().
-extern "C" volatile uint32_t g_sentai_pxp_deadline_ms = 50;
+extern "C" {
+volatile uint32_t g_sentai_pxp_deadline_ms = 50;
+}
 
 /* Bounded PXP completion wait (2026-10-30 audit M7).  The Y8 output path
  * is documented to hang the PXP at 8:1 scaling (build 1562), and every
@@ -3322,8 +3324,10 @@ struct ColdPxpGuard {
     if (locked) cold_pxp_unlock();
   }
 };
-extern "C" volatile uint32_t g_sentai_pxp_irq_waits = 0;   // conversions completed through the interrupt
-extern "C" volatile uint32_t g_sentai_pxp_poll_waits = 0;  // conversions that used the poll fallback
+extern "C" {
+volatile uint32_t g_sentai_pxp_irq_waits = 0;   // conversions completed through the interrupt
+volatile uint32_t g_sentai_pxp_poll_waits = 0;  // conversions that used the poll fallback
+}
 
 extern "C" void PXP_IRQHandler(void) {
   BaseType_t woken = pdFALSE;
@@ -3903,7 +3907,9 @@ inline void chase_wr(volatile uint8_t* p, uint8_t v) {
   SCB_CleanDCache_by_Addr((uint32_t*)((uint32_t)p & ~31u), 32);
 }
 }  // namespace
-extern "C" volatile uint32_t g_sentai_chase_begin_fail = 0, g_sentai_chase_slice_fail = 0, g_sentai_chase_ok = 0;
+extern "C" {
+volatile uint32_t g_sentai_chase_begin_fail = 0, g_sentai_chase_slice_fail = 0, g_sentai_chase_ok = 0;
+}
 
 // Returns 0 and the in-flight buffer; <0 on timeout.  `wait_sync` = wait for the
 // next CSI frame boundary first (PrepTask calls it right after returning the

@@ -40,7 +40,9 @@
 extern "C" volatile uint32_t g_sentai_tpu_sim_outfeed_chunk_length;
 #endif
 
-extern "C" volatile int g_sentai_tpu_multi_ep_routing = 0;
+extern "C" {
+volatile int g_sentai_tpu_multi_ep_routing = 0;
+}
 
 namespace coralmicro {
 namespace {
@@ -94,24 +96,6 @@ static uint8_t endpoint_for_tag(DescriptorTag tag) {
     }
 }
 constexpr uint8_t kInterruptInEndpoint = 3;
-constexpr uint32_t kMaxBulkBufferSize = 32 * 1024;
-// sentai: move the USB bulk staging buffer out of default (SDRAM via
-// SEMC) and into the on-chip 512 KB m_ocram region.  Rationale: during
-// Invoke, the BulkOutTransfer loop memcpys the input tensor into this
-// buffer, then the EHCI host DMA reads it out to the USB wire.  With
-// SDRAM placement both accesses compete on SEMC with PrepTask's
-// concurrent PXP scale (camera SDRAM buffer → tensor SDRAM buffer).
-// Moving this 32 KB buffer to OCRAM removes the USB-side traffic from
-// SEMC entirely, freeing bandwidth for PXP and cutting SEMC contention
-// during overlapped Invoke.  32 KB easily fits in OCRAM alongside the
-// existing MicroPython / audio / aifes sections (~300 KB headroom).
-uint8_t BulkTransferBuffer[kMaxBulkBufferSize]
-#ifdef SENTAI_PLATFORM_SIM
-    __attribute__((aligned(32)));
-#else
-    __attribute__((section(".ocram_bss,\"aw\",%nobits @")))
-    __attribute__((aligned(32)));
-#endif
 
 struct UsbTransferMetadata {
   SemaphoreHandle_t sema;
@@ -462,7 +446,9 @@ struct UrbSlot {
 };
 static UrbSlot s_bulk_slot;   // bulk OUT (staged + zero-copy) and bulk IN
 static UrbSlot s_event_slot;  // interrupt / event IN
-extern "C" volatile uint32_t g_sentai_tpu_stale_completions = 0;
+extern "C" {
+volatile uint32_t g_sentai_tpu_stale_completions = 0;
+}
 
 static inline void *UrbArm(UrbSlot &slot, SemaphoreHandle_t sema,
                            DescriptorTag tag, uint32_t bytes) {
@@ -520,8 +506,10 @@ static UrbSlot s_ctrl_slot;
 static StaticSemaphore_t s_ctrl_sema_mem, s_ctrl_mutex_mem;
 static SemaphoreHandle_t s_ctrl_sema = NULL;
 static SemaphoreHandle_t s_ctrl_mutex = NULL;
-extern "C" volatile uint32_t g_sentai_tpu_csr_timeouts = 0;      // completion waits that timed out
-extern "C" volatile uint32_t g_sentai_tpu_csr_mutex_timeouts = 0; // callers that could not get the pipe
+extern "C" {
+volatile uint32_t g_sentai_tpu_csr_timeouts = 0;      // completion waits that timed out
+volatile uint32_t g_sentai_tpu_csr_mutex_timeouts = 0; // callers that could not get the pipe
+}
 
 static void InitCtrlSync() {
   if (__atomic_load_n(&s_ctrl_mutex, __ATOMIC_ACQUIRE) != NULL) return;
@@ -807,7 +795,6 @@ bool TpuDriver::Initialize(usb_host_edgetpu_instance_t *usb_instance,
 
 bool TpuDriver::CSRTransfer(uint64_t reg, void *data, bool read,
                             RegisterSize reg_size) {
-  bool ret = false;
   usb_status_t control_status;
   usb_setup_struct_t setup_packet;
   setup_packet.bmRequestType =
@@ -833,6 +820,7 @@ bool TpuDriver::CSRTransfer(uint64_t reg, void *data, bool read,
       usb_instance_, &setup_packet, (uint8_t *)data, nullptr, nullptr);
   return control_status == kStatus_USB_Success;
 #else
+  bool ret = false;
   // Static slot + token (see s_ctrl_slot above): no heap, no dangling
   // semaphore after a timeout.  Counters rather than printf to avoid the
   // USB-CDC feedback loop documented above (printf -> CDC -> USB device
@@ -909,12 +897,14 @@ bool TpuDriver::SendData(DescriptorTag tag, const uint8_t *data,
 // regardless of any cache/skip path beneath.  Visible from REPL via
 // sentai.diag.tpu_call_stats().  Used to verify how many Send* calls
 // the TFLite/Apex stack actually issues per Invoke().
-extern "C" volatile uint32_t g_sentai_tpu_send_params_calls   = 0;
-extern "C" volatile uint32_t g_sentai_tpu_send_params_bytes   = 0;
-extern "C" volatile uint32_t g_sentai_tpu_send_ins_calls      = 0;
-extern "C" volatile uint32_t g_sentai_tpu_send_ins_bytes      = 0;
-extern "C" volatile uint32_t g_sentai_tpu_send_inputs_calls   = 0;
-extern "C" volatile uint32_t g_sentai_tpu_send_inputs_bytes   = 0;
+extern "C" {
+volatile uint32_t g_sentai_tpu_send_params_calls   = 0;
+volatile uint32_t g_sentai_tpu_send_params_bytes   = 0;
+volatile uint32_t g_sentai_tpu_send_ins_calls      = 0;
+volatile uint32_t g_sentai_tpu_send_ins_bytes      = 0;
+volatile uint32_t g_sentai_tpu_send_inputs_calls   = 0;
+volatile uint32_t g_sentai_tpu_send_inputs_bytes   = 0;
+}
 // Forward decl — actual definition appears with the fine-grained sync
 // block ~200 lines below; we need it here for sentai_tpu_call_stats.
 extern "C" volatile uint32_t g_sentai_tpu_input_done_count;
@@ -965,7 +955,9 @@ bool TpuDriver::SendParameters(const uint8_t *data, uint32_t length) const {
 // `g_sentai_tpu_zero_copy_input` controls INPUT-phase only.  Params
 // and instructions always use zero-copy (they're bit-identical
 // static data, never concurrent-write hazard).
-extern "C" volatile int g_sentai_tpu_zero_copy_input = 1;
+extern "C" {
+volatile int g_sentai_tpu_zero_copy_input = 1;
+}
 extern "C" int  sentai_tpu_zero_copy_input_get(void) { return g_sentai_tpu_zero_copy_input; }
 extern "C" void sentai_tpu_zero_copy_input_set(int v) { g_sentai_tpu_zero_copy_input = v ? 1 : 0; }
 
@@ -982,12 +974,13 @@ static uint8_t s_bulk_staging[32 * 1024] __attribute__((aligned(32)));
 // Range is clamped to [4 KB, 160 KB] on ARM.  SIM/POSIX can sweep up to the
 // libedgetpu default 1 MB bulk-out transfer size because it uses libusb
 // zero-copy buffers rather than the ARM EHCI/OCRAM staging constraints.
+extern "C" {
 #ifdef SENTAI_PLATFORM_SIM
-extern "C" volatile uint32_t g_sentai_tpu_chunk_size =
-    160 * 1024;
+volatile uint32_t g_sentai_tpu_chunk_size = 160 * 1024;
 #else
-extern "C" volatile uint32_t g_sentai_tpu_chunk_size = 36 * 1024;
+volatile uint32_t g_sentai_tpu_chunk_size = 36 * 1024;
 #endif
+}
 extern "C" uint32_t sentai_tpu_chunk_size_get(void) { return g_sentai_tpu_chunk_size; }
 extern "C" void     sentai_tpu_chunk_size_set(uint32_t n) {
     if (n < 4096) n = 4096;
@@ -1010,7 +1003,9 @@ extern "C" void     sentai_tpu_chunk_size_set(uint32_t n) {
 // URB[i+1] queued behind it, so the second transfer starts the
 // instant the first's IOC fires.  Requires per-transfer callback
 // support in usb_host_edgetpu.c (`USB_HostEdgeTpuBulkOutSendAsync`).
-extern "C" volatile int g_sentai_tpu_async_input_enabled = 0;
+extern "C" {
+volatile int g_sentai_tpu_async_input_enabled = 0;
+}
 extern "C" int  sentai_tpu_async_input_get(void) { return g_sentai_tpu_async_input_enabled; }
 extern "C" void sentai_tpu_async_input_set(int v) { g_sentai_tpu_async_input_enabled = v ? 1 : 0; }
 
@@ -1222,15 +1217,17 @@ static bool BulkOutTransferStaged(usb_host_edgetpu_instance_t *usb,
 // output) to finish.  Eliminates the PrepTask-writes-while-InferTask-
 // reads race on .tpu_input OCRAM without reducing parallelism.
 // Null-safe: when no pipeline owns it, SendInputs gives nothing.
-extern "C" volatile SemaphoreHandle_t g_sentai_tpu_input_done_sema = nullptr;
-extern "C" volatile uint32_t          g_sentai_tpu_input_done_count = 0;
+extern "C" {
+volatile SemaphoreHandle_t g_sentai_tpu_input_done_sema = nullptr;
+volatile uint32_t          g_sentai_tpu_input_done_count = 0;
 // s240/YUV420 multi-input overlap: when >0, DEFER the sema give until this
 // many input BYTES have been transferred within the current arm, so the
 // release fires after the LAST input plane of a multi-input model instead
 // of the first.  0 = legacy one-shot on the first SendInputs (single-input
 // RGB path).  The accumulator resets on every (re)arm and on fire.
-extern "C" volatile uint32_t g_sentai_tpu_input_done_byte_target = 0;
-extern "C" volatile uint32_t g_sentai_tpu_input_done_us = 0;   // W24-T12: GPT1 us of the last early release
+volatile uint32_t g_sentai_tpu_input_done_byte_target = 0;
+volatile uint32_t g_sentai_tpu_input_done_us = 0;   // W24-T12: GPT1 us of the last early release
+}
 static   volatile uint32_t   s_sentai_tpu_input_done_bytes_acc   = 0;
 
 // ===========================================================================
@@ -1258,10 +1255,12 @@ static SemaphoreHandle_t   s_ring_free        = nullptr;
 static SemaphoreHandle_t   s_ring_frame_done  = nullptr;   // binary: the consumer finished the previous frame's stream
 static volatile uint32_t   s_ring_produced    = 0;   // slices produced this frame
 static volatile uint32_t   s_ring_avail       = 0;   // slices the consumer has taken from `filled`
-extern "C" volatile int    g_sentai_tpu_ring_enabled = 0;
-extern "C" volatile uint32_t g_sentai_tpu_ring_frames = 0, g_sentai_tpu_ring_urbs = 0,
-                             g_sentai_tpu_ring_wait_us = 0, g_sentai_tpu_ring_waits = 0,
-                             g_sentai_tpu_ring_cons_timeouts = 0, g_sentai_tpu_ring_prod_timeouts = 0;
+extern "C" {
+volatile int    g_sentai_tpu_ring_enabled = 0;
+volatile uint32_t g_sentai_tpu_ring_frames = 0, g_sentai_tpu_ring_urbs = 0,
+                  g_sentai_tpu_ring_wait_us = 0, g_sentai_tpu_ring_waits = 0,
+                  g_sentai_tpu_ring_cons_timeouts = 0, g_sentai_tpu_ring_prod_timeouts = 0;
+}
 
 extern "C" int sentai_tpu_ring_setup(uint8_t* base, uint32_t slot_bytes, uint32_t nslots) {
   if (!base || slot_bytes == 0 || nslots < 2 || nslots > 8) return -1;
@@ -1607,11 +1606,13 @@ bool TpuDriver::Write64(uint64_t reg, uint64_t val) {
   return CSRTransfer(reg, &val, false, RegisterSize::kRegSize64);
 }
 
-extern "C" volatile uint32_t g_sentai_tpu_lambda_entered = 0;
-extern "C" volatile uint32_t g_sentai_tpu_lambda_gave = 0;
-extern "C" volatile uint32_t g_sentai_tpu_lambda_null_sema = 0;
-extern "C" volatile uint32_t g_sentai_tpu_take_failed = 0;
-extern "C" volatile uint32_t g_sentai_tpu_take_succeeded = 0;
+extern "C" {
+volatile uint32_t g_sentai_tpu_lambda_entered = 0;
+volatile uint32_t g_sentai_tpu_lambda_gave = 0;
+volatile uint32_t g_sentai_tpu_lambda_null_sema = 0;
+volatile uint32_t g_sentai_tpu_take_failed = 0;
+volatile uint32_t g_sentai_tpu_take_succeeded = 0;
+}
 
 // Fault-tolerance knob: per-URB wait ceiling (ms) before we call
 // USB_HostEdgeTpuCancelInFlight and declare the URB lost.  Default
@@ -1628,7 +1629,9 @@ extern "C" volatile uint32_t g_sentai_tpu_take_succeeded = 0;
 // don't declare the URB lost.  50 ms was too aggressive for Bulk
 // IN; too permissive for Bulk OUT is a non-issue since OUT URBs
 // complete fast even under load.
-extern "C" volatile uint32_t g_sentai_tpu_urb_timeout_ms = 200;
+extern "C" {
+volatile uint32_t g_sentai_tpu_urb_timeout_ms = 200;
+}
 extern "C" uint32_t sentai_tpu_urb_timeout_ms_get(void) { return g_sentai_tpu_urb_timeout_ms; }
 extern "C" void     sentai_tpu_urb_timeout_ms_set(uint32_t n) {
     if (n < 5)    n = 5;
@@ -1638,14 +1641,18 @@ extern "C" void     sentai_tpu_urb_timeout_ms_set(uint32_t n) {
 
 // Cancelled-frames counter — exposed so operators can track how
 // often the fault-tolerance path fires.
-extern "C" volatile uint32_t g_sentai_tpu_urb_cancelled = 0;
-extern "C" volatile uint32_t g_sentai_tpu_urb_cancel_no_cb = 0;
+extern "C" {
+volatile uint32_t g_sentai_tpu_urb_cancelled = 0;
+volatile uint32_t g_sentai_tpu_urb_cancel_no_cb = 0;
+}
 extern "C" volatile uint8_t g_sentai_tpu_trace;
-extern "C" volatile int g_sentai_tpu_sim_break_on_short_bulkin = 0;
-extern "C" volatile uint32_t g_sentai_tpu_sim_bulkin_chunk_size = 256;
-extern "C" volatile uint32_t g_sentai_tpu_sim_outfeed_chunk_length = 0x20;
-extern "C" volatile int g_sentai_tpu_sim_sleep_after_bulkin = 0;
-extern "C" volatile uint32_t g_sentai_tpu_sim_bulkin_queue_depth = 0;
+extern "C" {
+volatile int g_sentai_tpu_sim_break_on_short_bulkin = 0;
+volatile uint32_t g_sentai_tpu_sim_bulkin_chunk_size = 256;
+volatile uint32_t g_sentai_tpu_sim_outfeed_chunk_length = 0x20;
+volatile int g_sentai_tpu_sim_sleep_after_bulkin = 0;
+volatile uint32_t g_sentai_tpu_sim_bulkin_queue_depth = 0;
+}
 
 #ifdef SENTAI_PLATFORM_SIM
 constexpr int kSimBulkInMaxQueueDepth = 32;
@@ -2433,7 +2440,9 @@ float TpuDriver::GetTemperature() {
 //   [7] scalarCoreRunControl    [8] currentPc
 //   [9] read-ok bitmask (bit i set => CSR i read returned ok)
 //   [10] invoke_fail_code
-extern "C" volatile uint32_t g_sentai_tpu_fault_csr[16] = {0};
+extern "C" {
+volatile uint32_t g_sentai_tpu_fault_csr[16] = {0};
+}
 
 void TpuDriver::LatchErrorCsrs(uint16_t code) const {
   const auto& hib = chip_config_.GetHibUserCsrOffsets();

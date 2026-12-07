@@ -205,7 +205,12 @@ bool ensure_host_pycoral() {
   sockaddr_un addr;
   memset(&addr, 0, sizeof(addr));
   addr.sun_family = AF_UNIX;
-  strncpy(addr.sun_path, g_host_sock_path, sizeof(addr.sun_path) - 1);
+  const int path_n =
+      snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", g_host_sock_path);
+  if (path_n < 0 || static_cast<size_t>(path_n) >= sizeof(addr.sun_path)) {
+    close(fd);
+    return false;
+  }
   int last_errno = 0;
   for (int i = 0; i < 200; ++i) {
     if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {

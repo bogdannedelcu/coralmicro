@@ -849,7 +849,7 @@ void SmokeTask(void* arg) {
 
     uint32_t output_sum = 0;
     int output_bytes_total = 0;
-    for (int i = 0; i < custom.op->outputs()->size(); ++i) {
+    for (flatbuffers::uoffset_t i = 0; i < custom.op->outputs()->size(); ++i) {
       const int output_id = custom.op->outputs()->Get(i);
       output_sum ^= Checksum(buffers[output_id]) + 0x9e3779b9u +
                     (output_sum << 6) + (output_sum >> 2);

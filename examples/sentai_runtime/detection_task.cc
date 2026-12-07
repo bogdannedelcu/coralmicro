@@ -2031,7 +2031,6 @@ static void infer_task_fn(void* /*param*/) {
             // selected by s_multi_invoke_sync_mode (see decl).
             const int n_calls = (s_debug_invokes_per_frame > 0)
                                 ? s_debug_invokes_per_frame : 1;
-            const int sync_mode = s_multi_invoke_sync_mode;
 
             // Phase 2: pick TPU slot from cam_id mapping.  Slot 0 is
             // the legacy interpreter (`g_interpreter`) so the slot==0
@@ -2069,6 +2068,7 @@ static void infer_task_fn(void* /*param*/) {
             sentai_tpu_set_input_done_sema(nullptr);
             xSemaphoreGive(sem_free);
 #else
+            const int sync_mode = s_multi_invoke_sync_mode;
             bool sema_armed = false;
             if (g_sentai_yuv_dual) {
                 // s240/YUV420 dual-input: the invoke issues TWO SendInputs --

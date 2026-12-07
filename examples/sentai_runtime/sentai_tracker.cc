@@ -34,6 +34,7 @@ static const CameraConfig kDefaultCamCfg = {
     /* mount_pitch_deg */ 0.0f,   // 0 = straight down (perpendicular to ground)
     /* mount_roll_deg  */ 0.0f,   // 0 = landscape
     /* mount_yaw_deg   */ 0.0f,   // 0 = board forward
+    /* ground_ref      */ 0,      // 0 = centroid (drone)
 };
 
 // Kalman process noise (tuned for ~15 fps, model-input pixel units)

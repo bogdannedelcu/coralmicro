@@ -402,7 +402,9 @@ target_include_directories(sentai_runtime PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/micropython_embed  # for #include "port/..."
     ${PROJECT_SOURCE_DIR}/third_party/nanopb   # pb.h, pb_encode.h, pb_decode.h
     ${CMAKE_CURRENT_SOURCE_DIR}/generated      # meshtastic/*.pb.h, visionmesh.pb.h
-    ${PROJECT_SOURCE_DIR}/third_party/mavlink    # MAVLink c_library_v2 headers
+)
+target_include_directories(sentai_runtime SYSTEM PRIVATE
+    ${PROJECT_SOURCE_DIR}/third_party/mavlink  # MAVLink c_library_v2 headers
 )
 
 target_compile_options(sentai_runtime PRIVATE -Os -fstack-usage)

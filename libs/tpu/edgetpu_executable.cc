@@ -55,12 +55,14 @@
 // sentai 2026-11-01: per-node-input source pointer override consumed by
 // Invoke() when sending input activations (see the comment there).  Set and
 // cleared by the sentai_tpu_invoke_with_input* wrappers around Invoke().
-extern "C" uint8_t* volatile g_sentai_tpu_input_override[4] = {nullptr, nullptr, nullptr, nullptr};
-extern "C" volatile int g_sentai_tpu_desc_cache_enabled = 0;   // default OFF
-extern "C" volatile uint32_t g_sentai_tpu_desc_cache_sent_params = 0;
-extern "C" volatile uint32_t g_sentai_tpu_desc_cache_sent_ins    = 0;
-extern "C" volatile uint32_t g_sentai_tpu_desc_cache_skip_params = 0;
-extern "C" volatile uint32_t g_sentai_tpu_desc_cache_skip_ins    = 0;
+extern "C" {
+uint8_t* volatile g_sentai_tpu_input_override[4] = {nullptr, nullptr, nullptr, nullptr};
+volatile int g_sentai_tpu_desc_cache_enabled = 0;   // default OFF
+volatile uint32_t g_sentai_tpu_desc_cache_sent_params = 0;
+volatile uint32_t g_sentai_tpu_desc_cache_sent_ins    = 0;
+volatile uint32_t g_sentai_tpu_desc_cache_skip_params = 0;
+volatile uint32_t g_sentai_tpu_desc_cache_skip_ins    = 0;
+}
 static uint64_t    g_sentai_tpu_desc_cache_token = 0;
 static const void* g_sentai_tpu_desc_cache_exe   = nullptr;
 static void sentai_tpu_loop_on_model_change(void);
@@ -109,14 +111,18 @@ extern "C" uint32_t sentai_tpu_desc_cache_stats(uint32_t* out,
 // while armed DISARMS the loop (n = 0) and sets the dirty flag -- the TPU
 // program is then out of step with the host and the model must be reloaded
 // (tpu.recover / tpu.load) before the next invoke.  OFF by default.
-extern "C" volatile int g_sentai_tpu_loop_n = 0;
-extern "C" volatile uint32_t g_sentai_tpu_nohint_diag[16] = {0};           // 0 = off
+extern "C" {
+volatile int g_sentai_tpu_loop_n = 0;
+volatile uint32_t g_sentai_tpu_nohint_diag[16] = {0};           // 0 = off
+}
 static uint8_t s_loop_prog[16384 * 16]
     __attribute__((aligned(32), section(".sdram_bss")));
 static uint32_t s_loop_size = 0;
 static int      s_loop_k = 0;          // frames done in the current batch
 static int      s_loop_inflight = 0;   // 1 between Invoke entry and success
-extern "C" volatile uint32_t g_sentai_tpu_loop_stats[8] = {0};
+extern "C" {
+volatile uint32_t g_sentai_tpu_loop_stats[8] = {0};
+}
 // [0] batches started [1] frames [2] ins bytes skipped (KB) [3] events skipped
 // [4] disarms on failure [5] dirty [6] k [7] last fail code
 extern "C" int sentai_tpu_loop_arm(const uint8_t* prog, uint32_t size, int n) {
@@ -172,20 +178,22 @@ extern "C" uint32_t sentai_tpu_loop_stats(uint32_t* out, uint32_t max_words, int
 //
 // cycles are cumulative-since-boot (or since *_reset); the Python
 // wrapper prints a single-invoke delta by taking two snapshots.
-extern "C" volatile uint32_t g_sentai_tpu_cyc_params = 0;
-extern "C" volatile uint32_t g_sentai_tpu_cyc_ins    = 0;
-extern "C" volatile uint32_t g_sentai_tpu_cyc_input  = 0;
-extern "C" volatile uint32_t g_sentai_tpu_cyc_output = 0;
-extern "C" volatile uint32_t g_sentai_tpu_cyc_event  = 0;
-extern "C" volatile uint32_t g_sentai_tpu_n_params   = 0;
-extern "C" volatile uint32_t g_sentai_tpu_n_ins      = 0;
-extern "C" volatile uint32_t g_sentai_tpu_n_input    = 0;
-extern "C" volatile uint32_t g_sentai_tpu_n_output   = 0;
-extern "C" volatile uint32_t g_sentai_tpu_n_event    = 0;
-extern "C" volatile uint32_t g_sentai_tpu_by_params  = 0;  // bytes accumulator
-extern "C" volatile uint32_t g_sentai_tpu_by_ins     = 0;
-extern "C" volatile uint32_t g_sentai_tpu_by_input   = 0;
-extern "C" volatile uint32_t g_sentai_tpu_by_output  = 0;
+extern "C" {
+volatile uint32_t g_sentai_tpu_cyc_params = 0;
+volatile uint32_t g_sentai_tpu_cyc_ins    = 0;
+volatile uint32_t g_sentai_tpu_cyc_input  = 0;
+volatile uint32_t g_sentai_tpu_cyc_output = 0;
+volatile uint32_t g_sentai_tpu_cyc_event  = 0;
+volatile uint32_t g_sentai_tpu_n_params   = 0;
+volatile uint32_t g_sentai_tpu_n_ins      = 0;
+volatile uint32_t g_sentai_tpu_n_input    = 0;
+volatile uint32_t g_sentai_tpu_n_output   = 0;
+volatile uint32_t g_sentai_tpu_n_event    = 0;
+volatile uint32_t g_sentai_tpu_by_params  = 0;  // bytes accumulator
+volatile uint32_t g_sentai_tpu_by_ins     = 0;
+volatile uint32_t g_sentai_tpu_by_input   = 0;
+volatile uint32_t g_sentai_tpu_by_output  = 0;
+}
 
 extern "C" void sentai_tpu_perf_reset(void) {
   g_sentai_tpu_cyc_params = g_sentai_tpu_cyc_ins = 0;
@@ -324,17 +332,21 @@ EdgeTpuExecutable::~EdgeTpuExecutable() {
  * Stage tag is checked + logged in CustomOpInvoke after the outer
  * Invoke returns kTfLiteError; placed there (in edgetpu_op.cc text) so
  * the format-string + printf code lives outside hot path entirely. */
-extern "C" volatile uint16_t g_sentai_tpu_invoke_fail_code = 0;
+extern "C" {
+volatile uint16_t g_sentai_tpu_invoke_fail_code = 0;
+}
 
 /* Per-stage trace knob.  Off by default — when on, prints the dma_hints
  * order + each USB-in chunk outcome to dmesg.  Toggled from MicroPython
  * via sentai.diag.tpu_trace(0|1).  Trace helper lives in .sdram_text so
  * the diagnostic noise doesn't bloat ITCM. */
-extern "C" volatile uint8_t g_sentai_tpu_trace = 0;
+extern "C" {
+volatile uint8_t g_sentai_tpu_trace = 0;
 // sentai BISECTION TEST: default ON for this diagnostic build — redirect the
 // output bulk-IN DMA to a safe scratch buffer (see OutputHint case). Set to 0
 // to restore normal output writes.
-extern "C" volatile uint8_t g_sentai_tpu_discard_output = 0;
+volatile uint8_t g_sentai_tpu_discard_output = 0;
+}
 // sentai: setter/getter so MicroPython (sentai.tpu.trace) can toggle the
 // per-invoke hint + bulk-IN chunk trace at runtime for output-readback debug.
 extern "C" void sentai_tpu_trace_set(int on) { g_sentai_tpu_trace = on ? 1 : 0; }
@@ -356,8 +368,10 @@ static void trace_event(char tag, int32_t v1, int32_t v2) {
 // Latch that state here; sentai_load_model() power-cycles the rail before it
 // uploads a new model while the latch is set, and tpu.urb_sync_stats()
 // reports both counters.
-extern "C" volatile uint32_t g_sentai_tpu_desync_pending = 0;
-extern "C" volatile uint32_t g_sentai_tpu_desync_count = 0;
+extern "C" {
+volatile uint32_t g_sentai_tpu_desync_pending = 0;
+volatile uint32_t g_sentai_tpu_desync_count = 0;
+}
 
 #define RETURN_IF_ERROR_S(expr, CODE) \
   do {                                \
@@ -579,7 +593,9 @@ TfLiteStatus EdgeTpuExecutable::Invoke(const TpuDriver& tpu_driver,
               static uint8_t s_output_discard[256 * 1024]
                   __attribute__((aligned(32), section(".sdram_bss")));
               if (g_sentai_tpu_discard_output &&
-                  dma_hint->size_in_bytes() <= sizeof(s_output_discard)) {
+                  dma_hint->size_in_bytes() >= 0 &&
+                  static_cast<size_t>(dma_hint->size_in_bytes()) <=
+                      sizeof(s_output_discard)) {
                 output = s_output_discard;
               }
             }
@@ -591,7 +607,9 @@ TfLiteStatus EdgeTpuExecutable::Invoke(const TpuDriver& tpu_driver,
                      (unsigned long)dma_hint->size_in_bytes(),
                      (unsigned long)ol->alloc_size(),
                      (unsigned long)ol->raw_size_bytes(), ol->exec_count(),
-                     dma_hint->size_in_bytes() > ol->alloc_size()
+                     (dma_hint->size_in_bytes() < 0 ||
+                      static_cast<uint32_t>(dma_hint->size_in_bytes()) >
+                          ol->alloc_size())
                          ? "*** OVERFLOW ***" : "ok");
               trace_hint('O', name, dma_hint->size_in_bytes(),
                          dma_hint->offset_in_bytes());

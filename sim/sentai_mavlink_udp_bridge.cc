@@ -56,7 +56,7 @@ extern void sentai_uart_restore_baudrate(void);
  * which are the non-convenience APIs (no comm_send_ch dependency). */
 #define MAVLINK_NO_CONVERSION_HELPERS
 #define MAVLINK_NO_SIGNATURE_CHECK
-#include "third_party/mavlink/common/mavlink.h"
+#include <common/mavlink.h>
 
 
 /* ---- REPL-over-MAVLink TUNNEL bridge (Sim.md §10m.b) ---------------------

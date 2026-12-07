@@ -54,12 +54,11 @@ TfLiteStatus CustomOpInvoke(TfLiteContext* context, TfLiteNode* node) {
 }  // namespace
 
 TfLiteRegistration* RegisterCustomOp() {
-  static TfLiteRegistration registration = {
-      CustomOpInit,
-      CustomOpFree,
-      CustomOpPrepare,
-      CustomOpInvoke,
-  };
+  static TfLiteRegistration registration = {};
+  registration.init = CustomOpInit;
+  registration.free = CustomOpFree;
+  registration.prepare = CustomOpPrepare;
+  registration.invoke = CustomOpInvoke;
   return &registration;
 }
 }  // namespace coralmicro

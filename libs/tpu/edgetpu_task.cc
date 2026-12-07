@@ -29,12 +29,14 @@ extern "C" void sentai_usb_edgetpu_dump_eps(void);
 #include "libs/tpu/usb_host_edgetpu.h"
 #include "libs/usb/usb_host_task.h"
 
+extern "C" {
 // W24-T7 diagnosability: PGOOD did not assert within the bounded wait.
-extern "C" volatile uint32_t g_sentai_tpu_pgood_timeouts = 0;
+volatile uint32_t g_sentai_tpu_pgood_timeouts = 0;
 // W24-T9: USB attach/detach events seen for the Edge TPU, so a wedge analysis
 // can tell a device that silently re-enumerated from one that stayed put.
-extern "C" volatile uint32_t g_sentai_tpu_usb_attach = 0;
-extern "C" volatile uint32_t g_sentai_tpu_usb_detach = 0;
+volatile uint32_t g_sentai_tpu_usb_attach = 0;
+volatile uint32_t g_sentai_tpu_usb_detach = 0;
+}
 
 using namespace std::placeholders;
 

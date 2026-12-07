@@ -201,6 +201,7 @@ inline int lock_timeout_(bool from_debug_push) {
                      (unsigned)SERR_SYS_FR_LOCK_TIMEOUT, (unsigned long)n);
     }
 #else
+    (void)n;
     (void)from_debug_push;
 #endif
     return SENTAI_FR_ERR_FULL;   // same contract as a full queue: dropped

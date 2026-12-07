@@ -485,7 +485,7 @@ static void run_acquire_() {
             char ev[260];
             snprintf(ev, sizeof(ev),
                      "k=%d thrust=%d n_avg=%.2f n_full=%d radius=%.2f z=%.3f hold=%d err=%.2f filt_x=%.2f filt_y=%.2f roll=%.3f pitch=%.3f",
-                     k, thrust, (double)avg, o.n_full,
+                     k, thrust, (double)avg, (int)o.n_full,
                      (double)o.radius_mean_px, (double)z_visual,
                      centroid_ref_valid, (double)centroid_err_last,
                      (double)centroid_filt_x, (double)centroid_filt_y,
@@ -803,7 +803,7 @@ static void run_extpos_warmup_() {
             char ev[220];
             snprintf(ev, sizeof(ev),
                      "k=%d n=%d avg=%.2f send_ok=%d pose_rej=%d est_ok=%d err=%.3f conv=%d div=%d flow=%d",
-                     k, o.n_full, (double)win.avg_full, send_ok,
+                     k, (int)o.n_full, (double)win.avg_full, send_ok,
                      pose_rejects, have_est, (double)err_last,
                      converged, diverged, flow_send_ok);
             sentai_fr_push_event("marker_extpos_warmup_tick", ev);
@@ -922,7 +922,7 @@ static void run_handoff_hover_() {
             char ev[200];
             snprintf(ev, sizeof(ev),
                      "k=%d z=%.3f hover_rc=%d n=%d avg=%.2f send_ok=%d pose_rej=%d flow=%d flow_err=%d",
-                     k, (double)hover_z, hover_rc_last, o.n_full,
+                     k, (double)hover_z, hover_rc_last, (int)o.n_full,
                      (double)win.avg_full, send_ok, pose_rejects,
                      flow_send_ok, flow_read_errors);
             sentai_fr_push_event("marker_handoff_hover_tick", ev);
@@ -1126,7 +1126,7 @@ static void run_axis_motion_() {
                          (double)last_err, (double)o.centroid_x,
                          (double)o.centroid_y, (double)o.bbox_min_x,
                          (double)o.bbox_min_y, (double)o.bbox_max_x,
-                         (double)o.bbox_max_y, o.n_full,
+                         (double)o.bbox_max_y, (int)o.n_full,
                          (double)win.avg_full, seg_reached, hover_rc_last,
                          flow_send_ok, flow_read_errors);
                 sentai_fr_push_event("marker_axis_motion_tick", ev);
@@ -1254,7 +1254,7 @@ static void run_land_() {
             char ev[220];
             snprintf(ev, sizeof(ev),
                      "k=%d z=%.3f hover_rc=%d n=%d avg=%.2f send_ok=%d pose_rej=%d flow=%d flow_err=%d",
-                     k, (double)z_cmd, hover_rc_last, o.n_full,
+                     k, (double)z_cmd, hover_rc_last, (int)o.n_full,
                      (double)win.avg_full, send_ok, pose_rejects,
                      flow_send_ok, flow_read_errors);
             sentai_fr_push_event("marker_land_tick", ev);

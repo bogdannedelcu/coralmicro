@@ -260,11 +260,6 @@ static int link_send_locked(mavlink_message_t* msg) {
     }
 }
 
-static int link_send_msg(mavlink_message_t* msg) {
-    if (!link_tx_lock()) return -3;
-    return link_send_locked(msg);
-}
-
 // ===================== RX task =====================
 // Once per window: publish the measured rates; while a stream is below the wanted rate, ask PX4 again
 // (rate limited, so a silent autopilot costs three short frames every 2 s and nothing else).

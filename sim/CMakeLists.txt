@@ -380,6 +380,8 @@ target_include_directories(sentai_sim PRIVATE
     ${CMAKE_SOURCE_DIR}/examples/sentai_runtime
     ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/generated
     ${CMAKE_SOURCE_DIR}/third_party/nanopb
+)
+target_include_directories(sentai_sim SYSTEM PRIVATE
     ${CMAKE_SOURCE_DIR}/third_party/mavlink  # MAVLink UDP bridge
 )
 # Force build_version.h to refresh on every build.

@@ -162,8 +162,10 @@ void sentai_fault_clear(void) {
 // it travels in the r0 field of the breadcrumb so the next boot's crash
 // record names the assert (map with the ELF: x/s <r0>).  Without it the
 // only clue was a caller LR, which was 0 for the kernel asserts seen.
-extern "C" volatile const char* g_sentai_assert_expr = nullptr;
-extern "C" volatile const char* g_sentai_assert_file = nullptr;   // -> BFAR field
+extern "C" {
+volatile const char* g_sentai_assert_expr = nullptr;
+volatile const char* g_sentai_assert_file = nullptr;   // -> BFAR field
+}
 
 extern "C" void sentai_assert_fail(uint32_t caller_lr) {
     sentai_fault_save(SERR_SYS_ASSERT, /*pc=*/0, caller_lr,

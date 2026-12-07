@@ -743,6 +743,7 @@ next_pixel:
 // background label 1 (the frame); otherwise it's nested inside some
 // hole.
 // =========================================================================
+#if 0  // Unused legacy background-labelling helpers
 static uint8_t s_labels_bg[ARUCO_BUF_SZ] MARKERS_BSS_ATTR;
 
 // Returns number of background components labelled (1-based; the
@@ -824,6 +825,7 @@ static int markers_is_outermost(const markers_comp_t* c, int W, int H) {
     if (check(cx_mid, c->y1 + 1)) return 1;
     return 0;
 }
+#endif
 
 // =========================================================================
 // Pipeline stage C — quad corner extraction.
@@ -1025,6 +1027,7 @@ static inline float markers_circularity(float area, float per) {
     return FOUR_PI * area / (per * per);
 }
 
+#if 0  // Unused legacy helper
 static int markers_contour_centroid(const int16_t* pts, int n,
                                        float* cx, float* cy) {
     if (n < 3) return -1;
@@ -1046,6 +1049,7 @@ static int markers_contour_centroid(const int16_t* pts, int n,
     *cy = (float)Cy;
     return 0;
 }
+#endif
 
 static int aruco_is_quad_convex_(const float corners[8]) {
     int sign = 0;
@@ -1114,6 +1118,7 @@ static int aruco_extract_quad(uint8_t lab_target, int w, int h,
 }
 
 // Kept for reference; superseded by the DP-based extractor above.
+#if 0
 static int aruco_extract_quad_legacy(uint8_t lab_target, int w, int h,
                               const markers_comp_t* c, float corners[8]) {
     int   best_tl_sum = INT32_MAX, best_tl_px = 0, best_tl_py = 0;
@@ -1152,6 +1157,7 @@ static int aruco_extract_quad_legacy(uint8_t lab_target, int w, int h,
     corners[6] = (float)best_bl_px; corners[7] = (float)best_bl_py;
     return 0;
 }
+#endif
 
 // =========================================================================
 // T18-F — Port of cv2.aruco _extractBits (modules/objdetect/src/aruco/
@@ -2627,6 +2633,7 @@ static int s_whycon_concentric_check = 0;  // 0 = WhyCon-lite, 1 = full WhyCon
 // fill OR accept annulus by topology.  Decision: lower min_fill to
 // 0.40 to include annulus markers, then rely on min_area + W3 to
 // reject false positives.
+#if 0  // Used only by legacy whycon_filter_and_moments_ above
 static int   s_whycon_min_area     = 40;     // s187 iter-20: was 100; lowered
                                                 // to ≥ 7 px diameter so partial
                                                 // /perspective-shrunken markers
@@ -2635,7 +2642,6 @@ static int   s_whycon_min_area     = 40;     // s187 iter-20: was 100; lowered
                                                 // small enough that fill ratio
                                                 // + axis_ratio still filter it.
 static int   s_whycon_max_area     = 4000;   // pixels (~70 px diameter)
-static float s_whycon_min_fill     = 0.40f;  // annulus ≈ 0.50, disc ≈ 0.79
 static float s_whycon_max_bbox_ar  = 2.0f;   // bbox w/h ratio: circle ≈ 1.0
                                               // (raised from 1.5 in s187 iter-21
                                               // — perspective on a 6-marker pad
@@ -2657,6 +2663,7 @@ static float s_whycon_max_axis_ratio = 2.0f; // a/b axis ratio: circle ≈ 1.0
 // 0.50-0.60.  0.40 admits markers up to ~axis_ratio 1.7 — still
 // further filtered by max_axis_ratio=2.0 downstream.
 static float s_whycon_min_circularity = 0.40f;
+#endif
 
 // W17-T5: Phase W3 concentric-validation knobs.  WhyCon markers
 // (Krajník/Nitsche style) are a dark outer annulus surrounding a
@@ -2730,6 +2737,7 @@ extern "C" float sentai_whycon_get_diameter(void) {
 // Annular fill_ratio = 0.50, disc fill_ratio = 0.78 — W1's lowered
 // 0.40 gate admits both.  Centre-dot blobs are rejected upstream by
 // min_area = 100.
+#if 0  // Unused legacy WhyCon W3 helper
 static int whycon_w3_check_(const uint8_t* gray, int W, int H,
                               float cx, float cy, float bbox_R) {
     const int icx = (int)(cx + 0.5f);
@@ -2792,6 +2800,7 @@ static int whycon_w3_check_(const uint8_t* gray, int W, int H,
     (void)cmean;
     return 1;
 }
+#endif
 
 // W19-T2 Closed-form PnP for circular markers.  Given semi-major axis
 // `a_px` and physical diameter `d_m` and pinhole intrinsics (fx, fy,
@@ -2906,6 +2915,7 @@ static void whycon_pnp_inplace_(sentai_whycon_marker_t* m) {
 // cycles accumulated into s_whycon_t_w3 / s_whycon_t_pnp; the W1+W2
 // time (filter + moments + eigenvalues) is timed by the caller as a
 // single span and written to s_whycon_t_w.
+#if 0  // Unused legacy WhyCon filter+moments pass
 static int whycon_filter_and_moments_(const uint8_t* gray,
                                         int n_comp, int W, int H) {
     s_whycon_n_markers = 0;
@@ -3035,6 +3045,7 @@ static int whycon_filter_and_moments_(const uint8_t* gray,
     s_whycon_t_pnp = cyc_pnp;
     return s_whycon_n_markers;
 }
+#endif
 
 static int whycon_component_geometry_(int ci, int W, int H,
                                       float* cx_out, float* cy_out,
@@ -3337,6 +3348,7 @@ static volatile uint32_t s_whycon_t_w   = 0;  // Phase W1+W2: filter + axes (eig
 // opencv source: thresh.cpp calls boxFilter with
 // BORDER_REPLICATE|BORDER_ISOLATED).  NOT REFLECT_101 (default for
 // most cv2 filters but adaptiveThreshold is the exception).
+#if 0  // Unused legacy adaptive-threshold helper
 static inline int replicate_(int i, int N) {
     if (i < 0)   return 0;
     if (i >= N)  return N - 1;
@@ -3376,6 +3388,7 @@ static void whycon_adaptive_threshold_(const uint8_t* gray,
         }
     }
 }
+#endif
 
 static void whycon_global_threshold_(const uint8_t* gray, int W, int H,
                                        int threshold, uint8_t* out) {

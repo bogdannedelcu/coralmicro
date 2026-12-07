@@ -179,7 +179,6 @@ static inline uint32_t dwt_cyc(void) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint32_t)((uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec);
 #else
-    extern volatile uint32_t* const _bc_dwt_addr;
     return *((volatile uint32_t*)0xE0001004u);  // DWT->CYCCNT
 #endif
 }

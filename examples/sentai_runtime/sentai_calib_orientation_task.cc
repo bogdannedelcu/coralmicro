@@ -371,7 +371,7 @@ void sample_preflight_() {
         char ev[160];
         snprintf(ev, sizeof(ev),
                  "k=%d n_raw=%d n_full=%d cx=%.2f cy=%.2f radius=%.2f z=%.3f",
-                 k, o.n_raw, o.n_full,
+                 k, (int)o.n_raw, (int)o.n_full,
                  o.valid ? (double)o.centroid_x : 0.0,
                  o.valid ? (double)o.centroid_y : 0.0,
                  (double)o.radius_mean_px, (double)o.z_cam_mean_m);
@@ -545,7 +545,7 @@ void marker_acquisition_() {
             char ev[192];
             snprintf(ev, sizeof(ev),
                      "k=%d t_s=%.3f thrust=%d n_raw=%d n_full=%d avg=%.2f lock=%d radius=%.2f z=%.3f",
-                     k, (double)t_s, thrust, o.n_raw, o.n_full,
+                     k, (double)t_s, thrust, (int)o.n_raw, (int)o.n_full,
                      (double)avg_full, s.st.acq_lock_streak,
                      (double)o.radius_mean_px, (double)o.z_cam_mean_m);
             sentai_fr_push_event("acq_tick", ev);
@@ -649,7 +649,7 @@ void post_lock_brake_() {
             char ev[160];
             snprintf(ev, sizeof(ev),
                      "k=%d thrust=%d n_full=%d avg=%.2f z=%.3f vz=%.3f ok_vz=%d lost=%d",
-                     k, s.st.post_thrust_last_u16, o.n_full,
+                     k, s.st.post_thrust_last_u16, (int)o.n_full,
                      (double)avg_full, (double)o.z_cam_mean_m,
                      (double)s.st.post_vz_filt_m_s,
                      s.st.post_ok_vz_ticks, lost_ticks);
@@ -776,7 +776,7 @@ void visual_z_hold_() {
             char ev[160];
             snprintf(ev, sizeof(ev),
                      "k=%d thrust=%d n_full=%d avg=%.2f z=%.3f vz=%.3f lost=%d",
-                     k, s.st.zhold_thrust_last_u16, o.n_full,
+                     k, s.st.zhold_thrust_last_u16, (int)o.n_full,
                      (double)avg_full, (double)o.z_cam_mean_m,
                      (double)s.st.zhold_vz_filt_m_s, lost_ticks);
             sentai_fr_push_event("zhold_tick", ev);
@@ -873,7 +873,7 @@ AxisSegment stream_axis_segment_(const char* label,
             snprintf(ev, sizeof(ev),
                      "label=%s k=%d roll=%.2f pitch=%.2f thrust=%d n_full=%d cx=%.2f cy=%.2f z=%.3f vz=%.3f",
                      label, k, (double)roll_deg, (double)pitch_deg,
-                     thrust, o.n_full, (double)o.centroid_x,
+                     thrust, (int)o.n_full, (double)o.centroid_x,
                      (double)o.centroid_y, (double)o.z_cam_mean_m,
                      (double)*vz_filt);
             sentai_fr_push_event("axis_segment_tick", ev);
@@ -972,7 +972,7 @@ void axis_response_smoke_() {
             char ev[128];
             snprintf(ev, sizeof(ev),
                      "axis=%s reason=weak_marker_lock_before_axis_pulse n_full=%d",
-                     name, axis_base.n_full);
+                     name, (int)axis_base.n_full);
             sentai_fr_push_event("axis_response_abort", ev);
             break;
         }
@@ -1219,7 +1219,7 @@ void centroid_validation_() {
             snprintf(ev, sizeof(ev),
                      "k=%d roll=%.3f pitch=%.3f err=%.2f n_full=%d thrust=%d",
                      k, (double)roll_cmd, (double)pitch_cmd, (double)err,
-                     o.n_full, s.st.centroid_thrust_last_u16);
+                     (int)o.n_full, s.st.centroid_thrust_last_u16);
             sentai_fr_push_event("centroid_pd_tick", ev);
         }
         if (err > s.st.centroid_initial_err_px + s.centroid_worse_max_px) {
@@ -1320,7 +1320,7 @@ NoiseEstimate measure_noise_(const char* label,
             char ev[160];
             snprintf(ev, sizeof(ev),
                      "label=%s k=%d n_full=%d cx=%.2f cy=%.2f thrust=%d vz=%.3f",
-                     label, k, o.n_full, (double)o.centroid_x,
+                     label, k, (int)o.n_full, (double)o.centroid_x,
                      (double)o.centroid_y, thrust, (double)*vz_filt);
             sentai_fr_push_event("final_validation_noise_tick", ev);
         }
@@ -1694,7 +1694,7 @@ void final_recenter_() {
             snprintf(ev, sizeof(ev),
                      "k=%d roll=%.3f pitch=%.3f err=%.2f n_full=%d thrust=%d",
                      k, (double)roll_cmd, (double)pitch_cmd, (double)err,
-                     o.n_full, s.st.recenter_thrust_last_u16);
+                     (int)o.n_full, s.st.recenter_thrust_last_u16);
             sentai_fr_push_event("final_recenter_tick", ev);
         }
         if (err <= s.recenter_tol_px) break;

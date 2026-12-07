@@ -122,7 +122,7 @@ volatile int g_cam_last_completed_id = 0;
  * lands on the WRONG slot ~half the time.  Kept for diagnostics,
  * NOT trusted by consumers.  See `g_cam_buf_id_task[]` below. */
 volatile uint8_t g_cam_buf_id[DEMO_CAMERA_BUFFER_COUNT] = {
-    0xFF, 0xFF, 0xFF, 0xFF};
+    [0 ... DEMO_CAMERA_BUFFER_COUNT - 1] = 0xFF};
 
 /* Authoritative per-buffer source tagging — task-context (build #886+).
  *
@@ -139,7 +139,7 @@ volatile uint8_t g_cam_buf_id[DEMO_CAMERA_BUFFER_COUNT] = {
  * (sentai_runtime.cc, MP bindings) — single-store atomic on
  * Cortex-M7, no lock needed.  0xFF = never tagged.  */
 volatile uint8_t g_cam_buf_id_task[DEMO_CAMERA_BUFFER_COUNT] = {
-    0xFF, 0xFF, 0xFF, 0xFF};
+    [0 ... DEMO_CAMERA_BUFFER_COUNT - 1] = 0xFF};
 
 /* Build #958 — runtime fps.  Replaces compile-time
  * DEMO_CAMERA_FRAME_RATE in BOARD_InitCamera so sentai_cam_set_fps
@@ -281,7 +281,7 @@ volatile uint32_t g_cam_ratio_unit     = 2u;
 volatile uint32_t g_cam_flip_delay_us  = 40u;
 volatile uint32_t g_cam_flips_executed = 0u;   /* GPT1 OF2 flips; arms are counted in g_cam_flips_deferred below */
 static volatile int g_cam_flip_armed_id = -1;  /* target cam while the timer runs */
-volatile uint8_t  g_cam_buf_dirty[DEMO_CAMERA_BUFFER_COUNT] = {0, 0, 0, 0};
+volatile uint8_t  g_cam_buf_dirty[DEMO_CAMERA_BUFFER_COUNT] = {0};
 volatile uint32_t g_cam_buf_dirty_marks    = 0;
 volatile uint32_t g_cam_buf_dirty_skips    = 0;
 /* DIAGNOSTIC counters for cam_id tagging path (build #881+).
@@ -334,7 +334,7 @@ volatile uint32_t g_cam_csi_hook_fires = 0;
  *
  * Candidate for deletion: it currently only misleads. */
 volatile uint8_t g_cam_buf_id_csi[DEMO_CAMERA_BUFFER_COUNT] = {
-    0xFF, 0xFF, 0xFF, 0xFF};
+    [0 ... DEMO_CAMERA_BUFFER_COUNT - 1] = 0xFF};
 
 /* NXP CSI driver hook — invoked from fsl_csi.c with the address of
  * the buffer that was JUST validated as a real frame and inserted
