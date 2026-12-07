@@ -23,9 +23,9 @@ set(libs_nxp_rt1176-sdk_SOURCES
     usb_device_cdc_eem.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/output/source/device/class/usb_device_msc.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/output/source/device/class/usb_device_msc_ufi.c
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/board.c
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/pin_mux.c
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/usb_device_class.c
+    board.c
+    pin_mux.c
+    usb_device_class.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/components/flash/nand/flexspi/fsl_flexspi_nand_flash.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/components/lists/fsl_component_generic_list.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/components/phy/device/phyrtl8211f/fsl_phyrtl8211f.c
@@ -79,7 +79,7 @@ set(libs_nxp_rt1176-sdk_SOURCES
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host/usb_host_ehci.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host/usb_host_framework.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host/usb_host_hci.c
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/usb_device_cdc_acm.c
+    usb_device_cdc_acm.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/output/source/device/class/usb_device_hid.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/output/source/device/usb_device_ch9.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/phy/usb_phy.c
@@ -132,7 +132,6 @@ set(libs_nxp_rt1176-sdk-m4_COMPILE_DEFINITIONS
 
 set(libs_nxp_rt1176-sdk_TARGET_INCLUDE_DIRECTORIES
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/boards/evkmimxrt1170/xip
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/components/common_task
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/components/flash/nand
@@ -250,7 +249,7 @@ add_library_m7(libs_nxp_rt1176-sdk_freertos OBJECT
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_lpi2c_freertos.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_lpspi_freertos.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_lpuart_freertos.c
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/fsl_tickless_gpt.c
+    fsl_tickless_gpt.c
     ${libs_nxp_rt1176-sdk-m7_SOURCES}
     ${libs_nxp_rt1176-sdk_SOURCES}
     ${libs_FreeRTOS_SOURCES}
@@ -261,7 +260,7 @@ add_library_m4(libs_nxp_rt1176-sdk_freertos-m4 OBJECT
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_lpi2c_freertos.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_lpspi_freertos.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_lpuart_freertos.c
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/fsl_tickless_gpt.c
+    fsl_tickless_gpt.c
     ${libs_nxp_rt1176-sdk-m4_SOURCES}
     ${libs_nxp_rt1176-sdk_SOURCES}
     ${libs_nxp_rt1176-sdk-mcmgr_SOURCES}
@@ -306,7 +305,7 @@ target_link_libraries(libs_nxp_rt1176-sdk_freertos-m4
 )
 
 add_library_m7(libs_nxp_rt1176-sdk_sdmmc
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/sdmmc_config.c
+    sdmmc_config.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/sdmmc/sdio/fsl_sdio.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_usdhc.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/sdmmc/host/usdhc/non_blocking/fsl_sdmmc_host.c
@@ -342,7 +341,7 @@ target_link_libraries(libs_nxp_rt1176-sdk_middleware_sdmmc_sd
 
 add_library_m7(libs_nxp_rt1176-sdk_lwip
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/lwip/src/apps/sntp/sntp.c
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk/dhcp_server.c
+    dhcp_server.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/lwip/src/apps/lwiperf/lwiperf.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/lwip/port/enet_ethernetif.c
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/lwip/port/enet_ethernetif_kinetis.c
@@ -525,7 +524,7 @@ target_include_directories(libs_nxp_rt1176-sdk-mbedtls PUBLIC
 )
 
 target_compile_definitions(libs_nxp_rt1176-sdk-mbedtls PUBLIC
-    MBEDTLS_CONFIG_FILE="third_party/modified/nxp/rt1176-sdk/ksdk_mbedtls_config.h"
+    MBEDTLS_CONFIG_FILE="libs/nxp/rt1176-sdk/ksdk_mbedtls_config.h"
 )
 
 target_sources(libs_nxp_rt1176-sdk_freertos PUBLIC $<TARGET_OBJECTS:libs_FreeRTOS>)

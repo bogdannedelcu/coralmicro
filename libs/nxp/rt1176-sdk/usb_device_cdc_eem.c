@@ -15,7 +15,7 @@
  */
 
 // clang-format off
-#include "third_party/modified/nxp/rt1176-sdk/usb_device_config.h"
+#include "libs/nxp/rt1176-sdk/usb_device_config.h"
 #include "third_party/nxp/rt1176-sdk/middleware/usb/device/usb_device.h"
 #include "third_party/nxp/rt1176-sdk/middleware/usb/include/usb.h"
 #include "third_party/nxp/rt1176-sdk/middleware/usb/output/source/device/class/usb_device_class.h"

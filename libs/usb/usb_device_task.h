@@ -23,7 +23,7 @@
 #include <vector>
 
 /* clang-format off */
-#include "third_party/modified/nxp/rt1176-sdk/usb_device_config.h"  // must be before usb_device.h
+#include "libs/nxp/rt1176-sdk/usb_device_config.h"  // must be before usb_device.h
 #include "libs/usb/descriptors.h"
 #include "third_party/nxp/rt1176-sdk/middleware/usb/device/usb_device.h"
 /* clang-format on */

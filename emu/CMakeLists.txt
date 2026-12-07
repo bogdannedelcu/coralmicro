@@ -402,7 +402,7 @@ target_compile_definitions(sentai_emu_usbhost_probe PRIVATE
 )
 target_include_directories(sentai_emu_usbhost_probe PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host/class
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/include
@@ -438,7 +438,7 @@ target_compile_definitions(sentai_emu_usbhost_task PRIVATE
 )
 target_include_directories(sentai_emu_usbhost_task PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host/class
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/include
@@ -475,7 +475,7 @@ target_compile_definitions(sentai_emu_edgetpu_manager_probe PRIVATE
 )
 target_include_directories(sentai_emu_edgetpu_manager_probe PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/flatbuffers/include
     ${PROJECT_SOURCE_DIR}/third_party/tflite-micro
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host
@@ -516,7 +516,7 @@ target_compile_definitions(sentai_emu_edgetpu_task_probe PRIVATE
 )
 target_include_directories(sentai_emu_edgetpu_task_probe PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/flatbuffers/include
     ${PROJECT_SOURCE_DIR}/third_party/tflite-micro
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host
@@ -559,7 +559,7 @@ target_compile_definitions(sentai_emu_edgetpu_opendevice_probe PRIVATE
 )
 target_include_directories(sentai_emu_edgetpu_opendevice_probe PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/flatbuffers/include
     ${PROJECT_SOURCE_DIR}/third_party/tflite-micro
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host
@@ -602,7 +602,7 @@ target_compile_definitions(sentai_emu_edgetpu_synth_enum_probe PRIVATE
 )
 target_include_directories(sentai_emu_edgetpu_synth_enum_probe PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/flatbuffers/include
     ${PROJECT_SOURCE_DIR}/third_party/tflite-micro
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host
@@ -645,7 +645,7 @@ target_compile_definitions(sentai_emu_edgetpu_mmio_enum_probe PRIVATE
 )
 target_include_directories(sentai_emu_edgetpu_mmio_enum_probe PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/flatbuffers/include
     ${PROJECT_SOURCE_DIR}/third_party/tflite-micro
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host
@@ -692,7 +692,7 @@ target_compile_definitions(sentai_emu_edgetpu_mmio_opendevice_probe PRIVATE
 )
 target_include_directories(sentai_emu_edgetpu_mmio_opendevice_probe PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/flatbuffers/include
     ${PROJECT_SOURCE_DIR}/third_party/tflite-micro
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host
@@ -741,7 +741,7 @@ target_compile_definitions(sentai_emu_edgetpu_mmio_send_bridge_probe PRIVATE
 )
 target_include_directories(sentai_emu_edgetpu_mmio_send_bridge_probe PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/flatbuffers/include
     ${PROJECT_SOURCE_DIR}/third_party/tflite-micro
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host
@@ -1454,7 +1454,7 @@ target_include_directories(sentai_emu_gazebo_flow_whycon_repl PRIVATE
     ${SENTAI_EMU_MP_EMBED_DIR}
     ${SENTAI_EMU_MP_EMBED_DIR}/port
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/host/class
     ${PROJECT_SOURCE_DIR}/third_party/nxp/rt1176-sdk/middleware/usb/device
@@ -1525,7 +1525,7 @@ target_compile_definitions(sentai_emu_tpu_physical_send_smoke PRIVATE
 )
 target_include_directories(sentai_emu_tpu_physical_send_smoke PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/flatbuffers/include
     ${PROJECT_SOURCE_DIR}/third_party/gemmlowp
     ${PROJECT_SOURCE_DIR}/third_party/tflite-micro
@@ -1564,7 +1564,7 @@ target_compile_definitions(sentai_emu_tpu_physical_send_fps PRIVATE
 )
 target_include_directories(sentai_emu_tpu_physical_send_fps PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/flatbuffers/include
     ${PROJECT_SOURCE_DIR}/third_party/gemmlowp
     ${PROJECT_SOURCE_DIR}/third_party/tflite-micro
@@ -1639,7 +1639,7 @@ target_compile_definitions(sentai_emu_flow_tpu_parallel PRIVATE
 )
 target_include_directories(sentai_emu_flow_tpu_parallel PRIVATE
     ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
-    ${PROJECT_SOURCE_DIR}/third_party/modified/nxp/rt1176-sdk
+    ${PROJECT_SOURCE_DIR}/libs/nxp/rt1176-sdk
     ${PROJECT_SOURCE_DIR}/third_party/flatbuffers/include
     ${PROJECT_SOURCE_DIR}/third_party/gemmlowp
     ${PROJECT_SOURCE_DIR}/third_party/tflite-micro

@@ -25,7 +25,7 @@
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_gpt.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_snvs_hp.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_snvs_lp.h"
-#include "third_party/modified/nxp/rt1176-sdk/fsl_tickless_gpt.h"
+#include "libs/nxp/rt1176-sdk/fsl_tickless_gpt.h"
 
 namespace coralmicro {
 namespace {

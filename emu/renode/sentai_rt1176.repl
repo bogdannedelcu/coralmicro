@@ -2,7 +2,7 @@
 //
 // This is a B8 bring-up scaffold, not a complete EVK model.  The memory map
 // follows examples/sentai_runtime/MIMXRT1176xxxxx_cm7_ram_mp.ld and the UART
-// follows third_party/modified/nxp/rt1176-sdk/board.h.
+// follows libs/nxp/rt1176-sdk/board.h.
 
 nvic: IRQControllers.NVIC @ sysbus 0xE000E000
     systickFrequency: 528000000

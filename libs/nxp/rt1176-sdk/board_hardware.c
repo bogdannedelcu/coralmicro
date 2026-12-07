@@ -19,8 +19,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "third_party/modified/nxp/rt1176-sdk/board.h"
-#include "third_party/modified/nxp/rt1176-sdk/pin_mux.h"
+#include "libs/nxp/rt1176-sdk/board.h"
+#include "libs/nxp/rt1176-sdk/pin_mux.h"
 #include "third_party/nxp/rt1176-sdk/components/flash/nand/flexspi/fsl_flexspi_nand_flash.h"
 #include "third_party/nxp/rt1176-sdk/components/flash/nand/fsl_nand_flash.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_caam.h"
@@ -131,7 +131,7 @@ void BOARD_InitCAAM(void) {
 }
 #endif  // __CORTEX_M == 7
 
-/* EXP-s279: quad read-from-cache for the SPI NAND (third_party/modified/.../fsl_flexspi_nand_flash.c).
+/* EXP-s279: quad read-from-cache for the SPI NAND (third_party/nxp/rt1176-sdk/components/flash/nand/flexspi/fsl_flexspi_nand_flash.c).
  * Page 0 (the boot FCB, never blank) is read with the single-line command and with the quad command;
  * the quad read is kept only if both reads succeed, the data is identical and it is real data (not
  * all 0x00 / 0xFF, which floating lines would also give).  Otherwise the driver stays as upstream. */

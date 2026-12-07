@@ -21,7 +21,7 @@
 
 // Production include order: usb_host_config.h must precede usb_host.h so the
 // USB_HOST_CONFIG_* macros are visible inside the SDK headers.
-#include "third_party/modified/nxp/rt1176-sdk/usb_host_config.h"
+#include "libs/nxp/rt1176-sdk/usb_host_config.h"
 #include "libs/usb/usb_host_task.h"
 #if SENTAI_EMU_EDGETPU_MANAGER_PROBE
 #include "libs/tpu/edgetpu_manager.h"

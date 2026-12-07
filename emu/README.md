@@ -51,7 +51,7 @@ missions, camera provider, and EdgeTPU are later milestones.
 - Board init: `libs/nxp/rt1176-sdk/board_hardware.c`
 - Main boot: `libs/base/main_freertos_m7.cc`
 - App boot: `examples/sentai_runtime/sentai_runtime.cc`
-- Debug UART: `third_party/modified/nxp/rt1176-sdk/board.h`
+- Debug UART: `libs/nxp/rt1176-sdk/board.h`
 
 Important local facts:
 

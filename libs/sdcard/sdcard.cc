@@ -23,7 +23,7 @@
 #include "third_party/freertos_kernel/include/task.h"
 #include "third_party/freertos_kernel/include/semphr.h"
 #include "libs/nxp/rt1176-sdk/clock_config.h"
-#include "third_party/modified/nxp/rt1176-sdk/sdmmc_config.h"
+#include "libs/nxp/rt1176-sdk/sdmmc_config.h"
 #include "third_party/nxp/rt1176-sdk/middleware/sdmmc/sd/fsl_sd.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_gpio.h"
 #include "third_party/nxp/rt1176-sdk/devices/MIMXRT1176/drivers/fsl_iomuxc.h"

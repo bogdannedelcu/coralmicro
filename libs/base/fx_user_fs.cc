@@ -374,7 +374,7 @@ int fat32_clean_bit(int set) {
     return was_clean;
 }
 
-extern "C" { extern UINT _fx_user_trust_fsinfo; }   /* third_party/modified/filex/fx_fault_tolerant_enable.c */
+extern "C" { extern UINT _fx_user_trust_fsinfo; }   /* third_party/eclipse-threadx/filex/common/src/fx_fault_tolerant_enable.c */
 
 UINT try_mount_existing() {
     int bad = validate_boot_sector();
