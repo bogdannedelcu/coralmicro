@@ -236,6 +236,7 @@ typedef void (*csi_transfer_callback_t)(CSI_Type *base, csi_handle_t *handle, st
 struct _csi_handle
 {
     uint32_t frameBufferQueue[CSI_DRIVER_ACTUAL_QUEUE_SIZE]; /*!< Frame buffer queue. */
+    uint8_t  frameCamQueue[CSI_DRIVER_ACTUAL_QUEUE_SIZE];    /*!< Per-entry source cam_id captured atomically at push. */
 
     volatile uint8_t queueWriteIdx;  /*!< Pointer to save incoming item. */
     volatile uint8_t queueReadIdx;   /*!< Pointer to read out the item. */
@@ -633,6 +634,15 @@ status_t CSI_TransferSubmitEmptyBuffer(CSI_Type *base, csi_handle_t *handle, uin
  * @retval kStatus_CSI_NoFullBuffer There is no full frame buffer in queue.
  */
 status_t CSI_TransferGetFullBuffer(CSI_Type *base, csi_handle_t *handle, uint32_t *frameBuffer);
+
+/*!
+ * @brief Get one full frame buffer together with the label queued with it (sentai, EXP-s289).
+ *
+ * Same as CSI_TransferGetFullBuffer; the label (camera id written by the coralmicro_csi_capture_cam_id hook
+ * when the buffer was queued) is taken from the same queue entry under the same interrupt mask and written
+ * to *camId (may be NULL).  No global state: the label travels with the buffer.
+ */
+status_t CSI_TransferGetFullBufferCam(CSI_Type *base, csi_handle_t *handle, uint32_t *frameBuffer, uint8_t *camId);
 
 /*!
  * @brief CSI IRQ handle function.

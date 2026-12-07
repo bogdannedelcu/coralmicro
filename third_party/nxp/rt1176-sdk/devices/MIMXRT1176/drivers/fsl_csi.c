@@ -812,7 +812,15 @@ status_t CSI_TransferSubmitEmptyBuffer(CSI_Type *base, csi_handle_t *handle, uin
  * retval kStatus_Success Started successfully.
  * retval kStatus_CSI_NoFullBuffer There is no full frame buffer in queue.
  */
+/* sentai: label of a queued buffer (camera id), from the user hook at push time.  Weak default for SDK builds. */
+__attribute__((weak)) int coralmicro_csi_capture_cam_id(void) { return 0; }
+
 status_t CSI_TransferGetFullBuffer(CSI_Type *base, csi_handle_t *handle, uint32_t *frameBuffer)
+{
+    return CSI_TransferGetFullBufferCam(base, handle, frameBuffer, NULL);
+}
+
+status_t CSI_TransferGetFullBufferCam(CSI_Type *base, csi_handle_t *handle, uint32_t *frameBuffer, uint8_t *camId)
 {
     uint32_t csicr1;
     status_t status;
@@ -835,6 +843,10 @@ status_t CSI_TransferGetFullBuffer(CSI_Type *base, csi_handle_t *handle, uint32_
         CSI_REG_CR1(base) = (csicr1 & ~(CSI_CR1_FB2_DMA_DONE_INTEN_MASK | CSI_CR1_FB1_DMA_DONE_INTEN_MASK));
 
         *frameBuffer = handle->frameBufferQueue[handle->queueReadIdx];
+        if (NULL != camId)
+        {
+            *camId = handle->frameCamQueue[handle->queueReadIdx];
+        }
 
         handle->queueReadIdx = CSI_TransferIncreaseQueueIdx(handle->queueReadIdx);
 
@@ -896,6 +908,7 @@ void CSI_TransferHandleIRQ(CSI_Type *base, csi_handle_t *handle)
                 /* Put the full frame buffer to full buffer queue. */
                 frameBuffer                             = CSI_GetRxBufferAddr(base, dmaDoneBufferIdx);
                 handle->frameBufferQueue[queueWriteIdx] = frameBuffer;
+                handle->frameCamQueue[queueWriteIdx]    = (uint8_t)coralmicro_csi_capture_cam_id();
 
                 /* sentai 2026-04-26: authoritative per-buffer source-camera
                  * tagging hook.  Called HERE — the only point where the
