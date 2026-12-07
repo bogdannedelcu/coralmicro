@@ -119,7 +119,11 @@
 /*! @brief The maximum supported ISO pipe number */
 #define USB_HOST_EHCI_ISO_NUMBER USB_HOST_CONFIG_EHCI_MAX_ITD
 /*! @brief Check the port connect state delay if the state is unstable */
+/* SentAI patch 0011: overridable from usb_host_config.h (the only USB device on this host port is
+ * soldered to the board; the 101 ms connector debounce is paid twice per Edge TPU bring-up). */
+#ifndef USB_HOST_EHCI_PORT_CONNECT_DEBOUNCE_DELAY
 #define USB_HOST_EHCI_PORT_CONNECT_DEBOUNCE_DELAY (101U)
+#endif
 /*! @brief Delay for port reset */
 #define USB_HOST_EHCI_PORT_RESET_DELAY (11U)
 /*! @brief The MAX continuous transfers that application can send. */
