@@ -42,7 +42,7 @@ extern "C" {
     extern volatile uint8_t  g_cam_buf_id[];        // ISR-side per-buffer tag
     extern volatile uint8_t  g_cam_buf_id_task[];
     extern volatile int      g_cam_last_completed_id;
-    status_t sentai_csi_get_full_buffer_cam(uint32_t* buffer, uint8_t* cam);   // camera_support.c, SDK patch 0013
+    status_t sentai_csi_get_full_buffer_cam(uint32_t* buffer, uint8_t* cam);   // camera_support.c, SDK patch 0014
     extern volatile uint32_t g_cam_buf_task_writes;
     extern volatile uint32_t g_cam_buf_task_unknown;
     extern volatile int      g_cam_current_id;       // build #946 — sync from task ctx
@@ -1290,7 +1290,7 @@ camera::FrameResponse CameraTask::HandleFrameRequest(
       // Snapshot the per-frame cam_id popped atomically with `buffer` inside
       // CSI_TransferGetFullBuffer BEFORE 1.23 MB D-cache invalidation (zero race,
       // immune to dropped frames and FIFO depth 0/1/2 under camera.ratio(1,1)!).
-      const int popped_cam_id = (int)popped_cam;      // label popped with this buffer (SDK patch 0013)
+      const int popped_cam_id = (int)popped_cam;      // label popped with this buffer (SDK patch 0014)
       DBG_OUTPUT ("CAMERA_RECEIVER_GetFullBuffer:status = OK, invalidate %u bytes\r\n",
                   (unsigned)LiveFrameBytes());
 #if (__CORTEX_M == 7) || (__CORTEX_M == 4)
