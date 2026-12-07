@@ -908,15 +908,12 @@ static volatile uint32_t s_prep_gray_cam_wr_seq[2] = {0, 0};
 
 // EXP-s287 (debug capture / relief / hirec): per-camera ping-pong [cam][2]
 // 320x240 pure-Y snapshot of the SAME frame as the 80x60 one, produced only
-// while enabled.  s_prep_gray_hi_rgb is ping-pong [2] and 32-byte aligned for
-// Cortex-M7 PXP DMA cache-line safety.
+// while enabled via direct PXP YUV1P444->Y8 (Option B, yuv_mode=1 only;
+// 32-byte aligned and 76,800 B = 2400 cache lines for M7 PXP DMA safety).
 #define SENTAI_GRAY_HI_W 320
 #define SENTAI_GRAY_HI_H 240
 static uint8_t  s_prep_gray_hi[2][2][SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H]
     __attribute__((aligned(32), section(".sdram_bss")));
-static uint8_t  s_prep_gray_hi_rgb[2][SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H * 3]
-    __attribute__((aligned(32), section(".sdram_bss")));
-static uint32_t s_prep_gray_hi_rgb_idx = 0;
 static volatile uint32_t s_prep_gray_hi_seq[2]      = {0, 0};          // monotonic; pub bank = seq & 1u
 static volatile uint32_t s_prep_gray_hi_wr_seq[2]   = {0, 0};          // seq + 1 set before writing next bank
 static volatile uint32_t s_prep_gray_hi_frame[2][2] = {{0, 0}, {0, 0}}; // 80x60 seq per [cam][bank]
@@ -1042,15 +1039,16 @@ static uint32_t publish_aux_slots_from_raw(uint8_t* raw, int cam_id) {
                 }
                 if ((cam_id == 0 || cam_id == 1) && sentai_camera_get_yuv_mode() &&
                     __atomic_load_n(&s_prep_gray_hi_on, __ATOMIC_ACQUIRE) != 0u) {
-                    uint8_t* hi_rgb = s_prep_gray_hi_rgb[s_prep_gray_hi_rgb_idx++ & 1u];
-                    if (sentai_pxp_scale(raw, cw, chh, hi_rgb, SENTAI_GRAY_HI_W, SENTAI_GRAY_HI_H) == 0) {
-                        const uint32_t next_hs = __atomic_load_n(&s_prep_gray_hi_seq[cam_id], __ATOMIC_RELAXED) + 1u;
-                        const uint32_t wr = next_hs & 1u;
-                        __atomic_store_n(&s_prep_gray_hi_wr_seq[cam_id], next_hs, __ATOMIC_RELEASE);
-                        __atomic_thread_fence(__ATOMIC_RELEASE);
-                        const uint8_t* q = hi_rgb;
-                        uint8_t* d = s_prep_gray_hi[cam_id][wr];
-                        for (int i = 0; i < SENTAI_GRAY_HI_W * SENTAI_GRAY_HI_H; ++i) d[i] = q[3 * i + 2];
+                    // Option B: direct PXP YUV1P444->Y8 (2:1 VGA / 4:1 SXGA, never 8:1) into
+                    // the inactive ping-pong bank.  Announce wr_seq BEFORE PXP DMA + cache
+                    // clean/invalidate so concurrent seqlock readers never observe a half-DMA
+                    // or invalidated bank.
+                    const uint32_t next_hs = __atomic_load_n(&s_prep_gray_hi_seq[cam_id], __ATOMIC_RELAXED) + 1u;
+                    const uint32_t wr = next_hs & 1u;
+                    uint8_t* d = s_prep_gray_hi[cam_id][wr];
+                    __atomic_store_n(&s_prep_gray_hi_wr_seq[cam_id], next_hs, __ATOMIC_RELEASE);
+                    __atomic_thread_fence(__ATOMIC_RELEASE);
+                    if (sentai_pxp_xrgb_to_y8(raw, cw, chh, d, SENTAI_GRAY_HI_W, SENTAI_GRAY_HI_H) == 0) {
                         __atomic_store_n(&s_prep_gray_hi_frame[cam_id][wr], cam_seq, __ATOMIC_RELEASE);
                         __atomic_thread_fence(__ATOMIC_RELEASE);
                         __atomic_store_n(&s_prep_gray_hi_seq[cam_id], next_hs, __ATOMIC_RELEASE);

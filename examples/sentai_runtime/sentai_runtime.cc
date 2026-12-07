@@ -3549,8 +3549,10 @@ int sentai_pxp_xrgb_to_y8(const uint8_t* src, int src_w, int src_h,
   if (yuv_mode) {
     PXP_SetProcessSurfaceYUVFormat(DEMO_PXP, kPXP_PsYUVFormatYUV);
   }
-  /* CSC1 is NOT needed here — YUV1P444->Y8 passes Y straight through,
-   * and RGB888->Y8 computes fixed BT.601 luma internally. */
+  /* CSC1 is YUV->RGB only and RT1176 has no CSC2 (FSL_FEATURE_PXP_HAS_NO_CSC2):
+   * in yuv_mode=1, YUV1P444->Y8 scales and outputs native Y straight through
+   * with zero color math.  In yuv_mode=0 (XRGB8888), hardware BT.601 RGB->Y
+   * is NOT supported (OUT=Y8 extracts channel [23:16] = R only). */
   PXP_EnableCsc1(DEMO_PXP, false);
   PXP_SetOutputBufferConfig(DEMO_PXP, &out_cfg);
   PXP_Start(DEMO_PXP);
