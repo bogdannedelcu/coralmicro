@@ -33,9 +33,6 @@
 #include "sentai_link.h"
 #include "sentai_relief.h"
 
-extern "C" { extern volatile uint32_t g_cam_isrlog_ts[128], g_cam_isrlog_info[128], g_cam_isrlog_head, g_cam_isrlog_stop_at; }   // interrupt trace, libs/camera/camera_support.c
-extern "C" { extern volatile uint32_t g_cam_lbl_same, g_cam_lbl_diff, g_cam_csi_hook_fires, g_camera_sensor_frames; }   // libs/camera/camera_support.c
-
 namespace {
 
 constexpr uint32_t kStackWords = 8192;             // 32 kB: the solver keeps about 16 kB of corner arrays on the stack
@@ -98,14 +95,6 @@ constexpr int kThN = 300;
 uint8_t s_th_prev[2][kThN], s_th_cand[2][kThN];
 bool s_th_have[2] = {false, false}, s_th_susp[2] = {false, false};
 uint32_t s_swaps_seen = 0;                         // exchanges found by the pictures (the rest: by failed tracking)
-// Content oracle (EXP-s289 diagnostic, on with task_info(39)): with the EXP-s251 test patterns on the sensors
-// (rolling colour bars, cam1 negative) column 20 of the 320 x 240 frame is a plateau of 255 on cam0 and of 0
-// on cam1.  Counts, per offered frame, the label as it arrives against that content.
-volatile uint32_t s_or_on = 0;
-uint32_t s_or_cam[2] = {0, 0}, s_or_mixed = 0, s_or_wrong = 0, s_or_flips = 0, s_or_last_wrong = 0;
-// Last 64 frames offered while the oracle is on: sensor frame count (low 16 bits) | label << 16 | content << 17
-// | FreeRTOS tick (low 12 bits) << 20.  Stops 12 frames after the first change between right and wrong.
-uint32_t s_or_ring[64], s_or_head = 0, s_or_stop = 0xFFFFFFFFu;
 constexpr int kChgN = 300;                         // 20 x 15 samples of the 160 x 120 frame
 uint8_t s_chg_prev[kChgN];
 uint32_t s_chg_last = 0, s_chg_frames = 0, s_chg_lt[3] = {0, 0, 0};   // mean change x 100; frames below 1.5 / 2.5 / 4 grey levels
@@ -258,7 +247,6 @@ int label_guard_frame(int cam, const uint8_t* luma) {
         if (s_th_susp[1 - cam]) {                                  // the other camera said the same on its last frame
             __atomic_store_n(&s_swap, s_swap ^ 1u, __ATOMIC_RELEASE);
             s_swaps = s_swaps + 1u; s_swaps_seen = s_swaps_seen + 1u;
-            if (g_cam_isrlog_stop_at == 0xFFFFFFFFu) g_cam_isrlog_stop_at = g_cam_isrlog_head + 24u;   // keep the camera interrupt trace around this change
             s_fail0 = 0; s_fail1 = 0;
             memcpy(s_th_prev[cam], s_th_cand[1 - cam], kThN);      // the frame held back belongs to this label
             memcpy(s_th_prev[1 - cam], t, kThN);                   // and this frame to the other one
@@ -413,25 +401,6 @@ __attribute__((section(".sdram_text"), noinline)) int sentai_relief_task_info(in
         return static_cast<int>(v[what - 9]);
     }
     if (what == 27) return static_cast<int>(s_swaps_seen);   // exchanges found by the pictures
-    if (what == 41) return static_cast<int>(s_or_head);
-    if (what == 42) return s_or_stop == 0xFFFFFFFFu ? -1 : static_cast<int>(s_or_stop);
-    if (what >= 500 && what < 564) return static_cast<int>(s_or_ring[what - 500]);
-    if (what == 39) { s_or_on = 1u; return 1; }     // content oracle on (test patterns must be on the sensors)
-    if (what >= 35 && what <= 38) {                 // oracle: frames with cam0 content + cam1 content, mixed, label wrong, changes between right and wrong
-        const uint32_t v[4] = {s_or_cam[0] + s_or_cam[1], s_or_mixed, s_or_wrong, s_or_flips};
-        return static_cast<int>(v[what - 35]);
-    }
-    if (what == 32) return static_cast<int>(g_cam_isrlog_head);
-    if (what == 33) return g_cam_isrlog_stop_at == 0xFFFFFFFFu ? -1 : static_cast<int>(g_cam_isrlog_stop_at);
-    if (what == 34) { g_cam_isrlog_stop_at = 0xFFFFFFFFu; return 0; }               // arm the trace again
-    if (what >= 200 && what < 456) {                // trace entry (what - 200) / 2: time (even), packed word (odd)
-        const int i = (what - 200) >> 1;
-        return static_cast<int>((what & 1) != 0 ? g_cam_isrlog_info[i] : g_cam_isrlog_ts[i]);
-    }
-    if (what >= 28 && what <= 31) {                 // camera driver (EXP-s289 diagnostic): frames whose queue label equals / differs from the MUX owner at push, frames pushed, sensor frames
-        const uint32_t v[4] = {g_cam_lbl_same, g_cam_lbl_diff, g_cam_csi_hook_fires, g_camera_sensor_frames};
-        return static_cast<int>(v[what - 28]);
-    }
     if (what >= 23 && what <= 26) {                 // camera label guard: times exchanged, exchanged now, failed keyframes in a row (0, 1)
         const uint32_t v[4] = {s_swaps, __atomic_load_n(&s_swap, __ATOMIC_ACQUIRE), s_fail0, s_fail1};
         return static_cast<int>(v[what - 23]);
@@ -475,26 +444,6 @@ void sentai_relief_offer(int cam, uint32_t seq, const uint8_t* luma) {
     (void)seq;
     if ((cam != 0 && cam != 1) || !luma) return;
     if (__atomic_load_n(&s_active, __ATOMIC_ACQUIRE) == 0u) return;
-    if (s_or_on != 0u) {                            // content oracle, on the label as it arrives
-        int hi = 0, lo = 0;
-        for (int r = 4; r < 240; r += 8) { const uint8_t x = luma[r * 320 + 20]; hi += x > 200 ? 1 : 0; lo += x < 55 ? 1 : 0; }
-        const int c = hi >= 24 ? 0 : (lo >= 24 ? 1 : 2);
-        if (c == 2) { s_or_mixed = s_or_mixed + 1u; }
-        else {
-            const uint32_t wrong = (c != cam) ? 1u : 0u;
-            s_or_cam[c] = s_or_cam[c] + 1u; s_or_wrong = s_or_wrong + wrong;
-            if (wrong != s_or_last_wrong) {
-                s_or_flips = s_or_flips + 1u; s_or_last_wrong = wrong;
-                if (s_or_stop == 0xFFFFFFFFu) s_or_stop = s_or_head + 12u;
-                if (g_cam_isrlog_stop_at == 0xFFFFFFFFu) g_cam_isrlog_stop_at = g_cam_isrlog_head + 24u;
-            }
-        }
-        if (s_or_head < s_or_stop) {
-            s_or_ring[s_or_head & 63u] = (g_camera_sensor_frames & 0xFFFFu) | (static_cast<uint32_t>(cam & 1) << 16) | (static_cast<uint32_t>(c) << 17)
-                                         | ((static_cast<uint32_t>(xTaskGetTickCount()) & 0xFFFu) << 20);
-            s_or_head = s_or_head + 1u;
-        }
-    }
     if (__atomic_load_n(&s_swap, __ATOMIC_ACQUIRE) != 0u) cam = 1 - cam;   // camera label guard (swap_guard)
     cam = label_guard_frame(cam, luma);
     const uint32_t now_ms = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);

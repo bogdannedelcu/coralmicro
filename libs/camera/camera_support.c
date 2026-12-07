@@ -307,43 +307,9 @@ volatile uint32_t g_cam_buf_tag_skip_both = 0;
  *                           (sof_seen_pre==false && SR_SOF_INT==0).
  * g_cam_flips_deferred    : (re-purposed 2026-10-31) GPT1 OCR2 arms of the
  *                           deferred MUX flip; equals g_cam_flips_executed
- *                           in steady state.  Historic meaning (build
- *                           #919-#925 VBLANK gate): IRQ events where the flip was
- *                           deferred because the gate detected an
- *                           SOF in/before the ISR.
- * g_cam_flips_deferred_streak : consecutive deferrals for the
- *                           currently-pending flip; bounded by
- *                           kVblankGateMaxDefer (=3 IRQs).
- * g_cam_flips_forced      : flips committed because the streak
- *                           exceeded kVblankGateMaxDefer despite
- *                           SOF being set — diagnostic-only counter,
- *                           a non-zero value means VBLANK gate is
- *                           starving and we degraded to the legacy
- *                           "flip anyway" behaviour for safety. */
+ *                           in steady state. */
 volatile uint32_t g_cam_vblank_flips         = 0;
 volatile uint32_t g_cam_flips_deferred       = 0;
-volatile uint32_t g_cam_flips_deferred_streak = 0;
-volatile uint32_t g_cam_flips_forced         = 0;
-
-/* Build #924 — CSI ISR latency instrumentation (M7 @ 800 MHz).
- * Sampled via DWT->CYCCNT at ISR entry and exit; (exit - entry)
- * converted to microseconds via /800.  Goal: measure whether our
- * ISR runs inside the sensor's VBLANK or sometimes leaks into the
- * next active frame (which would explain the 10 % residual mistag
- * rate at alt 3:1 — see agent.md §9.2).
- *
- * Expose to MicroPython via sentai.camera.flip_stats() so a host
- * test can dump distribution after a pattern_31 run, no extra
- * driver-side timing needed. */
-volatile uint32_t g_csi_isr_count        = 0;
-volatile uint32_t g_csi_isr_dur_us_last  = 0;
-volatile uint32_t g_csi_isr_dur_us_max   = 0;
-volatile uint32_t g_csi_isr_dur_us_sum   = 0;  /* /count = avg us */
-/* 6-bucket histogram of ISR durations (microseconds):
- *   [0]: 0..49        [1]: 50..99
- *   [2]: 100..199     [3]: 200..499
- *   [4]: 500..999     [5]: 1000+   (likely > VBLANK at VGA45) */
-volatile uint32_t g_csi_isr_hist[6]      = {0, 0, 0, 0, 0, 0};
 
 /* Counter for the authoritative NXP-CSI-driver hook firings.
  * Bumped from inside fsl_csi.c only when the driver decides a frame
@@ -400,28 +366,9 @@ volatile uint8_t  g_cam_flog_cam[CAM_FRAME_LOG_N];
 volatile uint16_t g_cam_flog_seq[CAM_FRAME_LOG_N];
 volatile uint32_t g_cam_flog_head = 0;   /* total entries written */
 
-/* EXP-s289 diagnostic: trace of the CSI and flip interrupts, frozen shortly after a consumer saw the two
- * camera labels change places (sentai_relief_task: label_guard_frame).  One entry per CSI interrupt and per
- * executed flip: GPT1 time (1 MHz) and a packed word:
- *   bit 0 FB1 done, 1 FB2 done, 2 MUX owner (software), 3 MUX pin latch (DR), 4 MUX pin pad (PSR),
- *   5-6 pending id + 1, 7-8 armed id + 1, 9-10 dirty count (max 3), 16-23 sensor frames (low 8),
- *   24-29 frames pushed (low 6), 31 = entry written by the flip interrupt.
- * Writers: the CSI and GPT1 interrupts (same priority, never nested).  Two stores and one compare each. */
-#define CAM_ISRLOG_N 128u
-volatile uint32_t g_cam_isrlog_ts[CAM_ISRLOG_N], g_cam_isrlog_info[CAM_ISRLOG_N];
-volatile uint32_t g_cam_isrlog_head = 0, g_cam_isrlog_stop_at = 0xFFFFFFFFu;
-extern volatile uint32_t g_cam_csi_hook_fires;
-
-/* EXP-s289 diagnostic (camera labels exchanged in flight): per pushed frame, does the label put in
- * frameCamQueue (s_csi_in_flight_cam_id: the MUX owner at the previous FB-done) equal the MUX owner now
- * (the tag EXP-s251 validated against picture content)?  Two counters, one store each, same hook. */
-static volatile int s_csi_in_flight_cam_id;
-volatile uint32_t g_cam_lbl_same = 0, g_cam_lbl_diff = 0;
-
 __attribute__((section(".ramfunc")))
 void coralmicro_csi_on_frame_complete(uint32_t bufferAddr) {
     g_cam_csi_hook_fires++;
-    if (s_csi_in_flight_cam_id == g_cam_current_id) { g_cam_lbl_same++; } else { g_cam_lbl_diff++; }
     uint32_t now = GPT1->CNT;                       /* 1 MHz free-running */
     int slot = FramebufferPtrToIndex((const uint8_t*)bufferAddr);
     uint32_t h = g_cam_flog_head;
@@ -436,75 +383,10 @@ void coralmicro_csi_on_frame_complete(uint32_t bufferAddr) {
     }
 }
 
-volatile uint32_t g_cam_buf_arm_writes  = 0;
-volatile uint32_t g_cam_buf_arm_idx_miss = 0;
-/* EXP-s246 iter7 — ARM-TIME per-buffer source tag.
- *
- * Every previous tag was written at or AFTER frame completion:
- *   g_cam_buf_id[]      CSI ISR at that buffer's FB-done, from active_cam
- *                       sampled at ISR entry;
- *   g_cam_buf_id_task[] at dequeue, from the scalar g_cam_last_completed_id.
- * By completion time the association is already ambiguous, which is why the
- * two score IDENTICALLY against pattern content (22/22, 18/18, 24/24 mismatches
- * at ratio(1,1)) and why no relabelling of a completed buffer recovers it.
- * Measured mismatch is also unstable run to run (11..35 of 120 over six runs,
- * against exactly 60 transitions every time) — a race, not an off-by-one.  All
- * three constant corrections (lag-1, lead-1, lag-1-at-flips) scored WORSE than
- * doing nothing.  See experiments/s246_alternation_full_speed/.
- *
- * ARM time is the only unambiguous instant: whichever camera the MUX selects
- * when a buffer is armed is, by construction, the camera that will fill it.
- * This hook is called from inside the NXP CSI driver at exactly that moment.
- *
- * Cost: ONE 8-bit store.  No new branch — the slot-validity test already
- * existed for the counter.  That restraint is deliberate:
- * [[csi-isr-is-timing-sensitive]] records that merely adding an XOR + store to
- * CSI_IRQHandler once broke alternation outright (90 %+ TPU invoke failures),
- * so anything added in CSI ISR context has to be cross-ratio A/B tested before
- * it is trusted.
- *
- * This also retires the dead-code problem: g_cam_buf_id_csi[] was documented as
- * "AUTHORITATIVE" but build #944 reduced on_frame_complete() to a bare counter
- * that discarded bufferAddr, leaving every slot 0xFF forever (measured:
- * csi_untagged = 120/120).  It is now genuinely written — at the right instant.
- *
- * Consumers are NOT switched over yet.  sentai.camera.peek5_tags() already
- * reports this array, so it can be scored against content first; only if it
- * wins does sentai_cam_get_raw_with_recovery start reading it. */
+/* NXP CSI driver arm-time hook (kept as a no-op; arm-time tagging was
+ * measured and reverted in EXP-s246 iter7). */
 __attribute__((section(".ramfunc")))
 void coralmicro_csi_on_buffer_arm(uint32_t bufferAddr) {
-    int slot = FramebufferPtrToIndex((const uint8_t*)bufferAddr);
-    if (slot >= 0 && slot < (int)DEMO_CAMERA_BUFFER_COUNT) {
-        /* MEASURED AND REVERTED (EXP-s246 iter7, build 1600).  Writing
-         *     g_cam_buf_id_csi[slot] = (uint8_t)g_cam_current_id;
-         * here scored FAR WORSE than the existing completion-time tags:
-         *
-         *     config            mism_task  mism_isr  mism_csi(arm)
-         *     drain0/dirty0        18         18        100 /120
-         *     drain0/dirty1         0          0        117 /118
-         *     drain1/dirty0        22         22         93 /117
-         *
-         * At drain0/dirty1, where both existing tags are perfect, the
-         * arm-time tag is wrong on essentially every frame.
-         *
-         * Why the idea was wrong: CSI arms a buffer BEFORE it starts
-         * filling it, so g_cam_current_id at arm time is not the camera
-         * that will actually write that buffer — arm time is not the
-         * unambiguous instant it looks like.  Do not retry this without
-         * a different source for "which camera will fill this slot".
-         *
-         * Reverted rather than left in place: a populated-but-wrong tag
-         * array is a worse trap than an unwritten one, which at least
-         * announces itself as 0xFF.
-         *
-         * The added store did NOT regress anything measurable (fps, and
-         * both existing tag scores, were unchanged), so the ISR-cost
-         * concern from [[csi-isr-is-timing-sensitive]] did not
-         * materialise for a single store here. */
-        g_cam_buf_arm_writes++;
-    } else {
-        g_cam_buf_arm_idx_miss++;
-    }
     (void)bufferAddr;
 }
 
@@ -635,7 +517,6 @@ void CSI_IRQHandler(void)
      * None care about raw IRQ count — they all want "per sensor
      * frame" cadence.  Gating solves the drain-threshold off-by-2
      * bug latent in the old code. */
-    uint32_t isr_t0 = DWT->CYCCNT;
     uint32_t sr_at_entry = CSI_REG_SR(CSI);
     bool fb2_done = (0U != (sr_at_entry & CSI_SR_DMA_TSF_DONE_FB2_MASK));
     bool fb1_done = (0U != (sr_at_entry & CSI_SR_DMA_TSF_DONE_FB1_MASK));
@@ -669,19 +550,6 @@ void CSI_IRQHandler(void)
      * VGA45). Counter writeable from this ISR only — no race. */
     if (fb1_done && fb2_done) {
         g_cam_buf_tag_skip_both++;
-    }
-    {   /* EXP-s289 interrupt trace (see g_cam_isrlog_ts). */
-        uint32_t h = g_cam_isrlog_head;
-        if (h < g_cam_isrlog_stop_at) {
-            uint32_t dc = g_cam_dirty_pending_count;
-            uint32_t i = h & (CAM_ISRLOG_N - 1u);
-            g_cam_isrlog_ts[i] = GPT1->CNT;
-            g_cam_isrlog_info[i] = (fb1_done ? 1u : 0u) | (fb2_done ? 2u : 0u) | ((uint32_t)(g_cam_current_id & 1) << 2)
-                | (((GPIO11->DR >> 8) & 1u) << 3) | (((GPIO11->PSR >> 8) & 1u) << 4)
-                | (((uint32_t)(g_cam_pending_mux_id + 1) & 3u) << 5) | (((uint32_t)(g_cam_flip_armed_id + 1) & 3u) << 7)
-                | ((dc > 3u ? 3u : dc) << 9) | ((g_camera_sensor_frames & 0xFFu) << 16) | ((g_cam_csi_hook_fires & 0x3Fu) << 24);
-            g_cam_isrlog_head = h + 1u;
-        }
     }
 
     CSI_DriverIRQHandler();
@@ -802,13 +670,6 @@ void CSI_IRQHandler(void)
             g_cam_flips_deferred++;
         }
     }
-
-    /* Build #942: ISR-exit timing instrumentation removed (#925
-     * established peak = 2 µs across thousands of IRQs; the 1500×
-     * margin vs the ~3 ms VBLANK at VGA45 settled the question, so
-     * the histogram pays no further cost).  The DWT->CYCCNT read
-     * stays in case future profiling needs it. */
-    (void)isr_t0;
 }
 /* GPT1 output-compare 2 handler (called from GPT1_IRQHandler, libs/base/
  * timer.cc, M7 only).  Executes the MUX flip armed by CSI_IRQHandler.
@@ -821,16 +682,6 @@ void sentai_cam_deferred_flip_isr(void)
     int pending = g_cam_flip_armed_id;
     if (pending < 0) return;
     SentaiCamMuxSetFromIsr(CAM_MUX_LEVEL_FOR_ID(pending) != 0);
-    {   /* EXP-s289 interrupt trace: the flip, after the pin write. */
-        uint32_t h = g_cam_isrlog_head;
-        if (h < g_cam_isrlog_stop_at) {
-            uint32_t i = h & (CAM_ISRLOG_N - 1u);
-            g_cam_isrlog_ts[i] = GPT1->CNT;
-            g_cam_isrlog_info[i] = 0x80000000u | ((uint32_t)(pending & 1) << 2) | (((GPIO11->DR >> 8) & 1u) << 3)
-                | (((GPIO11->PSR >> 8) & 1u) << 4) | ((g_camera_sensor_frames & 0xFFu) << 16);
-            g_cam_isrlog_head = h + 1u;
-        }
-    }
     g_cam_switch_seq     = g_camera_frame_seq;
     g_cam_switch_pending = true;
     g_cam_current_id     = pending;
