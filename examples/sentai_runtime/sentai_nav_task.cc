@@ -18,24 +18,58 @@ namespace {
 
 constexpr float kPi = 3.14159265f;
 constexpr float kTwoPi = 6.28318530f;
+constexpr int32_t kNavPoseMaxAgeMs = 500;
+constexpr int kNavGeomLockMissLimit = 3;
 
-inline float clampf(float v, float lo, float hi) { return (v < lo) ? lo : ((v > hi) ? hi : v); }
+inline float clampf(float v, float lo, float hi) {
+    if (isnan(v)) return lo;
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
 inline float wrap_pi(float a) {
-    while (a > kPi) a -= kTwoPi;
-    while (a < -kPi) a += kTwoPi;
-    return a;
+    if (!isfinite(a)) return 0.0f;
+    return remainderf(a, kTwoPi);
 }
 inline uint32_t now_ms(void) { return static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS); }
 
-// PX4 MAVLink helpers (direct C++, zero Python latency)
-inline void px4_mode_loiter(void) {
-    sentai_link_send_command_long(1, 1, 176, 0, 1.0f, 4.0f, 3.0f, 0, 0, 0, 0);
+inline bool pose_is_valid_fresh(const sentai_link_pose_t& p, uint32_t t_now) {
+    if (p.t_ms == 0u) return false;
+    int32_t age_ms = static_cast<int32_t>(t_now - p.t_ms);
+    if (age_ms < 0) age_ms = 0;  // clamp against tick-order skew
+    if (age_ms > kNavPoseMaxAgeMs) return false;
+    return isfinite(p.x) && isfinite(p.y) && isfinite(p.z) && isfinite(p.yaw);
 }
-inline void px4_mode_offboard(void) {
-    sentai_link_send_command_long(1, 1, 176, 0, 1.0f, 6.0f, 0.0f, 0, 0, 0, 0);
+
+static volatile uint32_t s_tx_err_cnt = 0;
+
+// PX4 MAVLink helpers (direct C++, zero Python latency; checked returns)
+inline bool px4_mode_loiter(void) {
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        int rc = sentai_link_send_command_long(1, 1, 176, 0, 1.0f, 4.0f, 3.0f, 0, 0, 0, 0);
+        if (rc >= 0) return true;
+        s_tx_err_cnt = s_tx_err_cnt + 1u;
+        if (attempt < 2) vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    return false;
 }
-inline void px4_sp_ned(float x, float y, float z, float yaw) {
-    sentai_link_send_position_target_local_ned(1, 1, 1, 0x0BF8, x, y, z, 0, 0, 0, yaw, 0);
+inline bool px4_mode_offboard(void) {
+    int rc = sentai_link_send_command_long(1, 1, 176, 0, 1.0f, 6.0f, 0.0f, 0, 0, 0, 0);
+    if (rc < 0) {
+        s_tx_err_cnt = s_tx_err_cnt + 1u;
+        return false;
+    }
+    return true;
+}
+inline bool px4_sp_ned(float x, float y, float z, float yaw) {
+    if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(yaw)) {
+        s_tx_err_cnt = s_tx_err_cnt + 1u;
+        return false;
+    }
+    int rc = sentai_link_send_position_target_local_ned(1, 1, 1, 0x0BF8, x, y, z, 0, 0, 0, yaw, 0);
+    if (rc < 0) {
+        s_tx_err_cnt = s_tx_err_cnt + 1u;
+        return false;
+    }
+    return true;
 }
 
 // Static RTOS storage in .sdram_bss
@@ -102,6 +136,7 @@ struct NavState {
     // 3D Hazard trigger snapshot
     int haz_hit = 0;
     float haz_d = 0.0f, haz_z0 = 0.0f, haz_z1 = 0.0f;
+    int geom_lock_miss = 0;
 };
 static NavState s_st;
 
@@ -124,6 +159,7 @@ void reset_carrot_locked(const sentai_link_pose_t& p, uint32_t t_now) {
     s_st.max_bk = 0.0f;
     s_st.haz_hit = 0;
     s_st.haz_d = s_st.haz_z0 = s_st.haz_z1 = 0.0f;
+    s_st.geom_lock_miss = 0;
 }
 
 void new_leg_locked(const sentai_link_pose_t& p) {
@@ -144,17 +180,17 @@ void audit_vel_locked(const sentai_link_pose_t& p) {
 
 void engage_offb_locked(const sentai_link_pose_t& p, uint32_t t_now) {
     uint32_t dt = t_now - s_st.t0_ms;
-    if (dt >= 500u && s_st.offb_engage_cnt == 0) {
-        px4_mode_offboard();
-        s_st.offb_engage_cnt = 1;
+    if (dt >= 500u && s_st.offb_engage_cnt == 0 &&
+        (s_st.last_offb_retry_ms == 0 || (t_now - s_st.last_offb_retry_ms) >= 500u)) {
+        if (px4_mode_offboard()) s_st.offb_engage_cnt = 1;
         s_st.last_offb_retry_ms = t_now;
-    } else if (dt >= 1100u && s_st.offb_engage_cnt == 1) {
-        px4_mode_offboard();
-        s_st.offb_engage_cnt = 2;
+    } else if (dt >= 1100u && s_st.offb_engage_cnt == 1 &&
+               (t_now - s_st.last_offb_retry_ms) >= 500u) {
+        if (px4_mode_offboard()) s_st.offb_engage_cnt = 2;
         s_st.last_offb_retry_ms = t_now;
     } else if (dt >= 3000u && (t_now - s_st.last_offb_retry_ms) >= 2500u &&
                (fabsf(p.vx) + fabsf(p.vy) + fabsf(p.vz)) < 0.25f) {
-        px4_mode_offboard();
+        (void)px4_mode_offboard();
         s_st.last_offb_retry_ms = t_now;
     }
 }
@@ -256,38 +292,60 @@ void nav_task_fn(void* /*param*/) {
         last_t = t_now;
 
         sentai_link_pose_t p;
-        bool have_pose = (sentai_link_get_pose(&p) != 0);
+        bool raw_pose = (sentai_link_get_pose(&p) != 0);
+        bool have_pose = raw_pose && pose_is_valid_fresh(p, t_now);
 
-        if (have_pose && xSemaphoreTake(s_nav_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        if (xSemaphoreTake(s_nav_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
             if (s_st.state == NAV_STATE_ACTIVE) {
-                float alt = p.home_set ? -(p.z - p.home_z) : p.rel_alt;
+                bool hold_this_tick = false;
 
-                // 1. C++ GCS link-loss watchdog (still works even if MicroPython stalls!)
-                if (s_cfg.wd_s > 0.0f && p.gcs_rx_ms > 0 &&
+                // 1. C++ GCS link-loss watchdog (runs even if pose is stale!)
+                if (raw_pose && s_cfg.wd_s > 0.0f && p.gcs_rx_ms > 0 &&
                     (t_now - p.gcs_rx_ms) > static_cast<uint32_t>(s_cfg.wd_s * 1000.0f)) {
-                    px4_mode_loiter();
+                    (void)px4_mode_loiter();
                     s_st.state = NAV_STATE_WD_HOLD;
                     s_st.mode = NAV_MODE_IDLE;
                     sentai_link_say_async("#0 EVT wd_hold", 4, 2);
                 }
-                // 2. Maneuver timeout
+                // 2. Maneuver timeout (runs even if pose is stale!)
                 else if ((t_now - s_st.t0_ms) > s_st.timeout_ms) {
-                    px4_mode_loiter();
+                    (void)px4_mode_loiter();
                     s_st.state = NAV_STATE_TIMEOUT;
                     s_st.mode = NAV_MODE_IDLE;
                 }
-                // 3. Inline 20 Hz 3D voxel forward collision guard (true floating-box clearance!)
+                // 3. Pose loss / staleness safe-state transition (never fly blind on frozen pose!)
+                else if (!have_pose) {
+                    (void)px4_mode_loiter();
+                    s_st.state = NAV_STATE_WD_HOLD;
+                    s_st.mode = NAV_MODE_IDLE;
+                    sentai_link_say_async("#0 EVT pose_stale_hold", 4, 2);
+                }
+                // 4. Inline 20 Hz 3D voxel forward collision guard (true floating-box clearance!)
                 else if (s_st.obs_guard && s_cfg.obs_stop && !s_st.aligning &&
                          (t_now - s_st.t0_ms) >= 800u &&
                          (s_st.mode == NAV_MODE_GOTO || s_st.mode == NAV_MODE_WAYPOINTS)) {
+                    float alt = p.home_set ? -(p.z - p.home_z) : p.rel_alt;
                     float d = 0.0f, z0 = 0.0f, z1 = 0.0f;
                     int hit = 0;
                     if (sentai_geom_lock(15)) {
+                        s_st.geom_lock_miss = 0;
                         hit = sentai_geom_fwd_hazard(p.x, p.y, alt, p.yaw, s_cfg.obs_look_m, 2.6f, &d, &z0, &z1);
                         sentai_geom_unlock();
+                    } else {
+                        // Fail-safe on hazard-check lock timeout: hold position and brake to LOITER on repeats
+                        s_st.geom_lock_miss++;
+                        hold_this_tick = true;
+                        if (s_st.geom_lock_miss >= kNavGeomLockMissLimit) {
+                            (void)px4_mode_loiter();
+                            s_st.state = NAV_STATE_HAZARD;
+                            s_st.mode = NAV_MODE_IDLE;
+                            sentai_link_say_async("#0 EVT geom_lock_hold", 4, 2);
+                        } else {
+                            (void)px4_sp_ned(p.x, p.y, s_st.cz, p.yaw);
+                        }
                     }
                     if (hit) {
-                        px4_mode_loiter();
+                        (void)px4_mode_loiter();
                         s_st.haz_hit = 1; s_st.haz_d = d; s_st.haz_z0 = z0; s_st.haz_z1 = z1;
                         s_st.state = NAV_STATE_HAZARD;
                         s_st.mode = NAV_MODE_IDLE;
@@ -297,20 +355,21 @@ void nav_task_fn(void* /*param*/) {
                     }
                 }
 
-                // 4. Execute active 20 Hz control mode
-                if (s_st.state == NAV_STATE_ACTIVE) {
+                // 5. Execute active 20 Hz control mode
+                if (s_st.state == NAV_STATE_ACTIVE && !hold_this_tick) {
+                    float alt = p.home_set ? -(p.z - p.home_z) : p.rel_alt;
                     if (s_st.mode == NAV_MODE_GOTO) {
                         bool done = step_fwd_guard_locked(p, t_now, dt_s,
                                                           s_st.wps[0][0], s_st.wps[0][1], s_st.wps[0][2],
                                                           s_st.spd0, s_cfg.v_dn);
                         if (done) {
-                            px4_mode_loiter();
+                            (void)px4_mode_loiter();
                             s_st.state = NAV_STATE_DONE;
                             s_st.mode = NAV_MODE_IDLE;
                         }
                     } else if (s_st.mode == NAV_MODE_WAYPOINTS) {
                         if (s_st.wp_i >= s_st.wp_n) {
-                            px4_mode_loiter();
+                            (void)px4_mode_loiter();
                             s_st.state = NAV_STATE_DONE;
                             s_st.mode = NAV_MODE_IDLE;
                         } else {
@@ -324,7 +383,7 @@ void nav_task_fn(void* /*param*/) {
                                 s_st.wp_i++;
                                 new_leg_locked(p);
                                 if (s_st.wp_i >= s_st.wp_n) {
-                                    // Keep OFFBOARD active briefly if transitioning to pad, or caller calls goto/hold
+                                    (void)px4_mode_loiter();
                                     s_st.state = NAV_STATE_DONE;
                                     s_st.mode = NAV_MODE_IDLE;
                                 }
@@ -332,12 +391,12 @@ void nav_task_fn(void* /*param*/) {
                         }
                     } else if (s_st.mode == NAV_MODE_YAW) {
                         engage_offb_locked(p, t_now);
-                        px4_sp_ned(s_st.wps[0][0], s_st.wps[0][1], s_st.wps[0][2], s_st.tyaw);
+                        (void)px4_sp_ned(s_st.wps[0][0], s_st.wps[0][1], s_st.wps[0][2], s_st.tyaw);
                         float yerr = fabsf(wrap_pi(s_st.tyaw - p.yaw));
                         s_st.dist_xy = 0.0f;
                         s_st.dist_z = fabsf(s_st.wps[0][2] - p.z);
                         if ((t_now - s_st.t0_ms) >= 700u && yerr <= 0.14f && s_st.dist_z <= 0.8f) {
-                            px4_mode_loiter();
+                            (void)px4_mode_loiter();
                             s_st.state = NAV_STATE_DONE;
                             s_st.mode = NAV_MODE_IDLE;
                         }
@@ -350,7 +409,7 @@ void nav_task_fn(void* /*param*/) {
                         // Closed-loop JPL Helix coverage: continue smooth rotation past dur_s (bounded +11s)
                         // ONLY if any of the 18 angular sectors still lacks a verified stereo pair!
                         float yaw_cmd = wrap_pi(s_st.y0 + omega * el_s);
-                        px4_sp_ned(s_st.hx, s_st.hy, p.home_z - alt_cmd, yaw_cmd);
+                        (void)px4_sp_ned(s_st.hx, s_st.hy, p.home_z - alt_cmd, yaw_cmd);
                         s_st.dist_xy = 0.0f;
                         s_st.dist_z = fabsf(s_st.alt2 - alt);
                         if (el_s >= s_st.dur_s + 0.4f) {
@@ -359,7 +418,7 @@ void nav_task_fn(void* /*param*/) {
                             float miss_deg = -1.0f;
                             int cov = sentai_geom_hx_cov(&m1, &m2, &nb, &miss_deg);
                             if (cov >= nb || el_s >= s_st.dur_s + 11.0f) {
-                                px4_mode_loiter();
+                                (void)px4_mode_loiter();
                                 s_st.state = NAV_STATE_DONE;
                                 s_st.mode = NAV_MODE_IDLE;
                                 char ev[50];
@@ -401,11 +460,15 @@ int sentai_nav_start(void) {
     ensure_primitives();
     if (s_running && s_task_active) return 0;
     if (s_task_active && s_nav_exit_sem) {
-        xSemaphoreTake(s_nav_exit_sem, pdMS_TO_TICKS(300));
+        if (xSemaphoreTake(s_nav_exit_sem, pdMS_TO_TICKS(300)) == pdTRUE) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
     }
     if (s_task_active) return -2;
     while (xSemaphoreTake(s_nav_exit_sem, 0) == pdTRUE) {}
+    if (xSemaphoreTake(s_nav_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return -3;
     s_st = NavState{};
+    xSemaphoreGive(s_nav_mutex);
     s_running = true;
     s_nav_task = xTaskCreateStatic(
         nav_task_fn, "nav", kNavStackWords, nullptr,
@@ -419,11 +482,26 @@ int sentai_nav_start(void) {
 
 int sentai_nav_stop(void) {
     if (!s_running && !s_task_active) return 0;
+    ensure_primitives();
+    if (xSemaphoreTake(s_nav_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        s_st.mode = NAV_MODE_IDLE;
+        s_st.state = NAV_STATE_IDLE;
+        xSemaphoreGive(s_nav_mutex);
+    }
     s_running = false;
     if (s_nav_exit_sem && s_task_active) {
-        xSemaphoreTake(s_nav_exit_sem, pdMS_TO_TICKS(500));
+        if (xSemaphoreTake(s_nav_exit_sem, pdMS_TO_TICKS(500)) != pdTRUE) {
+            (void)px4_mode_loiter();
+            return -1;  // Task still alive — do not clear s_nav_task or reuse TCB
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+    if (s_task_active) {
+        (void)px4_mode_loiter();
+        return -1;
     }
     s_nav_task = nullptr;
+    (void)px4_mode_loiter();
     return 0;
 }
 
@@ -449,14 +527,19 @@ void sentai_nav_config(float spd, float v_dn, float fwd_deg, float rel_deg,
 }
 
 int sentai_nav_goto(float tx, float ty, float tz, float spd, int obs_guard, uint32_t timeout_ms) {
-    if (!sentai_nav_running()) sentai_nav_start();
+    if (!isfinite(tx) || !isfinite(ty) || !isfinite(tz)) return -3;
+    if (!sentai_nav_running()) {
+        int rc = sentai_nav_start();
+        if (rc != 0) return rc;
+    }
+    uint32_t t_now = now_ms();
     sentai_link_pose_t p;
-    if (!sentai_link_get_pose(&p)) return -1;
+    if (!sentai_link_get_pose(&p) || !pose_is_valid_fresh(p, t_now)) return -1;
     if (xSemaphoreTake(s_nav_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return -2;
-    reset_carrot_locked(p, now_ms());
+    reset_carrot_locked(p, t_now);
     s_st.wps[0][0] = tx; s_st.wps[0][1] = ty; s_st.wps[0][2] = tz;
     s_st.wp_n = 1; s_st.wp_i = 0;
-    s_st.spd0 = (spd > 0.1f) ? spd : s_cfg.spd;
+    s_st.spd0 = (isfinite(spd) && spd > 0.1f) ? spd : s_cfg.spd;
     s_st.obs_guard = obs_guard ? 1 : 0;
     s_st.timeout_ms = (timeout_ms > 1000u) ? timeout_ms : 60000u;
     s_st.mode = NAV_MODE_GOTO;
@@ -468,20 +551,31 @@ int sentai_nav_goto(float tx, float ty, float tz, float spd, int obs_guard, uint
 int sentai_nav_waypoints(const float* xyz_triples, int count, float spd0, float spd_rest,
                          int obs_guard, uint32_t timeout_ms) {
     if (!xyz_triples || count <= 0) return -3;
-    if (!sentai_nav_running()) sentai_nav_start();
-    sentai_link_pose_t p;
-    if (!sentai_link_get_pose(&p)) return -1;
-    if (xSemaphoreTake(s_nav_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return -2;
-    reset_carrot_locked(p, now_ms());
     int n = (count > kMaxWps) ? kMaxWps : count;
+    for (int i = 0; i < n; ++i) {
+        if (!isfinite(xyz_triples[3 * i + 0]) ||
+            !isfinite(xyz_triples[3 * i + 1]) ||
+            !isfinite(xyz_triples[3 * i + 2])) {
+            return -3;
+        }
+    }
+    if (!sentai_nav_running()) {
+        int rc = sentai_nav_start();
+        if (rc != 0) return rc;
+    }
+    uint32_t t_now = now_ms();
+    sentai_link_pose_t p;
+    if (!sentai_link_get_pose(&p) || !pose_is_valid_fresh(p, t_now)) return -1;
+    if (xSemaphoreTake(s_nav_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return -2;
+    reset_carrot_locked(p, t_now);
     for (int i = 0; i < n; ++i) {
         s_st.wps[i][0] = xyz_triples[3 * i + 0];
         s_st.wps[i][1] = xyz_triples[3 * i + 1];
         s_st.wps[i][2] = xyz_triples[3 * i + 2];
     }
     s_st.wp_n = n; s_st.wp_i = 0;
-    s_st.spd0 = (spd0 > 0.1f) ? spd0 : s_cfg.spd;
-    s_st.spd_rest = (spd_rest > 0.1f) ? spd_rest : s_st.spd0;
+    s_st.spd0 = (isfinite(spd0) && spd0 > 0.1f) ? spd0 : s_cfg.spd;
+    s_st.spd_rest = (isfinite(spd_rest) && spd_rest > 0.1f) ? spd_rest : s_st.spd0;
     s_st.obs_guard = obs_guard ? 1 : 0;
     s_st.timeout_ms = (timeout_ms > 1000u) ? timeout_ms : 90000u;
     s_st.mode = NAV_MODE_WAYPOINTS;
@@ -491,11 +585,16 @@ int sentai_nav_waypoints(const float* xyz_triples, int count, float spd0, float 
 }
 
 int sentai_nav_yaw(float x, float y, float z, float target_yaw, uint32_t timeout_ms) {
-    if (!sentai_nav_running()) sentai_nav_start();
+    if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(target_yaw)) return -3;
+    if (!sentai_nav_running()) {
+        int rc = sentai_nav_start();
+        if (rc != 0) return rc;
+    }
+    uint32_t t_now = now_ms();
     sentai_link_pose_t p;
-    if (!sentai_link_get_pose(&p)) return -1;
+    if (!sentai_link_get_pose(&p) || !pose_is_valid_fresh(p, t_now)) return -1;
     if (xSemaphoreTake(s_nav_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return -2;
-    reset_carrot_locked(p, now_ms());
+    reset_carrot_locked(p, t_now);
     s_st.wps[0][0] = x; s_st.wps[0][1] = y; s_st.wps[0][2] = z;
     s_st.tyaw = wrap_pi(target_yaw);
     s_st.obs_guard = 0;
@@ -508,11 +607,16 @@ int sentai_nav_yaw(float x, float y, float z, float target_yaw, uint32_t timeout
 
 int sentai_nav_helix(float hx, float hy, float alt1, float alt2, float dur_s,
                      int n_turns, float y0, uint32_t timeout_ms) {
-    if (!sentai_nav_running()) sentai_nav_start();
+    if (!isfinite(hx) || !isfinite(hy) || !isfinite(alt1) || !isfinite(alt2) || !isfinite(y0)) return -3;
+    if (!sentai_nav_running()) {
+        int rc = sentai_nav_start();
+        if (rc != 0) return rc;
+    }
+    uint32_t t_now = now_ms();
     sentai_link_pose_t p;
-    if (!sentai_link_get_pose(&p)) return -1;
+    if (!sentai_link_get_pose(&p) || !pose_is_valid_fresh(p, t_now)) return -1;
     if (xSemaphoreTake(s_nav_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return -2;
-    reset_carrot_locked(p, now_ms());
+    reset_carrot_locked(p, t_now);
     s_st.hx = hx; s_st.hy = hy;
     s_st.alt1 = alt1; s_st.alt2 = alt2;
     s_st.dur_s = clampf(dur_s, 8.0f, 60.0f);
@@ -527,16 +631,21 @@ int sentai_nav_helix(float hx, float hy, float alt1, float alt2, float dur_s,
 }
 
 int sentai_nav_follow_target(float tx, float ty, float tz, float spd, uint32_t timeout_ms) {
-    if (!sentai_nav_running()) sentai_nav_start();
+    if (!isfinite(tx) || !isfinite(ty) || !isfinite(tz)) return -3;
+    if (!sentai_nav_running()) {
+        int rc = sentai_nav_start();
+        if (rc != 0) return rc;
+    }
+    uint32_t t_now = now_ms();
     sentai_link_pose_t p;
-    if (!sentai_link_get_pose(&p)) return -1;
+    if (!sentai_link_get_pose(&p) || !pose_is_valid_fresh(p, t_now)) return -1;
     if (xSemaphoreTake(s_nav_mutex, pdMS_TO_TICKS(50)) != pdTRUE) return -2;
     if (s_st.state != NAV_STATE_ACTIVE || s_st.mode != NAV_MODE_FOLLOW) {
-        reset_carrot_locked(p, now_ms());
+        reset_carrot_locked(p, t_now);
         s_st.timeout_ms = (timeout_ms > 1000u) ? timeout_ms : 60000u;
     }
     s_st.wps[0][0] = tx; s_st.wps[0][1] = ty; s_st.wps[0][2] = tz;
-    s_st.spd0 = (spd > 0.1f) ? spd : 1.8f;
+    s_st.spd0 = (isfinite(spd) && spd > 0.1f) ? spd : 1.8f;
     s_st.obs_guard = 0;
     s_st.mode = NAV_MODE_FOLLOW;
     s_st.state = NAV_STATE_ACTIVE;
@@ -551,8 +660,7 @@ int sentai_nav_hold(void) {
         s_st.state = NAV_STATE_IDLE;
         xSemaphoreGive(s_nav_mutex);
     }
-    px4_mode_loiter();
-    return 0;
+    return px4_mode_loiter() ? 0 : -1;
 }
 
 void sentai_nav_status(sentai_nav_status_t* out) {

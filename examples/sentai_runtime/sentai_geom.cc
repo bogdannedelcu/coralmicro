@@ -69,13 +69,13 @@ constexpr float C0_TY_F =  0.0f;
 constexpr float C0_TY_R =  2.3781f;
 
 inline float clampf(float v, float lo, float hi) {
+    if (isnan(v)) return lo;
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
 inline float wrap_pi(float a) {
-    while (a > kPi) a -= kTwoPi;
-    while (a < -kPi) a += kTwoPi;
-    return a;
+    if (!isfinite(a)) return 0.0f;
+    return remainderf(a, kTwoPi);
 }
 
 inline int16_t floor_div_int(float v, float step) {

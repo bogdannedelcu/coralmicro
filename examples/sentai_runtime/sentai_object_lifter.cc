@@ -43,18 +43,20 @@ SENTAI_LIF_SDRAM_BSS static sentai_lifter_stats_t g_stats;
 
 // Camera intrinsics + extrinsics — boot defaults match s130 calibration.
 // Replaced by sentai.calib at takeoff in future (see objects_plan.md §21).
-SENTAI_LIF_SDRAM_BSS static float g_cam_fx = 577.0f;
-SENTAI_LIF_SDRAM_BSS static float g_cam_fy = 579.0f;
-SENTAI_LIF_SDRAM_BSS static float g_cam_cx = 320.0f;
-SENTAI_LIF_SDRAM_BSS static float g_cam_cy = 240.0f;
+// Keep in .data (64 B total) — placing non-zero initializers in .sdram_bss
+// (NOLOAD) silently zeroed them on ARM boot (audit C-12).
+static float g_cam_fx = 577.0f;
+static float g_cam_fy = 579.0f;
+static float g_cam_cx = 320.0f;
+static float g_cam_cy = 240.0f;
 // R_B_C row-major: rotates a camera-frame vector into the body frame.
 // Default mirrors lifter_proto.py / _R_CAM_TO_BODY_LOCAL.
-SENTAI_LIF_SDRAM_BSS static float g_R_B_C[9] = {
+static float g_R_B_C[9] = {
     0.0f, 1.0f,  0.0f,
     1.0f, 0.0f,  0.0f,
     0.0f, 0.0f, -1.0f,
 };
-SENTAI_LIF_SDRAM_BSS static float g_cam_offset_B[3] = {-0.04f, 0.0f, -0.02f};
+static float g_cam_offset_B[3] = {-0.04f, 0.0f, -0.02f};
 
 // ---- Helpers (inlined small math) --------------------------------------
 

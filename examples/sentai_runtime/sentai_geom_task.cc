@@ -25,9 +25,8 @@ constexpr float kPi = 3.14159265f;
 constexpr float kTwoPi = 6.28318530f;
 
 inline float wrap_pi(float a) {
-    while (a > kPi) a -= kTwoPi;
-    while (a < -kPi) a += kTwoPi;
-    return a;
+    if (!isfinite(a)) return 0.0f;
+    return remainderf(a, kTwoPi);
 }
 
 inline uint32_t now_ms(void) {

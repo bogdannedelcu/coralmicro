@@ -25,6 +25,8 @@ extern "C" int sentai_crazy_land(float height, float duration,
 extern "C" int sentai_crazy_go_to(float x, float y, float z, float yaw,
                                   float duration, int relative, int linear,
                                   uint8_t group_mask) __attribute__((weak));
+extern "C" int sentai_crazy_hover(float vx, float vy, float yaw_rate,
+                                  float z_distance) __attribute__((weak));
 extern "C" int sentai_crazy_pose_subscribe(int period_ms)
     __attribute__((weak));
 extern "C" int sentai_crazy_pose(float* out_x, float* out_y, float* out_z,
@@ -36,6 +38,13 @@ extern "C" int sentai_link_cmd_takeoff(float altitude_m)   __attribute__((weak))
 extern "C" int sentai_link_cmd_land(void)                  __attribute__((weak));
 extern "C" int sentai_link_cmd_move(float dx, float dy, float dz, float dyaw)
     __attribute__((weak));
+extern "C" int sentai_link_cmd_set_mode(uint8_t main_mode, uint8_t sub_mode)
+    __attribute__((weak));
+extern "C" int sentai_link_send_command_long(
+    uint8_t target_sys, uint8_t target_comp,
+    uint16_t command, uint8_t confirmation,
+    float param1, float param2, float param3, float param4,
+    float param5, float param6, float param7) __attribute__((weak));
 extern "C" int sentai_link_pose(float* x, float* y, float* z, float* yaw)
     __attribute__((weak));
 extern "C" int sentai_link_pose_subscribe(int period_ms)
@@ -72,6 +81,7 @@ typedef struct {
     float                 takeoff_dur;
     float                 move_dur;
     float                 land_dur;
+    float                 last_alt_m;
     // Ring as flat array; head = next write index; count saturates at DEPTH.
     uint16_t              head;
     sentai_servo_trace_t  ring[SENTAI_SERVO_TRACE_DEPTH];
@@ -194,7 +204,7 @@ static SENTAI_SRV_SDRAM_TEXT int srv_xport_move(float dx, float dy, float dz, fl
                                        /* group    */ 0) : -1;
         case SERVO_BACKEND_PX4:
             return sentai_link_cmd_move ?
-                   sentai_link_cmd_move(dx, dy, dz, dyaw) : -1;
+                   srv_link_norm(sentai_link_cmd_move(dx, dy, dz, dyaw)) : -1;
         default: return -1;
     }
 }
@@ -225,10 +235,30 @@ static SENTAI_SRV_SDRAM_TEXT int srv_xport_go_to(float x, float y, float z, floa
 }
 
 static SENTAI_SRV_SDRAM_TEXT int srv_xport_hover(void) {
-    // HOVER is a no-op for CF2 (HL Commander already holds position
-    // after any GO_TO/TAKEOFF) and for PX4 (LOITER mode is implicit).
-    // SIM: record-only.  All backends OK.
-    return 0;
+    switch (g_fsm.s.backend) {
+        case SERVO_BACKEND_SIM: return 0;
+        case SERVO_BACKEND_CF2: {
+            if (!sentai_crazy_hover) return -1;
+            float x = 0.0f, y = 0.0f, z = 0.0f, yaw = 0.0f;
+            float z_hold = g_fsm.last_alt_m;
+            if (sentai_crazy_pose && sentai_crazy_pose(&x, &y, &z, &yaw) == 0 &&
+                isfinite(z) && z > 0.05f) {
+                z_hold = z;
+            }
+            if (!(z_hold > 0.05f)) z_hold = 0.5f;
+            return sentai_crazy_hover(0.0f, 0.0f, 0.0f, z_hold);
+        }
+        case SERVO_BACKEND_PX4:
+            if (sentai_link_cmd_set_mode) {
+                return srv_link_norm(sentai_link_cmd_set_mode(4, 3));  // PX4 AUTO.LOITER
+            }
+            if (sentai_link_send_command_long) {
+                int rc = sentai_link_send_command_long(1, 1, 176, 0, 1.0f, 4.0f, 3.0f, 0, 0, 0, 0);
+                return (rc >= 0) ? 0 : -1;
+            }
+            return -1;
+        default: return -1;
+    }
 }
 
 static SENTAI_SRV_SDRAM_TEXT int srv_xport_land(void) {
@@ -358,16 +388,15 @@ SENTAI_SRV_SDRAM_TEXT int sentai_servo_disarm(void) {
         return srv_classify_and_count(-1);
     }
     g_fsm.s.seq++;
-    // Always update FSM even if transport NAKs — disarm is a safety
-    // abort and the local-state invariant must hold either way.  A
-    // failed TX is still logged (result=-4) so the operator can audit.
+    // Only clear armed/flight state if transport disarm succeeded (audit C-13)
+    // so callers know the vehicle may still be armed/airborne on TX failure.
     int tx = srv_xport_disarm();
-    g_fsm.s.armed  = 0;
-    g_fsm.s.flight = SERVO_FLIGHT_GROUND;
     if (tx < 0) {
         srv_ring_push(SERVO_ACT_DISARM, SERVO_FAULT_TX_FAIL, 0.f, 0.f, 0.f, 0.f);
         return srv_classify_and_count(SERVO_FAULT_TX_FAIL);
     }
+    g_fsm.s.armed  = 0;
+    g_fsm.s.flight = SERVO_FLIGHT_GROUND;
     srv_ring_push(SERVO_ACT_DISARM, 0, 0.f, 0.f, 0.f, 0.f);
     return srv_classify_and_count(0);
 }
@@ -394,6 +423,7 @@ SENTAI_SRV_SDRAM_TEXT int sentai_servo_takeoff(float alt_m) {
         return srv_classify_and_count(SERVO_FAULT_TX_FAIL);
     }
     g_fsm.s.flight = SERVO_FLIGHT_AIRBORNE;
+    g_fsm.last_alt_m = alt_m;
     srv_ring_push(SERVO_ACT_TAKEOFF, 0, alt_m, 0.f, 0.f, 0.f);
     return srv_classify_and_count(0);
 }

@@ -633,7 +633,7 @@ extern "C" int sentai_link_cmd_land(void) {
  */
 extern "C" int sentai_link_cmd_move(float dx_enu, float dy_enu,
                                      float dz_enu, float dyaw_rad) {
-    if (!s_open.load()) return -1;
+    if (!s_open.load()) return 0;
     float dx_ned = dy_enu;
     float dy_ned = dx_enu;
     float dz_ned = -dz_enu;
@@ -666,7 +666,7 @@ extern "C" int sentai_link_cmd_move(float dx_enu, float dy_enu,
     uint8_t wire[MAVLINK_MAX_PACKET_LEN];
     int wlen = mavlink_msg_to_send_buffer(wire, &msg);
     int w = sentai_uart_serial_write(wire, wlen);
-    return (w > 0) ? 0 : -1;
+    return (w > 0) ? 1 : 0;
 }
 
 

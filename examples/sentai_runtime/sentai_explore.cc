@@ -44,19 +44,32 @@ typedef struct {
 SENTAI_EXP_SDRAM_BSS static explore_fsm_t g_exp;
 
 // Runtime tunables — default to compile-time macros, overridable via
-// sentai_explore_set_tunables().
-SENTAI_EXP_SDRAM_BSS static float    g_home_radius_m   = SENTAI_EXPLORE_HOME_RADIUS_M;
-SENTAI_EXP_SDRAM_BSS static uint32_t g_inspect_dur_ms  = SENTAI_EXPLORE_INSPECT_DUR_MS;
-SENTAI_EXP_SDRAM_BSS static uint32_t g_land_dur_ms     = SENTAI_EXPLORE_LAND_DUR_MS;
-SENTAI_EXP_SDRAM_BSS static float    g_lost_alt_boost  = SENTAI_EXPLORE_LOST_ALT_BOOST_M;
-SENTAI_EXP_SDRAM_BSS static uint32_t g_lost_timeout_ms = SENTAI_EXPLORE_LOST_TIMEOUT_MS;
+// sentai_explore_set_tunables(). Keep in .data (20 B) — .sdram_bss (NOLOAD)
+// silently zeroed non-zero initializers on ARM boot (audit C-12).
+static float    g_home_radius_m   = SENTAI_EXPLORE_HOME_RADIUS_M;
+static uint32_t g_inspect_dur_ms  = SENTAI_EXPLORE_INSPECT_DUR_MS;
+static uint32_t g_land_dur_ms     = SENTAI_EXPLORE_LAND_DUR_MS;
+static float    g_lost_alt_boost  = SENTAI_EXPLORE_LOST_ALT_BOOST_M;
+static uint32_t g_lost_timeout_ms = SENTAI_EXPLORE_LOST_TIMEOUT_MS;
 // State to resume to after LOST recovery (set when entering LOST).
-SENTAI_EXP_SDRAM_BSS static uint8_t  g_pre_lost_state  = 0;
+SENTAI_EXP_SDRAM_BSS static uint8_t  g_pre_lost_state;
 
 // ---- Helpers -----------------------------------------------------------
 
 static inline int exp_finite4(float a, float b, float c, float d) {
     return isfinite(a) && isfinite(b) && isfinite(c) && isfinite(d);
+}
+
+static inline float exp_wrap_pi(float a) {
+    if (!isfinite(a)) return 0.0f;
+    return remainderf(a, 6.2831853f);
+}
+
+static inline int exp_state_airborne(uint8_t st) {
+    return st == EXPLORE_TAKEOFF || st == EXPLORE_HOVERING ||
+           st == EXPLORE_APPROACH || st == EXPLORE_INSPECT ||
+           st == EXPLORE_RETURNING || st == EXPLORE_LANDING ||
+           st == EXPLORE_LOST;
 }
 
 static SENTAI_EXP_SDRAM_TEXT void exp_ring_push(uint8_t action, int8_t result,
@@ -273,10 +286,7 @@ SENTAI_EXP_SDRAM_TEXT int sentai_explore_goto(uint16_t tracklet_id, float stop_d
     float mx = dx * inv;
     float my = dy * inv;
     float yaw_target = atan2f(dy, dx);
-    float dyaw = yaw_target - g_exp.s.pose_yaw;
-    // Wrap dyaw to [-π, π] then clamp to L4 |π/2| cap.
-    while (dyaw >  3.1415926f) dyaw -= 6.2831853f;
-    while (dyaw < -3.1415926f) dyaw += 6.2831853f;
+    float dyaw = exp_wrap_pi(yaw_target - g_exp.s.pose_yaw);
     if (dyaw >  1.5707963f) dyaw =  1.5707963f;
     if (dyaw < -1.5707963f) dyaw = -1.5707963f;
 
@@ -331,9 +341,7 @@ SENTAI_EXP_SDRAM_TEXT int sentai_explore_return_home(void) {
     float mx = dx * inv;
     float my = dy * inv;
     float yaw_target = atan2f(dy, dx);
-    float dyaw = yaw_target - g_exp.s.pose_yaw;
-    while (dyaw >  3.1415926f) dyaw -= 6.2831853f;
-    while (dyaw < -3.1415926f) dyaw += 6.2831853f;
+    float dyaw = exp_wrap_pi(yaw_target - g_exp.s.pose_yaw);
     if (dyaw >  1.5707963f) dyaw =  1.5707963f;
     if (dyaw < -1.5707963f) dyaw = -1.5707963f;
 
@@ -397,7 +405,14 @@ SENTAI_EXP_SDRAM_TEXT int sentai_explore_stop(void) {
 }
 
 SENTAI_EXP_SDRAM_TEXT int sentai_explore_abort(void) {
-    (void)sentai_servo_disarm();
+    // NEVER disarm mid-air (audit C-13): command safe hover + controlled land
+    // when airborne; only disarm when already on the ground.
+    if (exp_state_airborne(g_exp.s.state)) {
+        (void)sentai_servo_hover();
+        (void)sentai_servo_land();
+    } else {
+        (void)sentai_servo_disarm();
+    }
     g_exp.s.seq++;
     g_exp.s.aborts++;
     exp_ring_push(EXPLORE_ACT_ABORT, 0, g_exp.s.state, EXPLORE_ABORT, 0.f,0.f,0.f,0.f);
@@ -511,9 +526,10 @@ SENTAI_EXP_SDRAM_TEXT int sentai_explore_tick(void) {
             transitions++;
         }
     } else if (st == EXPLORE_LOST) {
-        // Timeout in LOST without recovery signal → ABORT.
+        // Timeout in LOST without recovery signal → safe hover + land (never mid-air disarm).
         if ((now - g_exp.s.t_state_entered_ms) >= g_lost_timeout_ms) {
-            (void)sentai_servo_disarm();
+            (void)sentai_servo_hover();
+            (void)sentai_servo_land();
             g_exp.s.aborts++;
             exp_set_state(EXPLORE_ABORT, 6.f /* reason: lost timeout */);
             transitions++;
