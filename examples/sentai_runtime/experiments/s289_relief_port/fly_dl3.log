@@ -1,0 +1,260 @@
+  [58eb] INIT45 0
+  [58eb] PREP_START 0
+  [58eb] VER SentAI v1.1 build 2000 (2026-12-07 09:11:02) board 58eb
+  [58eb pose stream] ['RLF (1, 56.2, 55.2, 10.8, 14, 15, 44, 1048576)']
+  [ground] local z of the ground -4.07 m (z -4.06, alt_rel -0.01)
+  [path] low start, to north the short way, home leg 3.0 m: worst margin +0.8 m (descent_36 at (0.1, -0.1) alt 4.0: 2.3 m over what stands within 1.0 m, tall structure 17.0 m away)
+  [58eb pose at start] ['RLF (1, -0.4331776, -0.04626704, -4.064765)']
+  start: ['RLF 0']
+  [PX4] Arming & taking off to 10.0m...
+  [PX4] Moving to (-0.4, -0.1, alt=10.0m, yaw=90 deg)...
+  t= 15 s ['RLF (1, 106, 0, 1, 65536, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)'] | x=-0.5 y=-0.0 alt=9.8 yaw=90 OFFBOARD
+      58eb pose ['RLF (1, -0.4353715, -0.06409769, -13.94721)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [0, 0, 0, 0, 76, -44, -6, 983, 9011, 109, 40, 49, 70, 106, 0, 0, 0, 0, 0]'] | host load 35.34 30.48 25
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 687), ('flips_executed', 687), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [SETTLED] pos=(-0.43,-0.06) alt=9.91m yaw=90.0deg R=0.1 P=-0.0
+  [goto] reached (-0.41, -0.06) alt 9.90
+  [lead-in] heading 351 deg at 10 m
+  [goto] reached (-0.43, -0.04) alt 5.37
+  [path] OFFBOARD engaged
+  t= 30 s ['RLF (1, 218, 0, 1, 262144, 6, 298291, 405334, 259920, 125809, 2, 21, 61, 47, 104, 2, 42706, 1, 61672, 2927)'] | x=0.5 y=-0.1 alt=5.0 yaw=0 OFFBOARD
+      58eb pose ['RLF (1, 1.17843, -0.001947746, -9.077596)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [29, 15, 0, 0, 153, 111, 0, 502, 1, 222, 68, 102, 151, 221, 0, 0, 0, 0, 0]'] | host load 34.46 30.54 25
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 1376), ('flips_executed', 1376), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t= 46 s ['RLF (1, 330, 0, 1, 524288, 34, 282317, 487766, 487163, 119183, 10, 80, 340, 319, 115, 3, 44157, 0, 33595, 14346)'] | x=3.5 y=-2.7 alt=5.2 yaw=240 OFFBOARD
+      58eb pose ['RLF (1, 3.336207, -2.944319, -9.285736)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [150, 102, 0, 0, 153, 338, -287, 522, -11969, 461, 70, 117, 249, 336, 0, 0, 0, 0, 0]'] | host load 34.71 30.79 25
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 2068), ('flips_executed', 2068), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t= 61 s ['RLF (1, 414, 28, 1, 524288, 55, 368668, 577647, 518512, 156760, 32, 297, 557, 1661, 170, 10, 47397, 3, 386509, 14571)'] | x=-0.1 y=-3.1 alt=5.5 yaw=114 OFFBOARD
+      58eb pose ['RLF (1, -0.203248, -2.921528, -9.528254)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [9, 98, 3, 0, 152, -12, -305, 545, 11642, 459, 70, 118, 296, 422, 0, 0, 0, 0, 0]'] | host load 35.60 31.25 25
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 2762), ('flips_executed', 2762), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t= 76 s ['RLF (1, 521, 45, 1, 524288, 82, 394123, 621680, 249993, 168031, 10, 158, 797, 319, 40, 1, 43037, 0, 4440, 396)'] | x=1.8 y=-0.1 alt=5.7 yaw=344 OFFBOARD
+      58eb pose ['RLF (1, 1.961688, -0.09696325, -9.759665)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [188, 130, 0, 0, 153, 190, -9, 569, -1537, 253, 70, 132, 374, 522, 0, 0, 0, 0, 0]'] | host load 37.51 31.87 26
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 3449), ('flips_executed', 3449), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t= 92 s ['RLF (1, 630, 45, 1, 524288, 109, 373959, 621680, 443088, 159488, 65, 584, 1094, 3251, 124, 6, 44135, 1, 167397, 8017)'] | x=3.0 y=-3.5 alt=5.9 yaw=219 OFFBOARD
+      58eb pose ['RLF (1, 2.881996, -3.541895, -10.00013)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [284, 226, 0, 0, 153, 291, -351, 594, -14202, 422, 70, 139, 462, 637, 0, 0, 0, 0, 0]'] | host load 36.56 31.93 26
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 4141), ('flips_executed', 4141), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=107 s ['RLF (1, 712, 78, 1, 524288, 130, 397123, 621680, 486168, 169744, 13, 220, 1261, 428, 108, 7, 44370, 0, 0, 0)'] | x=-1.5 y=-4.0 alt=7.2 yaw=180 OFFBOARD
+      58eb pose ['RLF (1, -1.611253, -4.03145, -11.25783)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [22, 170, 61, 0, 152, -155, -403, 717, -18000, 383, 72, 146, 509, 720, 0, 0, 0, 0, 0]'] | host load 38.60 32.63 26
+      camera ["RLF [('phase_us', 48), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 4837), ('flips_executed', 4837), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  cpu in flight: ["RLF [('sentai_relief', 23), ('mp_repl', 0), ('link_tx', 0), ('IDLE', 35), ('camera_task', 0), ('nav', 0), ('link_rx', 0), ('flow_pub', 22), ('health_led', 0), ('DHCP thread', 0), ('tcpip_thread', 0), ('hw_wdog', 0), ('ctrlc', 0), ('ctrlc', 0), ('ctrlc', 0), ('ctrlc', 0), ('ctrlc', 0), ('ctrlc', 0), ('ctrlc', 0), ('ctrlc', 0), ('ctrlc', 0), ('ipc_rx_task', 0), ('pmic_task', 0), ('m4_console_task', 0), ('btn_usb', 0), ('edgetpu_dfu_task', 0), ('edgetpu_task', 0), ('cdc_ncm_task', 0), ('app_main', 0), ('cam_tune', 0), ('Tmr Svc', 0), ('UsbHostTask', 0), ('usb_device_task', 0), ('m7_console_task_tx', 0), ('m7_console_task_rx', 1), ('det_prep', 15), ('ipc_tx_task', 0)]"]
+  dense evidence, last keyframe (us): ['RLF 88568']
+  t=123 s ['RLF (1, 799, 106, 1, 524288, 151, 411834, 621680, 498826, 176565, 107, 999, 1513, 6281, 169, 10, 44742, 2, 294865, 15543)'] | x=-5.8 y=-4.0 alt=7.5 yaw=180 OFFBOARD
+      58eb pose ['RLF (1, -6.27989, -4.038427, -11.5696)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [285, 228, 0, 0, 154, -615, -404, 751, 17999, 284, 75, 157, 555, 807, 0, 0, 0, 0, 0]'] | host load 36.47 32.47 26
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 5532), ('flips_executed', 5532), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 0 ] GT [-6.45, -4.07, -7.56]
+  t=138 s ['RLF (1, 920, 108, 1, 524288, 163, 415205, 621680, 555286, 177978, 119, 1103, 1623, 6898, 171, 6, 43964, 2, 312885, 29052)'] | x=-7.4 y=-4.5 alt=7.5 yaw=240 OFFBOARD
+      58eb pose ['RLF (1, -7.60665, -4.682834, -11.56941)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [292, 228, 0, 0, 227, -756, -465, 751, -12203, 447, 80, 203, 642, 920, 0, 0, 0, 0, 0]'] | host load 36.33 32.63 26
+      camera ["RLF [('phase_us', 48), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 6219), ('flips_executed', 6219), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=153 s ['RLF (1, 1032, 108, 1, 524288, 177, 419196, 621680, 423944, 179653, 133, 1223, 1770, 7506, 118, 9, 11974, 1, 155794, 5314)'] | x=-6.6 y=-7.0 alt=7.5 yaw=1 OFFBOARD
+      58eb pose ['RLF (1, -6.353251, -7.042432, -11.57478)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [317, 230, 0, 0, 283, -642, -704, 751, 76, 197, 80, 206, 710, 1035, 0, 0, 0, 0, 0]'] | host load 33.92 32.28 26
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 6911), ('flips_executed', 6911), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 1 ] GT [-4.38, -7.06, -7.53]
+  t=168 s ['RLF (1, 1143, 114, 1, 524288, 190, 421393, 621680, 476654, 180535, 146, 1338, 1893, 8180, 150, 6, 24794, 5, 313650, 9583)'] | x=-4.4 y=-7.0 alt=7.5 yaw=9 OFFBOARD
+      58eb pose ['RLF (1, -4.265849, -7.026132, -11.55454)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [318, 237, 0, 0, 343, -433, -702, 750, 854, 448, 98, 265, 801, 1144, 0, 0, 0, 0, 0]'] | host load 33.91 32.37 26
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 7598), ('flips_executed', 7598), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=184 s ['RLF (1, 1246, 118, 1, 524288, 212, 425436, 621680, 532865, 182392, 38, 400, 2033, 1327, 137, 2, 42296, 1, 20577, 1571)'] | x=-2.0 y=-3.9 alt=7.5 yaw=114 OFFBOARD
+      58eb pose ['RLF (1, -2.119065, -3.647113, -11.57195)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [377, 296, 2, 0, 359, -210, -370, 751, 11417, 512, 99, 267, 848, 1255, 0, 0, 0, 0, 0]'] | host load 34.88 32.74 27
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 8289), ('flips_executed', 8289), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=199 s ['RLF (1, 1356, 131, 1, 524288, 230, 433083, 621680, 493430, 185799, 175, 1561, 2293, 9741, 147, 10, 38917, 1, 317612, 35886)'] | x=-4.4 y=-2.0 alt=7.5 yaw=180 OFFBOARD
+      58eb pose ['RLF (1, -4.43489, -1.999407, -11.56355)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [380, 350, 2, 0, 396, -442, -200, 750, 17998, 212, 104, 296, 909, 1357, 0, 0, 0, 0, 0]'] | host load 35.80 33.02 27
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 8975), ('flips_executed', 8975), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 2 ] GT [-4.47, -2.06, -7.52]
+  t=214 s ['RLF (1, 1464, 133, 1, 524288, 247, 435770, 621680, 503374, 187012, 193, 1729, 2473, 10616, 152, 8, 39540, 2, 317604, 20377)'] | x=-6.8 y=-4.1 alt=7.5 yaw=264 OFFBOARD
+      58eb pose ['RLF (1, -6.867147, -4.183262, -11.57218)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [45, 239, 84, 0, 433, -684, -410, 751, -9571, 370, 111, 319, 973, 1469, 0, 0, 0, 0, 0]'] | host load 39.82 34.12 27
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 9663), ('flips_executed', 9663), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=230 s ['RLF (1, 1572, 136, 1, 524288, 271, 438287, 621680, 556880, 188186, 216, 1938, 2708, 11656, 140, 7, 44611, 1, 153214, 5628)'] | x=-4.6 y=-7.0 alt=7.5 yaw=349 OFFBOARD
+      58eb pose ['RLF (1, -4.095354, -7.062021, -11.56957)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [404, 362, 4, 0, 447, -421, -705, 751, -1072, 485, 111, 329, 1034, 1580, 0, 0, 0, 0, 0]'] | host load 39.57 34.30 27
+      camera ["RLF [('phase_us', 48), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 10351), ('flips_executed', 10351), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  dense evidence, last keyframe (us): ['RLF 116561']
+  t=245 s ['RLF (1, 1681, 144, 1, 524288, 296, 438837, 621680, 442577, 188414, 241, 2134, 2957, 12742, 122, 7, 27719, 3, 98904, 4155)'] | x=-2.0 y=-10.2 alt=7.5 yaw=246 OFFBOARD
+      58eb pose ['RLF (1, -2.161374, -10.55025, -11.57927)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [417, 401, 4, 0, 456, -213, -1046, 752, -11514, 297, 111, 336, 1111, 1688, 0, 0, 0, 0, 0]'] | host load 38.37 34.23 27
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 11045), ('flips_executed', 11045), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 3 ] GT [-4.46, -12.1, -7.53]
+  t=260 s ['RLF (1, 1787, 159, 1, 524288, 314, 441739, 621680, 476725, 189626, 259, 2273, 3133, 13620, 124, 5, 26154, 0, 280349, 9136)'] | x=-4.4 y=-12.0 alt=7.5 yaw=180 OFFBOARD
+      58eb pose ['RLF (1, -4.464032, -12.00403, -11.57103)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [429, 427, 4, 0, 492, -445, -1199, 751, 17975, 261, 117, 371, 1193, 1788, 0, 0, 0, 0, 0]'] | host load 36.38 34.01 28
+      camera ["RLF [('phase_us', 48), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 11731), ('flips_executed', 11731), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=276 s ['RLF (1, 1888, 167, 1, 524288, 335, 445393, 621680, 550196, 191278, 280, 2451, 3345, 14956, 170, 8, 41608, 0, 67070, 2541)'] | x=-6.9 y=-9.3 alt=7.5 yaw=75 OFFBOARD
+      58eb pose ['RLF (1, -6.867186, -8.998905, -11.57915)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [439, 450, 4, 0, 507, -688, -906, 752, 7433, 391, 117, 373, 1275, 1895, 0, 0, 0, 0, 0]'] | host load 33.37 33.48 27
+      camera ["RLF [('phase_us', 48), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 12424), ('flips_executed', 12424), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=291 s ['RLF (1, 1983, 187, 1, 524288, 357, 449168, 621680, 482959, 192999, 302, 2658, 3568, 16361, 135, 6, 45886, 3, 87154, 17425)'] | x=-3.4 y=-7.0 alt=7.5 yaw=14 OFFBOARD
+      58eb pose ['RLF (1, -3.115767, -6.966269, -11.56446)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [441, 468, 4, 0, 514, -319, -698, 750, 1364, 418, 117, 377, 1330, 1991, 0, 0, 0, 0, 0]'] | host load 28.55 32.38 27
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 13125), ('flips_executed', 13125), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=307 s ['RLF (1, 2081, 204, 1, 524288, 379, 451294, 621680, 536355, 193970, 320, 2797, 3790, 17293, 164, 10, 40415, 1, 207161, 33805)'] | x=-0.1 y=-4.1 alt=7.5 yaw=80 OFFBOARD
+      58eb pose ['RLF (1, -0.02668801, -3.835638, -11.57059)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [463, 525, 4, 0, 524, -5, -396, 751, 7944, 318, 117, 390, 1404, 2089, 0, 0, 0, 0, 0]'] | host load 30.29 32.57 27
+      camera ["RLF [('phase_us', 48), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 13817), ('flips_executed', 13817), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=322 s ['RLF (1, 2175, 233, 1, 524288, 399, 451975, 621680, 425410, 194349, 338, 2941, 3983, 18200, 137, 6, 26350, 1, 263286, 8210)'] | x=0.0 y=-0.1 alt=7.5 yaw=90 OFFBOARD
+      58eb pose ['RLF (1, 0.03781665, -0.1057259, -11.56629)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [474, 564, 4, 0, 541, 3, -9, 750, 9001, 169, 125, 433, 1476, 2176, 0, 0, 0, 0, 0]'] | host load 33.81 33.27 28
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 14504), ('flips_executed', 14504), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [snap 4 ] GT [0.06, -0.02, -7.48]
+  t=337 s ['RLF (1, 2290, 233, 1, 524288, 410, 450365, 621680, 385674, 193631, 345, 2996, 4093, 18509, 97, 7, 23522, 2, 222345, 18141)'] | x=0.9 y=1.3 alt=6.8 yaw=9 OFFBOARD
+      58eb pose ['RLF (1, 1.262298, 1.430377, -10.80472)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [481, 612, 4, 0, 609, 122, 143, 676, 780, 289, 140, 474, 1584, 2291, 0, 0, 0, 0, 0]'] | host load 31.44 32.81 28
+      camera ["RLF [('phase_us', 48), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 15192), ('flips_executed', 15192), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=352 s ['RLF (1, 2404, 233, 1, 524288, 426, 443049, 621680, 207387, 190422, 346, 3013, 4253, 18550, 72, 3, 24645, 3, 168320, 4137)'] | x=2.9 y=-0.6 alt=5.5 yaw=241 OFFBOARD
+      58eb pose ['RLF (1, 2.913501, -0.6813415, -9.572236)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [533, 704, 4, 0, 659, 294, -62, 553, -11806, 321, 140, 477, 1694, 2406, 0, 0, 0, 0, 0]'] | host load 29.31 32.29 27
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 15882), ('flips_executed', 15882), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  t=368 s ['RLF (1, 2505, 240, 1, 524288, 451, 437941, 621680, 427045, 188193, 361, 3130, 4513, 19001, 138, 5, 27899, 4, 285634, 5456)'] | x=0.4 y=-1.0 alt=4.3 yaw=114 OFFBOARD
+      58eb pose ['RLF (1, 0.2437744, -0.7083685, -8.320454)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [52, 410, 131, 0, 664, 27, -76, 428, 11327, 285, 140, 482, 1796, 2514, 0, 0, 0, 0, 0]'] | host load 27.39 31.73 27
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 16573), ('flips_executed', 16573), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [goto] reached (-0.41, -0.04) alt 4.02
+  t=383 s ['RLF (1, 2623, 245, 1, 524288, 464, 435898, 621680, 181055, 187294, 367, 3174, 4629, 19116, 116, 0, 27234, 1, 128447, 1752)'] | x=-0.4 y=-0.0 alt=-0.0 yaw=90 AUTO.LAND
+      58eb pose ['RLF (1, -0.4207219, -0.02498196, -4.10361)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [689, 760, 6, 0, 676, -42, -3, 4, 9032, 39, 181, 528, 1874, 2623, 0, 0, 0, 0, 0]'] | host load 27.32 31.50 27
+      camera ["RLF [('phase_us', 48), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 17257), ('flips_executed', 17257), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  [land] PX4 height -0.0 m, at rest 20 polls: forced disarm
+  [land] armed=False PX4 height -0.03 m at (-0.42, -0.02)
+  t=388 s ['RLF (1, 2656, 245, 1, 524288, 464, 435898, 621680, 181055, 187294, 367, 3174, 4629, 19116, 116, 0, 27234, 1, 128447, 1752)'] | x=-0.4 y=-0.0 alt=-0.0 yaw=90 AUTO.LAND
+      58eb pose ['RLF (1, -0.4197888, -0.02163742, -4.083565)'] | pairs dropped lk/plane/scale/neg, frames skipped, solver pose n e alt cm yaw cdeg, picture change x100 / frames < 1.5, 2.5, 4 levels / frames, label guard swaps / swapped now / failed keys 0, 1 / swaps seen in the pictures: ['RLF [689, 760, 6, 0, 682, -42, -2, 2, 9025, 48, 215, 562, 1908, 2657, 0, 0, 0, 0, 0]'] | host load 26.17 31.19 27
+      camera ["RLF [('phase_us', 47), ('stale_skips', 1), ('phase_drift', 0), ('csi_queue_faults', 0), ('flips_deferred', 17459), ('flips_executed', 17459), ('switch_fallback', 0), ('grab_retry', 0), ('stall_count', 0), ('autotrims', 0), ('genlock_ok', 0), ('pretrim_lines', 0)]"]
+  cpu: ["RLF [('mp_repl', 0), ('IDLE', 19), ('ctrlc', 0), ('link_tx', 0), ('nav', 0), ('link_rx', 0), ('flow_pub', 27), ('health_led', 0), ('m7_console_task_tx', 0), ('DHCP thread', 0), ('tcpip_thread', 0), ('sentai_relief', 29), ('hw_wdog', 0), ('camera_task', 0), ('pmic_task', 0), ('m4_console_task', 0), ('btn_usb', 0), ('edgetpu_dfu_task', 0), ('edgetpu_task', 0), ('cdc_ncm_task', 0), ('app_main', 0), ('cam_tune', 0), ('Tmr Svc', 0), ('UsbHostTask', 0), ('det_prep', 19), ('m7_console_task_rx', 1), ('usb_device_task', 0), ('ipc_tx_task', 0), ('ipc_rx_task', 0)]"]
+  forward camera: ['RLF (2556, 347, 2, 437, 136572, 58416, 10345, 68, 850, 4361)']
+trace: head 35026, frozen at -1
+TR  82  +     0 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 150 pushed  7 pending -1 armed -1 dirty 0
+TR  83  +   270 us  FLIP to 1            pin latch 1 pad 1  frames 151
+TR  84  + 22069 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 151 pushed  8 pending -1 armed -1 dirty 0
+TR  85  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 152
+TR  86  + 21974 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 152 pushed  9 pending -1 armed -1 dirty 0
+TR  87  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 153
+TR  88  + 22068 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 153 pushed 10 pending -1 armed -1 dirty 0
+TR  89  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 154
+TR  90  + 21975 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 154 pushed 11 pending -1 armed -1 dirty 0
+TR  91  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 155
+TR  92  + 22067 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 155 pushed 12 pending -1 armed -1 dirty 0
+TR  93  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 156
+TR  94  + 21974 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 156 pushed 13 pending -1 armed -1 dirty 0
+TR  95  +   270 us  FLIP to 1            pin latch 1 pad 1  frames 157
+TR  96  + 22069 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 157 pushed 14 pending -1 armed -1 dirty 0
+TR  97  +   270 us  FLIP to 0            pin latch 0 pad 0  frames 158
+TR  98  + 21975 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 158 pushed 15 pending -1 armed -1 dirty 0
+TR  99  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 159
+TR 100  + 22068 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 159 pushed 16 pending -1 armed -1 dirty 0
+TR 101  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 160
+TR 102  + 21976 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 160 pushed 17 pending -1 armed -1 dirty 0
+TR 103  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 161
+TR 104  + 22071 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 161 pushed 18 pending -1 armed -1 dirty 0
+TR 105  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 162
+TR 106  + 21974 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 162 pushed 19 pending -1 armed -1 dirty 0
+TR 107  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 163
+TR 108  + 22071 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 163 pushed 20 pending -1 armed -1 dirty 0
+TR 109  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 164
+TR 110  + 21976 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 164 pushed 21 pending -1 armed -1 dirty 0
+TR 111  +   272 us  FLIP to 1            pin latch 1 pad 1  frames 165
+TR 112  + 22066 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 165 pushed 22 pending -1 armed -1 dirty 0
+TR 113  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 166
+TR 114  + 21975 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 166 pushed 23 pending -1 armed -1 dirty 0
+TR 115  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 167
+TR 116  + 22067 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 167 pushed 24 pending -1 armed -1 dirty 0
+TR 117  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 168
+TR 118  + 21972 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 168 pushed 25 pending -1 armed -1 dirty 0
+TR 119  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 169
+TR 120  + 22068 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 169 pushed 26 pending -1 armed -1 dirty 0
+TR 121  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 170
+TR 122  + 21973 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 170 pushed 27 pending -1 armed -1 dirty 0
+TR 123  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 171
+TR 124  + 22068 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 171 pushed 28 pending -1 armed -1 dirty 0
+TR 125  +   270 us  FLIP to 0            pin latch 0 pad 0  frames 172
+TR 126  + 21975 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 172 pushed 29 pending -1 armed -1 dirty 0
+TR 127  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 173
+TR   0  +4293562653 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 109 pushed 30 pending -1 armed -1 dirty 0
+TR   1  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 110
+TR   2  + 21974 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 110 pushed 31 pending -1 armed -1 dirty 0
+TR   3  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 111
+TR   4  + 22067 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 111 pushed 32 pending -1 armed -1 dirty 0
+TR   5  +   270 us  FLIP to 0            pin latch 0 pad 0  frames 112
+TR   6  + 21975 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 112 pushed 33 pending -1 armed -1 dirty 0
+TR   7  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 113
+TR   8  + 22068 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 113 pushed 34 pending -1 armed -1 dirty 0
+TR   9  +   270 us  FLIP to 0            pin latch 0 pad 0  frames 114
+TR  10  + 21974 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 114 pushed 35 pending -1 armed -1 dirty 0
+TR  11  +   270 us  FLIP to 1            pin latch 1 pad 1  frames 115
+TR  12  + 22069 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 115 pushed 36 pending -1 armed -1 dirty 0
+TR  13  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 116
+TR  14  + 21978 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 116 pushed 37 pending -1 armed -1 dirty 0
+TR  15  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 117
+TR  16  + 22069 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 117 pushed 38 pending -1 armed -1 dirty 0
+TR  17  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 118
+TR  18  + 21974 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 118 pushed 39 pending -1 armed -1 dirty 0
+TR  19  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 119
+TR  20  + 22068 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 119 pushed 40 pending -1 armed -1 dirty 0
+TR  21  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 120
+TR  22  + 21976 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 120 pushed 41 pending -1 armed -1 dirty 0
+TR  23  +   270 us  FLIP to 1            pin latch 1 pad 1  frames 121
+TR  24  + 22070 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 121 pushed 42 pending -1 armed -1 dirty 0
+TR  25  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 122
+TR  26  + 21975 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 122 pushed 43 pending -1 armed -1 dirty 0
+TR  27  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 123
+TR  28  + 22069 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 123 pushed 44 pending -1 armed -1 dirty 0
+TR  29  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 124
+TR  30  + 21975 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 124 pushed 45 pending -1 armed -1 dirty 0
+TR  31  +   284 us  FLIP to 1            pin latch 1 pad 1  frames 125
+TR  32  + 22056 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 125 pushed 46 pending -1 armed -1 dirty 0
+TR  33  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 126
+TR  34  + 21976 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 126 pushed 47 pending -1 armed -1 dirty 0
+TR  35  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 127
+TR  36  + 22071 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 127 pushed 48 pending -1 armed -1 dirty 0
+TR  37  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 128
+TR  38  + 21977 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 128 pushed 49 pending -1 armed -1 dirty 0
+TR  39  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 129
+TR  40  + 22068 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 129 pushed 50 pending -1 armed -1 dirty 0
+TR  41  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 130
+TR  42  + 21974 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 130 pushed 51 pending -1 armed -1 dirty 0
+TR  43  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 131
+TR  44  + 22068 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 131 pushed 52 pending -1 armed -1 dirty 0
+TR  45  +   270 us  FLIP to 0            pin latch 0 pad 0  frames 132
+TR  46  + 21975 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 132 pushed 53 pending -1 armed -1 dirty 0
+TR  47  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 133
+TR  48  + 22069 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 133 pushed 54 pending -1 armed -1 dirty 0
+TR  49  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 134
+TR  50  + 21974 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 134 pushed 55 pending -1 armed -1 dirty 0
+TR  51  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 135
+TR  52  + 22068 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 135 pushed 56 pending -1 armed -1 dirty 0
+TR  53  +   272 us  FLIP to 0            pin latch 0 pad 0  frames 136
+TR  54  + 21973 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 136 pushed 57 pending -1 armed -1 dirty 0
+TR  55  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 137
+TR  56  + 22070 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 137 pushed 58 pending -1 armed -1 dirty 0
+TR  57  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 138
+TR  58  + 21975 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 138 pushed 59 pending -1 armed -1 dirty 0
+TR  59  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 139
+TR  60  + 22067 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 139 pushed 60 pending -1 armed -1 dirty 0
+TR  61  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 140
+TR  62  + 21976 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 140 pushed 61 pending -1 armed -1 dirty 0
+TR  63  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 141
+TR  64  + 22068 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 141 pushed 62 pending -1 armed -1 dirty 0
+TR  65  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 142
+TR  66  + 21974 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 142 pushed 63 pending -1 armed -1 dirty 0
+TR  67  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 143
+TR  68  + 22067 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 143 pushed  0 pending -1 armed -1 dirty 0
+TR  69  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 144
+TR  70  + 21973 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 144 pushed  1 pending -1 armed -1 dirty 0
+TR  71  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 145
+TR  72  + 22069 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 145 pushed  2 pending -1 armed -1 dirty 0
+TR  73  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 146
+TR  74  + 21974 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 146 pushed  3 pending -1 armed -1 dirty 0
+TR  75  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 147
+TR  76  + 22067 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 147 pushed  4 pending -1 armed -1 dirty 0
+TR  77  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 148
+TR  78  + 21972 us  CSI fb1 1 fb2 0 owner 0 pin latch 0 pad 0  frames 148 pushed  5 pending -1 armed -1 dirty 0
+TR  79  +   271 us  FLIP to 1            pin latch 1 pad 1  frames 149
+TR  80  + 22067 us  CSI fb1 0 fb2 1 owner 1 pin latch 1 pad 1  frames 149 pushed  6 pending -1 armed -1 dirty 0
+TR  81  +   271 us  FLIP to 0            pin latch 0 pad 0  frames 150
+  stop: ['RLF 0'] final ['RLF (0, 2663, 245, 1, 524288, 464, 435898, 621680, 181055, 187294, 367, 3174, 4629, 19116, 116, 0, 27234, 1, 128447, 1752)']
+  heading correction -7.17 deg (error left 0.02 deg) | landing pad: side 1.5 m at north 0.75 east -4.25
+  board map: 823 cells (131 safe), grid corner (-32.50, -32.50)
+DONE, board reset to its mission script, USB closed
+ 20/10/5 % false: 86/78/69 % | >= 0.4 m: found 84 %, false 12.5 % (away from obstacles  5.8 %) | >= 0.8 m: found 74 %, false  5.5 % (away from obstacles  0.5 %) | height error -0.29 m
+grid_dl3_board_q90         cells  804 (32 %) | AUC 0.894 | found at 20/10/5 % false: 86/78/63 % | >= 0.4 m: found 86 %, false 15.8 % (away from obstacles  7.9 %) | >= 0.8 m: found 76 %, false  6.9 % (away from obstacles  0.5 %) | height error -0.23 m
+dense evidence: 693 cells seen, 233 flagged | map with the dense veto:
+grid_dl3_board_fused       cells  804 (32 %) | AUC 0.908 | found at 20/10/5 % false: 91/78/69 % | >= 0.4 m: found 91 %, false 17.5 % (away from obstacles  8.4 %) | >= 0.8 m: found 74 %, false  5.5 % (away from obstacles  0.5 %) | height error -0.30 m
+grid_dl3_board_fused.npz: 804 cells, 222 obstacle | AUC 0.908 | AUC without free cells touching an obstacle 0.935
+  obstacles 0.0-0.8 m:  13 cells, found  62 % (map median 0.60 m)
+  obstacles 0.8-1.4 m:  59 cells, found  86 % (map median 0.85 m)
+  obstacles 1.4-2.2 m: 144 cells, found  94 % (map median 1.35 m)
+  obstacles 2.2-99.0 m:   6 cells, found 100 % (map median 0.93 m)
+  free cells 1 cell(s) from an obstacle:  391, flagged 22.0 %
+  free cells 2 cell(s) from an obstacle:  141, flagged 11.3 %
+  free cells 3 cell(s) from an obstacle:   37, flagged  0.0 %
+  free cells > 3 cell(s) from an obstacle:   13, flagged  0.0 %
+  landing squares 1.0 m: truly free  350, map calls free  179:  170 right (49 % of the truly free), 9 with an obstacle inside (5.0 % of the calls)
+  landing squares 1.5 m: truly free  171, map calls free   41:   39 right (23 % of the truly free), 2 with an obstacle inside (4.9 % of the calls)
+  landing squares 2.0 m: truly free   76, map calls free   10:    9 right (12 % of the truly free), 1 with an obstacle inside (10.0 % of the calls)
+  squares 1.0 m of board-safe cells: 19, with a true obstacle inside: 0 (0.0 %)
+  squares 1.5 m of board-safe cells: 4, with a true obstacle inside: 0 (0.0 %)
+  squares 1.0 m of board-safe cells against the plaza scan: 19, with an obstacle (>= 0.4 m) inside: 0 (0.0 %)
+  squares 1.5 m of board-safe cells against the plaza scan: 4, with an obstacle (>= 0.4 m) inside: 0 (0.0 %)
+  board landing pad: side 1.5 m at north 0.75 east -4.25 | plaza scan: highest inside the pad -0.03 m, inside the central 1 m -0.03 m, nearest obstacle (>= 0.4 m) 1.1 m from the centre -> PAD OK
