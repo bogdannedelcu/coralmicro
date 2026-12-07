@@ -4,9 +4,16 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 #include "libs/camera/camera_support.h"
+#include "libs/tpu/edgetpu_manager.h"
 #include "sentai_virtual_camera.h"
+
+namespace coralmicro {
+extern std::shared_ptr<EdgeTpuContext> g_tpu_context;
+extern PerformanceMode g_tpu_mode;
+}  // namespace coralmicro
 
 extern volatile int g_sentai_cam_packed420;
 
@@ -14,6 +21,8 @@ extern "C" {
 extern volatile uint32_t g_sentai_pxp_deadline_ms;
 extern volatile uint32_t g_runtime_cam_w;
 extern volatile uint32_t g_runtime_cam_h;
+
+int sentai_verbose_get(void);
 
 int sentai_pxp_scale(const uint8_t* src, int sw, int sh, uint8_t* dst, int dw, int dh);
 int sentai_pxp_xrgb_to_y8(const uint8_t* src, int src_w, int src_h,
