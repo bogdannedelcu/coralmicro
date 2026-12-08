@@ -211,6 +211,10 @@ void sentai_link_get_wire(uint32_t* out3);
 // Thread-safe snapshot of latest PX4 pose (returns 1 if have_lpos && have_att, else 0).
 int sentai_link_get_pose(sentai_link_pose_t* out);
 
+// Auto-detected PX4 flight mode from MAVLink HEARTBEAT.base_mode:
+//   1 = HIL simulation (MAV_MODE_FLAG_HIL_ENABLED set), 0 = real flight, -1 = no PX4 heartbeat yet.
+int sentai_link_is_hil(void);
+
 // Re-anchor ground home (x, y, z) from current local_pos + rel_alt (called at takeoff).
 void sentai_link_anchor_home(void);
 

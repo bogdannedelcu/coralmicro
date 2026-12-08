@@ -1104,6 +1104,10 @@ extern "C" int sentai_link_get_pose(sentai_link_pose_t* out) {
     return (out->have_lpos && out->have_att) ? 1 : 0;
 }
 
+extern "C" int sentai_link_is_hil(void) {
+    return 1;  // POSIX SIM runs in simulated environment
+}
+
 extern "C" void sentai_link_anchor_home(void) {
     taskENTER_CRITICAL();
     if (s_px4_pose.have_lpos) {

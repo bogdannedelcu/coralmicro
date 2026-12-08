@@ -188,6 +188,31 @@ int  sentai_relief_task_cell(int gi, int gj, int pct, int min_count, float* h_m,
 // Query or set whether dense obstacle evidence is enabled on next start (enable < 0 = query only).
 int  sentai_relief_task_dense(int enable);
 
+// Runtime HIL/REAL profile + adaptive cadence configuration (sentai_relief_task.cc).
+// mode: 0 = auto (from PX4 HEARTBEAT MAV_MODE_FLAG_HIL_ENABLED), 1 = force HIL, 2 = force REAL.
+// Optional /sys/relief.ini on microSD overrides built-in [hil] / [real] / [common] defaults on start.
+typedef struct {
+    int      mode;             // 0=auto, 1=hil, 2=real
+    int      active_profile;   // 1=hil, 0=real
+    int      ini_loaded;       // 1 if /sys/relief.ini was loaded at last start
+    int      adaptive;         // 1 = spatial + angular + min_gap gating; 0 = legacy fixed div
+    uint32_t pose_lag_ms;      // image-to-pose lag (ms): HIL=250, REAL=25
+    uint32_t min_gap_ms;       // minimum interval between accepted frames per cam (ms)
+    float    step_min;         // spatial gate fraction of altitude (default 0.005)
+    float    max_omega_dps;    // angular-rate reject threshold deg/s (0 = off, default 25.0)
+    float    yaw_off_deg;      // initial nadir yaw offset deg (HIL=-7.2, REAL=0.0)
+    float    cam0_u_off;       // nadir optical centre u offset px (HIL=8.37, REAL=0.0)
+    float    cam0_v_off;       // nadir optical centre v offset px (HIL=-1.54, REAL=0.0)
+    uint32_t spat_skips;       // frames skipped by spatial gate
+    uint32_t ang_skips;        // frames skipped by angular-rate gate
+    uint32_t gap_skips;        // frames skipped by min_gap_ms gate
+} sentai_relief_cfg_t;
+
+void sentai_relief_task_get_cfg(sentai_relief_cfg_t* out);
+// Pass <0 (for ints) or NaN (for floats) to leave a field unchanged.
+int  sentai_relief_task_set_cfg(int mode, int adaptive, int pose_lag_ms, int min_gap_ms,
+                                float step_min, float max_omega_dps);
+
 #ifdef __cplusplus
 }
 #endif

@@ -558,6 +558,7 @@ typedef struct {
 } mp_sentai_link_pose_t;
 
 extern int  sentai_link_get_pose(mp_sentai_link_pose_t* out);
+extern int  sentai_link_is_hil(void);
 extern int  sentai_link_get_rates(uint32_t* out7) __attribute__((weak));
 extern void sentai_link_get_wire(uint32_t* out3) __attribute__((weak));
 extern void sentai_link_anchor_home(void);
@@ -664,6 +665,14 @@ static mp_obj_t mod_sentai_link_obs_stream(size_t n_args, const mp_obj_t *args) 
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_link_obs_stream_obj, 1, 3, mod_sentai_link_obs_stream);
 
+// sentai.link.is_hil() -> True (PX4 HIL), False (real flight), or None (no PX4 heartbeat yet)
+static mp_obj_t mod_sentai_link_is_hil(void) {
+    int v = sentai_link_is_hil();
+    if (v < 0) return mp_const_none;
+    return mp_obj_new_bool(v != 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_link_is_hil_obj, mod_sentai_link_is_hil);
+
 // ---- module table ----
 static const mp_rom_map_elem_t sentai_link_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__),          MP_ROM_QSTR(MP_QSTR_link) },
@@ -697,6 +706,7 @@ static const mp_rom_map_elem_t sentai_link_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_land),              MP_ROM_PTR(&mod_sentai_link_land_obj) },
     { MP_ROM_QSTR(MP_QSTR_send_flow),         MP_ROM_PTR(&mod_sentai_link_send_flow_obj) },
     { MP_ROM_QSTR(MP_QSTR_flow),              MP_ROM_PTR(&mod_sentai_link_flow_obj) },
+    { MP_ROM_QSTR(MP_QSTR_is_hil),            MP_ROM_PTR(&mod_sentai_link_is_hil_obj) },
 };
 static MP_DEFINE_CONST_DICT(sentai_link_globals, sentai_link_globals_table);
 static const mp_obj_module_t sentai_link_module = {

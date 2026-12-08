@@ -485,6 +485,65 @@ static mp_obj_t mod_sentai_geom_relief_info(mp_obj_t what_obj) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(mod_sentai_geom_relief_info_obj, mod_sentai_geom_relief_info);
 
+// sentai.geom.relief_cfg([mode=..., adaptive=..., pose_lag_ms=..., min_gap_ms=...,
+//                         step_min=..., max_omega_dps=...]) -> dict
+static mp_obj_t mod_sentai_geom_relief_cfg(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    (void)pos_args;
+    if (n_args > 0) {
+        mp_raise_TypeError(MP_ERROR_TEXT("relief_cfg takes keyword arguments only"));
+    }
+    if (kw_args && kw_args->used > 0) {
+        int mode = -1, adaptive = -1, pose_lag_ms = -1, min_gap_ms = -1;
+        float step_min = (float)NAN, max_omega_dps = (float)NAN;
+        mp_map_elem_t *e;
+        e = mp_map_lookup(kw_args, MP_OBJ_NEW_QSTR(MP_QSTR_mode), MP_MAP_LOOKUP);
+        if (e) {
+            if (mp_obj_is_str(e->value)) {
+                const char *ms = mp_obj_str_get_str(e->value);
+                if (strcmp(ms, "hil") == 0) mode = 1;
+                else if (strcmp(ms, "real") == 0) mode = 2;
+                else if (strcmp(ms, "auto") == 0) mode = 0;
+                else mp_raise_ValueError(MP_ERROR_TEXT("mode must be 'auto', 'hil', or 'real'"));
+            } else {
+                mode = mp_obj_get_int(e->value);
+            }
+        }
+        e = mp_map_lookup(kw_args, MP_OBJ_NEW_QSTR(MP_QSTR_adaptive), MP_MAP_LOOKUP);
+        if (e) adaptive = mp_obj_is_true(e->value) ? 1 : 0;
+        e = mp_map_lookup(kw_args, MP_OBJ_NEW_QSTR(MP_QSTR_pose_lag_ms), MP_MAP_LOOKUP);
+        if (e) pose_lag_ms = mp_obj_get_int(e->value);
+        e = mp_map_lookup(kw_args, MP_OBJ_NEW_QSTR(MP_QSTR_min_gap_ms), MP_MAP_LOOKUP);
+        if (e) min_gap_ms = mp_obj_get_int(e->value);
+        e = mp_map_lookup(kw_args, MP_OBJ_NEW_QSTR(MP_QSTR_step_min), MP_MAP_LOOKUP);
+        if (e) step_min = (float)mp_obj_get_float(e->value);
+        e = mp_map_lookup(kw_args, MP_OBJ_NEW_QSTR(MP_QSTR_max_omega_dps), MP_MAP_LOOKUP);
+        if (e) max_omega_dps = (float)mp_obj_get_float(e->value);
+        sentai_relief_task_set_cfg(mode, adaptive, pose_lag_ms, min_gap_ms, step_min, max_omega_dps);
+    }
+    sentai_relief_cfg_t c;
+    memset(&c, 0, sizeof(c));
+    sentai_relief_task_get_cfg(&c);
+    mp_obj_t d = mp_obj_new_dict(14);
+    const char *prof = c.active_profile ? "hil" : "real";
+    const char *mstr = (c.mode == 1) ? "hil" : ((c.mode == 2) ? "real" : "auto");
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_profile),       mp_obj_new_str(prof, strlen(prof)));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_mode),          mp_obj_new_str(mstr, strlen(mstr)));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_ini),           mp_obj_new_bool(c.ini_loaded != 0));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_adaptive),      mp_obj_new_bool(c.adaptive != 0));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_pose_lag_ms),   mp_obj_new_int_from_uint(c.pose_lag_ms));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_min_gap_ms),    mp_obj_new_int_from_uint(c.min_gap_ms));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_step_min),      mp_obj_new_float(c.step_min));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_max_omega_dps), mp_obj_new_float(c.max_omega_dps));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_yaw_off_deg),   mp_obj_new_float(c.yaw_off_deg));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_u_off),         mp_obj_new_float(c.cam0_u_off));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_v_off),         mp_obj_new_float(c.cam0_v_off));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_spat_skips),    mp_obj_new_int_from_uint(c.spat_skips));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_ang_skips),     mp_obj_new_int_from_uint(c.ang_skips));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_gap_skips),     mp_obj_new_int_from_uint(c.gap_skips));
+    return d;
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(mod_sentai_geom_relief_cfg_obj, 0, mod_sentai_geom_relief_cfg);
+
 static const mp_rom_map_elem_t sentai_geom_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__),       MP_ROM_QSTR(MP_QSTR_geom) },
     { MP_ROM_QSTR(MP_QSTR_start),          MP_ROM_PTR(&mod_sentai_geom_start_obj) },
@@ -521,6 +580,7 @@ static const mp_rom_map_elem_t sentai_geom_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_relief_pick_pad), MP_ROM_PTR(&mod_sentai_geom_relief_pick_pad_obj) },
     { MP_ROM_QSTR(MP_QSTR_relief_dense),    MP_ROM_PTR(&mod_sentai_geom_relief_dense_obj) },
     { MP_ROM_QSTR(MP_QSTR_relief_info),     MP_ROM_PTR(&mod_sentai_geom_relief_info_obj) },
+    { MP_ROM_QSTR(MP_QSTR_relief_cfg),      MP_ROM_PTR(&mod_sentai_geom_relief_cfg_obj) },
 };
 static MP_DEFINE_CONST_DICT(sentai_geom_globals, sentai_geom_globals_table);
 

@@ -125,6 +125,9 @@ static uint32_t s_rate_win_ms = 0, s_rate_req_ms = 0;
 // Loss on the wire from PX4 (sysid 1, compid 1): every frame carries a running sequence number, so a jump
 // is the number of frames PX4 sent and this board did not decode.
 static volatile uint32_t s_px4_frames = 0, s_px4_lost = 0, s_rx_bytes = 0;
+// PX4 autopilot HEARTBEAT HIL state: -1 = no heartbeat yet, 0 = real flight, 1 = HIL.
+static volatile int s_px4_hil_state = -1;
+static volatile uint8_t s_px4_base_mode = 0;
 static uint8_t s_px4_seq = 0;
 static bool s_px4_seq_valid = false;
 // Streams of PX4 this board has no use for are switched off on this port (interval -1), as they show up.
@@ -392,6 +395,14 @@ static void link_rx_task(void* param) {
                         s_px4_pose.have_gpos = 1;
                         taskEXIT_CRITICAL();
                         link_rate_note(2, now_ms);
+                        if (s_rx_filter_telem) drop_for_py = true;
+                    } else if (rx_msg.msgid == MAVLINK_MSG_ID_HEARTBEAT) {
+                        mavlink_heartbeat_t hb;
+                        mavlink_msg_heartbeat_decode(&rx_msg, &hb);
+                        __atomic_store_n(&s_px4_base_mode, hb.base_mode, __ATOMIC_RELAXED);
+                        __atomic_store_n(&s_px4_hil_state,
+                                         (hb.base_mode & MAV_MODE_FLAG_HIL_ENABLED) ? 1 : 0,
+                                         __ATOMIC_RELEASE);
                         if (s_rx_filter_telem) drop_for_py = true;
                     } else if (rx_msg.msgid == MAVLINK_MSG_ID_STATUSTEXT) {
                         mavlink_statustext_t st;
@@ -1150,6 +1161,10 @@ extern "C" int sentai_link_get_pose(sentai_link_pose_t* out) {
     *out = s_px4_pose;
     taskEXIT_CRITICAL();
     return (out->have_lpos && out->have_att) ? 1 : 0;
+}
+
+extern "C" int sentai_link_is_hil(void) {
+    return __atomic_load_n(&s_px4_hil_state, __ATOMIC_ACQUIRE);
 }
 
 // out[0..2] = rate x10 (ATTITUDE, LOCAL_POSITION_NED, GLOBAL_POSITION_INT), out[3..5] = age of the newest
