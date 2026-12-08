@@ -115,6 +115,7 @@ extern "C" {
     int  sentai_cam_chase_wait_slice(int k, uint32_t timeout_us);
     void sentai_cam_chase_end(void);
     int  sentai_tpu_invoke_with_inputs2(uint8_t* uv_buf, uint8_t* y_buf);
+    int  sentai_tpu_input_quant(float* scale, int32_t* zero_point) __attribute__((weak));
     extern volatile int g_sentai_yuv_dual;   // set by the loader (>=2 inputs)
     // s240: per-invoke timing telemetry via the flight recorder.  Fast
     // mutex-guarded ring enqueue (no inline I/O); a silent no-op unless the
@@ -1508,6 +1509,46 @@ static void prep_task_fn(void* /*param*/) {
                 rc = sentai_pxp_pack420_drop(raw, cw / 2, chh, dst_buf);
             } else {
                 rc = sentai_pxp_xyuv_to_yuv420(raw, cw, chh, dst_buf, dst_buf + Y_SIZE);
+                // Dual-input YUV420 models often have in[0] (UV) calibrated to a tighter
+                // [0, max_uv] range (e.g. scale=0.003262 instead of 1/255=0.003922).
+                // Remap raw camera UV uint8 [0..255] via a cached 256-byte LUT so neutral
+                // chroma (0.5) lands on the model's exact quantized value (~0.3 ms on M7).
+                if (rc == 0 && sentai_tpu_input_quant) {
+                    float uv_sc = 0.0f;
+                    int32_t uv_zp = 0;
+                    if (sentai_tpu_input_quant(&uv_sc, &uv_zp) == 0 && uv_sc > 1e-6f) {
+                        const float kStdScale = 1.0f / 255.0f;
+                        const float diff = (uv_sc > kStdScale) ? (uv_sc - kStdScale) : (kStdScale - uv_sc);
+                        if (diff > 1e-4f || uv_zp != 0) {
+                            static float   s_lut_sc = -1.0f;
+                            static int32_t s_lut_zp = 0x7fffffff;
+                            static uint8_t s_uv_lut[256];
+                            if (uv_sc != s_lut_sc || uv_zp != s_lut_zp) {
+                                const float ratio = kStdScale / uv_sc;
+                                for (int v = 0; v < 256; ++v) {
+                                    int q = (int)(v * ratio + 0.5f) + (int)uv_zp;
+                                    if (q < 0) q = 0;
+                                    if (q > 255) q = 255;
+                                    s_uv_lut[v] = (uint8_t)q;
+                                }
+                                s_lut_sc = uv_sc;
+                                s_lut_zp = uv_zp;
+                            }
+                            uint8_t* uv_p = dst_buf + Y_SIZE;
+                            const int uv_bytes = (cw / 2) * (chh / 2) * 2;
+                            const uint8_t* lut = s_uv_lut;
+                            for (int i = 0; i < uv_bytes; i += 4) {
+                                uv_p[i]     = lut[uv_p[i]];
+                                uv_p[i + 1] = lut[uv_p[i + 1]];
+                                uv_p[i + 2] = lut[uv_p[i + 2]];
+                                uv_p[i + 3] = lut[uv_p[i + 3]];
+                            }
+#if (__CORTEX_M == 7)
+                            DCACHE_CleanByRange((uint32_t)uv_p, (uint32_t)uv_bytes);
+#endif
+                        }
+                    }
+                }
             }
             pipe_trace(5, (uint16_t)(s_prep_count_dt & 1u), s_prep_count_dt);
         } else if (g_sentai_cam_packed420) {
