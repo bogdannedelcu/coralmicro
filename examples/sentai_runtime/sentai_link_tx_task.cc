@@ -122,21 +122,25 @@ bool pop_due_say(uint32_t t_now, char out[50], uint8_t* sev_out) {
 // engine uses 100.. (macro) and 200.. (micro).
 constexpr uint16_t kReliefCidBase = 1000;
 constexpr uint32_t kReliefMinGapMs = 2500;         // one chunk is re-sent at most this often
-extern "C" int sentai_relief_pop_dirty_chunk(uint32_t now_ms, uint32_t min_gap_ms, int* chunk_out, int16_t* bx_dm, int16_t* by_dm,
-                                             sentai_relief_box_t* out, int max_out) __attribute__((weak));
 
-// Next dirty chunk of the height map into the streaming buffer.  Returns the number of boxes (0 = none).
+// sentai_relief_box_t and sentai_geom_aabb_t share identical wire layout; verify at compile time
+// so we can pop directly into s_cur_boxes[] without a duplicate static staging buffer or copy loop.
+static_assert(sizeof(sentai_relief_box_t) == sizeof(sentai_geom_aabb_t), "box struct size mismatch");
+static_assert(offsetof(sentai_relief_box_t, x0_dm) == offsetof(sentai_geom_aabb_t, x0_dm), "x0_dm offset");
+static_assert(offsetof(sentai_relief_box_t, y0_dm) == offsetof(sentai_geom_aabb_t, y0_dm), "y0_dm offset");
+static_assert(offsetof(sentai_relief_box_t, z0_dm) == offsetof(sentai_geom_aabb_t, z0_dm), "z0_dm offset");
+static_assert(offsetof(sentai_relief_box_t, dx_dm) == offsetof(sentai_geom_aabb_t, dx_dm), "dx_dm offset");
+static_assert(offsetof(sentai_relief_box_t, dy_dm) == offsetof(sentai_geom_aabb_t, dy_dm), "dy_dm offset");
+static_assert(offsetof(sentai_relief_box_t, dz_dm) == offsetof(sentai_geom_aabb_t, dz_dm), "dz_dm offset");
+static_assert(offsetof(sentai_relief_box_t, cls)   == offsetof(sentai_geom_aabb_t, cls),   "cls offset");
+
+// Next dirty chunk of the height map directly into s_cur_boxes[].  Returns the number of boxes (0 = none).
 int pop_relief_chunk(uint32_t t_now, uint16_t* cid, int16_t* bx, int16_t* by) {
-    if (!sentai_relief_pop_dirty_chunk) return 0;
-    static sentai_relief_box_t rb[kMaxChunkBoxes];
     int chunk = 0;
-    const int n = sentai_relief_pop_dirty_chunk(t_now, kReliefMinGapMs, &chunk, bx, by, rb, kMaxChunkBoxes);
+    const int n = sentai_relief_pop_dirty_chunk(
+        t_now, kReliefMinGapMs, &chunk, bx, by,
+        reinterpret_cast<sentai_relief_box_t*>(s_cur_boxes), kMaxChunkBoxes);
     if (n <= 0) return 0;                            // not running / nothing new
-    for (int i = 0; i < n; ++i) {
-        s_cur_boxes[i].x0_dm = rb[i].x0_dm; s_cur_boxes[i].y0_dm = rb[i].y0_dm; s_cur_boxes[i].z0_dm = rb[i].z0_dm;
-        s_cur_boxes[i].dx_dm = rb[i].dx_dm; s_cur_boxes[i].dy_dm = rb[i].dy_dm; s_cur_boxes[i].dz_dm = rb[i].dz_dm;
-        s_cur_boxes[i].cls = rb[i].cls;
-    }
     *cid = static_cast<uint16_t>(kReliefCidBase + chunk);
     return n;
 }

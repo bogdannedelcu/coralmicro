@@ -1434,14 +1434,31 @@ RELIEF_COLD int sentai_relief_cell_safe(int gi, int gj) {
 // largest-square dynamic programme), the one nearest to (ref_n, ref_e) among equals.  Returns the side of the
 // square in cells (0 = no safe cell), negative on a bad argument.  One caller at a time (uses a work area in
 // the map context); reads the histogram only.
-RELIEF_COLD int sentai_relief_pick_pad(float ref_n, float ref_e, float* pad_n, float* pad_e) {
-    if (gm == nullptr || gm->magic != MAGIC || pad_n == nullptr || pad_e == nullptr || !isfinite(ref_n) || !isfinite(ref_e)) return SENTAI_RELIEF_E_ARG;
+RELIEF_COLD int sentai_relief_pick_pad_ex(float ref_n, float ref_e, float max_r,
+                                          const float* extra_xy, int n_extra, float excl_r,
+                                          float* pad_n, float* pad_e) {
+    if (gm == nullptr || gm->magic != MAGIC || pad_n == nullptr || pad_e == nullptr ||
+        !isfinite(ref_n) || !isfinite(ref_e)) return SENTAI_RELIEF_E_ARG;
+    const bool use_max_r = isfinite(max_r) && max_r > 0.0f;
+    const float max_r2 = use_max_r ? (max_r * max_r) : 0.0f;
+    const bool use_extra = (extra_xy != nullptr && n_extra > 0 && isfinite(excl_r) && excl_r > 0.0f);
+    const float excl_r2 = use_extra ? (excl_r * excl_r) : 0.0f;
     int best = 0;
     float best_d = 0.0f;
     for (int i = 0; i < GRID; ++i) {
+        const float cell_n = gm->n0 + (static_cast<float>(i) + 0.5f) * SENTAI_RELIEF_CELL_M;
         for (int j = 0; j < GRID; ++j) {
             int v = 0;
-            if (sentai_relief_cell_safe(i, j) == 1) {
+            bool ok = (sentai_relief_cell_safe(i, j) == 1);
+            if (ok && use_extra) {
+                const float cell_e = gm->e0 + (static_cast<float>(j) + 0.5f) * SENTAI_RELIEF_CELL_M;
+                for (int k = 0; k < n_extra; ++k) {
+                    const float dn = cell_n - extra_xy[2 * k];
+                    const float de = cell_e - extra_xy[2 * k + 1];
+                    if (dn * dn + de * de < excl_r2) { ok = false; break; }
+                }
+            }
+            if (ok) {
                 v = 1;
                 if (i > 0 && j > 0) {
                     int m = gm->pad_sq[i - 1][j];
@@ -1457,10 +1474,15 @@ RELIEF_COLD int sentai_relief_pick_pad(float ref_n, float ref_e, float* pad_n, f
             const float cn = gm->n0 + (static_cast<float>(i) + 1.0f - 0.5f * static_cast<float>(v)) * SENTAI_RELIEF_CELL_M;
             const float ce = gm->e0 + (static_cast<float>(j) + 1.0f - 0.5f * static_cast<float>(v)) * SENTAI_RELIEF_CELL_M;
             const float dd = (cn - ref_n) * (cn - ref_n) + (ce - ref_e) * (ce - ref_e);
+            if (use_max_r && dd > max_r2) continue;
             if (v > best || dd < best_d) { best = v; best_d = dd; *pad_n = cn; *pad_e = ce; }
         }
     }
     return best;
+}
+
+RELIEF_COLD int sentai_relief_pick_pad(float ref_n, float ref_e, float* pad_n, float* pad_e) {
+    return sentai_relief_pick_pad_ex(ref_n, ref_e, 0.0f, nullptr, 0, 0.0f, pad_n, pad_e);
 }
 
 const uint8_t* sentai_relief_hist(void) { return (gm != nullptr && gm->magic == MAGIC) ? &gm->hist[0][0][0] : nullptr; }

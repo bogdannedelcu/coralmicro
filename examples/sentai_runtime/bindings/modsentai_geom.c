@@ -1,7 +1,9 @@
-// modsentai_geom.c -- MicroPython bindings for sentai.geom (Native C++ GeomTask + Multi-Res 3D Voxels).
+// modsentai_geom.c -- MicroPython bindings for sentai.geom (Unified 3D Geometry + Plane+Parallax Relief).
 
 #include "sentai_geom.h"
+#include "sentai_relief.h"
 extern void sentai_link_anchor_home(void);
+extern void sentai_prep_gray_hi_enable(int on);
 
 static mp_obj_t mod_sentai_geom_start(size_t n_args, const mp_obj_t *args) {
     int mask = (n_args >= 1) ? mp_obj_get_int(args[0]) : 3;
@@ -349,32 +351,176 @@ static mp_obj_t mod_sentai_geom_land_cov(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_geom_land_cov_obj, 2, 3, mod_sentai_geom_land_cov);
 
+// =========================================================================
+// Unified Plane+Parallax Ground Relief API (sentai_relief_task.cc, EXP-s289)
+// Replaces the legacy sentai.flow.gray_snap(..., 7..10) debug backdoor.
+// =========================================================================
+
+// sentai.geom.relief_start(div_cam0=3, div_cam1=0) -> int (0 = ok, <0 = error)
+static mp_obj_t mod_sentai_geom_relief_start(size_t n_args, const mp_obj_t *args) {
+    int d0 = (n_args >= 1) ? mp_obj_get_int(args[0]) : 3;
+    int d1 = (n_args >= 2) ? mp_obj_get_int(args[1]) : 0;
+    if (d0 < 1) d0 = 1;
+    if (d0 > 15) d0 = 15;
+    if (d1 < 0) d1 = 0;
+    if (d1 > 15) d1 = 15;
+    sentai_prep_gray_hi_enable(1);
+    int rc = sentai_relief_task_start((d0 & 15) | ((d1 & 15) << 4));
+    if (rc < 0) {
+        sentai_prep_gray_hi_enable(0);
+    }
+    return mp_obj_new_int(rc);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_geom_relief_start_obj, 0, 2, mod_sentai_geom_relief_start);
+
+// sentai.geom.relief_stop() -> int (0 = ok)
+static mp_obj_t mod_sentai_geom_relief_stop(void) {
+    int rc = sentai_relief_task_stop();
+    sentai_prep_gray_hi_enable(0);
+    return mp_obj_new_int(rc);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_geom_relief_stop_obj, mod_sentai_geom_relief_stop);
+
+// sentai.geom.relief_running() -> bool
+static mp_obj_t mod_sentai_geom_relief_running(void) {
+    return mp_obj_new_bool(sentai_relief_task_running() != 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_geom_relief_running_obj, mod_sentai_geom_relief_running);
+
+// sentai.geom.relief_stats(cam=0) -> 20-tuple (cam 0 nadir) or 10-tuple (cam 1 forward)
+static mp_obj_t mod_sentai_geom_relief_stats(size_t n_args, const mp_obj_t *args) {
+    int cam = (n_args >= 1) ? mp_obj_get_int(args[0]) : 0;
+    if (cam == 1) {
+        uint32_t sf[10];
+        memset(sf, 0, sizeof(sf));
+        sentai_relief_task_stats_fwd(sf);
+        mp_obj_t tf[10];
+        for (int i = 0; i < 10; ++i) tf[i] = mp_obj_new_int_from_uint(sf[i]);
+        return mp_obj_new_tuple(10, tf);
+    }
+    uint32_t st[20];
+    memset(st, 0, sizeof(st));
+    sentai_relief_task_stats(st);
+    mp_obj_t tup[20];
+    for (int i = 0; i < 20; ++i) tup[i] = mp_obj_new_int_from_uint(st[i]);
+    return mp_obj_new_tuple(20, tup);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_geom_relief_stats_obj, 0, 1, mod_sentai_geom_relief_stats);
+
+// sentai.geom.relief_origin() -> (n0_m, e0_m)
+static mp_obj_t mod_sentai_geom_relief_origin(void) {
+    float n0 = (float)sentai_relief_task_origin_cm(0) * 0.01f;
+    float e0 = (float)sentai_relief_task_origin_cm(1) * 0.01f;
+    mp_obj_t tup[2] = { mp_obj_new_float(n0), mp_obj_new_float(e0) };
+    return mp_obj_new_tuple(2, tup);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(mod_sentai_geom_relief_origin_obj, mod_sentai_geom_relief_origin);
+
+// sentai.geom.relief_cell(gi, gj, pct=90, min_count=2) -> (height_m_or_None, is_safe_bool)
+static mp_obj_t mod_sentai_geom_relief_cell(size_t n_args, const mp_obj_t *args) {
+    int gi = mp_obj_get_int(args[0]);
+    int gj = mp_obj_get_int(args[1]);
+    int pct = (n_args >= 3) ? mp_obj_get_int(args[2]) : 90;
+    int min_c = (n_args >= 4) ? mp_obj_get_int(args[3]) : 2;
+    if (pct < 1 || pct > 100) pct = 90;
+    if (min_c < 1) min_c = 1;
+    float h_m = 0.0f;
+    int safe = 0;
+    int rc = sentai_relief_task_cell(gi, gj, pct, min_c, &h_m, &safe);
+    mp_obj_t tup[2] = {
+        (rc == 1) ? mp_obj_new_float(h_m) : mp_const_none,
+        mp_obj_new_bool(safe != 0),
+    };
+    return mp_obj_new_tuple(2, tup);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_geom_relief_cell_obj, 2, 4, mod_sentai_geom_relief_cell);
+
+// sentai.geom.relief_pick_pad(ref_n, ref_e, max_r=0.0, extra_xy=None, excl_r=2.0) -> (pad_n, pad_e, side_m) or None
+static mp_obj_t mod_sentai_geom_relief_pick_pad(size_t n_args, const mp_obj_t *args) {
+    float ref_n = (float)mp_obj_get_float(args[0]);
+    float ref_e = (float)mp_obj_get_float(args[1]);
+    float max_r = (n_args >= 3) ? (float)mp_obj_get_float(args[2]) : 0.0f;
+    float extra[160];
+    int ne = 0;
+    if (n_args >= 4 && args[3] != mp_const_none) {
+        size_t len = 0;
+        mp_obj_t *items = NULL;
+        mp_obj_get_array(args[3], &len, &items);
+        for (size_t i = 0; i < len && ne < 80; ++i) {
+            size_t tlen = 0;
+            mp_obj_t *titems = NULL;
+            mp_obj_get_array(items[i], &tlen, &titems);
+            if (tlen >= 2) {
+                extra[2 * ne]     = (float)mp_obj_get_float(titems[0]);
+                extra[2 * ne + 1] = (float)mp_obj_get_float(titems[1]);
+                ne++;
+            }
+        }
+    }
+    float excl_r = (n_args >= 5) ? (float)mp_obj_get_float(args[4]) : 2.0f;
+    float pn = ref_n, pe = ref_e, side_m = 0.0f;
+    int side_cells = sentai_relief_task_pick_pad(ref_n, ref_e, max_r,
+                                                 ne > 0 ? extra : NULL, ne, excl_r,
+                                                 &pn, &pe, &side_m);
+    if (side_cells <= 0) return mp_const_none;
+    mp_obj_t tup[3] = {
+        mp_obj_new_float(pn),
+        mp_obj_new_float(pe),
+        mp_obj_new_float(side_m),
+    };
+    return mp_obj_new_tuple(3, tup);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_geom_relief_pick_pad_obj, 2, 5, mod_sentai_geom_relief_pick_pad);
+
+// sentai.geom.relief_dense([enable]) -> bool
+static mp_obj_t mod_sentai_geom_relief_dense(size_t n_args, const mp_obj_t *args) {
+    int en = (n_args >= 1) ? (mp_obj_is_true(args[0]) ? 1 : 0) : -1;
+    return mp_obj_new_bool(sentai_relief_task_dense(en) != 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_geom_relief_dense_obj, 0, 1, mod_sentai_geom_relief_dense);
+
+// sentai.geom.relief_info(what) -> int
+static mp_obj_t mod_sentai_geom_relief_info(mp_obj_t what_obj) {
+    return mp_obj_new_int(sentai_relief_task_info(mp_obj_get_int(what_obj)));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(mod_sentai_geom_relief_info_obj, mod_sentai_geom_relief_info);
+
 static const mp_rom_map_elem_t sentai_geom_globals_table[] = {
-    { MP_ROM_QSTR(MP_QSTR___name__),    MP_ROM_QSTR(MP_QSTR_geom) },
-    { MP_ROM_QSTR(MP_QSTR_start),       MP_ROM_PTR(&mod_sentai_geom_start_obj) },
-    { MP_ROM_QSTR(MP_QSTR_stop),        MP_ROM_PTR(&mod_sentai_geom_stop_obj) },
-    { MP_ROM_QSTR(MP_QSTR_running),     MP_ROM_PTR(&mod_sentai_geom_running_obj) },
-    { MP_ROM_QSTR(MP_QSTR_set_mode),    MP_ROM_PTR(&mod_sentai_geom_set_mode_obj) },
-    { MP_ROM_QSTR(MP_QSTR_hx_start),    MP_ROM_PTR(&mod_sentai_geom_hx_start_obj) },
-    { MP_ROM_QSTR(MP_QSTR_hx_solve_bg), MP_ROM_PTR(&mod_sentai_geom_hx_solve_bg_obj) },
-    { MP_ROM_QSTR(MP_QSTR_hx_cov),      MP_ROM_PTR(&mod_sentai_geom_hx_cov_obj) },
-    { MP_ROM_QSTR(MP_QSTR_land_cov),    MP_ROM_PTR(&mod_sentai_geom_land_cov_obj) },
-    { MP_ROM_QSTR(MP_QSTR_anchor_home), MP_ROM_PTR(&mod_sentai_geom_anchor_home_obj) },
-    { MP_ROM_QSTR(MP_QSTR_status),      MP_ROM_PTR(&mod_sentai_geom_status_obj) },
-    { MP_ROM_QSTR(MP_QSTR_clear),       MP_ROM_PTR(&mod_sentai_geom_clear_obj) },
-    { MP_ROM_QSTR(MP_QSTR_clear_land),  MP_ROM_PTR(&mod_sentai_geom_clear_land_obj) },
-    { MP_ROM_QSTR(MP_QSTR_reset_kf),    MP_ROM_PTR(&mod_sentai_geom_reset_kf_obj) },
-    { MP_ROM_QSTR(MP_QSTR_hx_clear),    MP_ROM_PTR(&mod_sentai_geom_hx_clear_obj) },
-    { MP_ROM_QSTR(MP_QSTR_hx_push),     MP_ROM_PTR(&mod_sentai_geom_hx_push_obj) },
-    { MP_ROM_QSTR(MP_QSTR_hx_solve),    MP_ROM_PTR(&mod_sentai_geom_hx_solve_obj) },
-    { MP_ROM_QSTR(MP_QSTR_hx_counts),   MP_ROM_PTR(&mod_sentai_geom_hx_counts_obj) },
-    { MP_ROM_QSTR(MP_QSTR_step),        MP_ROM_PTR(&mod_sentai_geom_step_obj) },
-    { MP_ROM_QSTR(MP_QSTR_pop_nav),     MP_ROM_PTR(&mod_sentai_geom_pop_nav_obj) },
-    { MP_ROM_QSTR(MP_QSTR_all_nav),     MP_ROM_PTR(&mod_sentai_geom_all_nav_obj) },
-    { MP_ROM_QSTR(MP_QSTR_pop_land),    MP_ROM_PTR(&mod_sentai_geom_pop_land_obj) },
-    { MP_ROM_QSTR(MP_QSTR_stats),       MP_ROM_PTR(&mod_sentai_geom_stats_obj) },
-    { MP_ROM_QSTR(MP_QSTR_fwd_hazard),  MP_ROM_PTR(&mod_sentai_geom_fwd_hazard_obj) },
-    { MP_ROM_QSTR(MP_QSTR_pick_pad),    MP_ROM_PTR(&mod_sentai_geom_pick_pad_obj) },
+    { MP_ROM_QSTR(MP_QSTR___name__),       MP_ROM_QSTR(MP_QSTR_geom) },
+    { MP_ROM_QSTR(MP_QSTR_start),          MP_ROM_PTR(&mod_sentai_geom_start_obj) },
+    { MP_ROM_QSTR(MP_QSTR_stop),           MP_ROM_PTR(&mod_sentai_geom_stop_obj) },
+    { MP_ROM_QSTR(MP_QSTR_running),        MP_ROM_PTR(&mod_sentai_geom_running_obj) },
+    { MP_ROM_QSTR(MP_QSTR_set_mode),       MP_ROM_PTR(&mod_sentai_geom_set_mode_obj) },
+    { MP_ROM_QSTR(MP_QSTR_hx_start),       MP_ROM_PTR(&mod_sentai_geom_hx_start_obj) },
+    { MP_ROM_QSTR(MP_QSTR_hx_solve_bg),    MP_ROM_PTR(&mod_sentai_geom_hx_solve_bg_obj) },
+    { MP_ROM_QSTR(MP_QSTR_hx_cov),         MP_ROM_PTR(&mod_sentai_geom_hx_cov_obj) },
+    { MP_ROM_QSTR(MP_QSTR_land_cov),       MP_ROM_PTR(&mod_sentai_geom_land_cov_obj) },
+    { MP_ROM_QSTR(MP_QSTR_anchor_home),    MP_ROM_PTR(&mod_sentai_geom_anchor_home_obj) },
+    { MP_ROM_QSTR(MP_QSTR_status),         MP_ROM_PTR(&mod_sentai_geom_status_obj) },
+    { MP_ROM_QSTR(MP_QSTR_clear),          MP_ROM_PTR(&mod_sentai_geom_clear_obj) },
+    { MP_ROM_QSTR(MP_QSTR_clear_land),     MP_ROM_PTR(&mod_sentai_geom_clear_land_obj) },
+    { MP_ROM_QSTR(MP_QSTR_reset_kf),       MP_ROM_PTR(&mod_sentai_geom_reset_kf_obj) },
+    { MP_ROM_QSTR(MP_QSTR_hx_clear),       MP_ROM_PTR(&mod_sentai_geom_hx_clear_obj) },
+    { MP_ROM_QSTR(MP_QSTR_hx_push),        MP_ROM_PTR(&mod_sentai_geom_hx_push_obj) },
+    { MP_ROM_QSTR(MP_QSTR_hx_solve),       MP_ROM_PTR(&mod_sentai_geom_hx_solve_obj) },
+    { MP_ROM_QSTR(MP_QSTR_hx_counts),      MP_ROM_PTR(&mod_sentai_geom_hx_counts_obj) },
+    { MP_ROM_QSTR(MP_QSTR_step),           MP_ROM_PTR(&mod_sentai_geom_step_obj) },
+    { MP_ROM_QSTR(MP_QSTR_pop_nav),        MP_ROM_PTR(&mod_sentai_geom_pop_nav_obj) },
+    { MP_ROM_QSTR(MP_QSTR_all_nav),        MP_ROM_PTR(&mod_sentai_geom_all_nav_obj) },
+    { MP_ROM_QSTR(MP_QSTR_pop_land),       MP_ROM_PTR(&mod_sentai_geom_pop_land_obj) },
+    { MP_ROM_QSTR(MP_QSTR_stats),          MP_ROM_PTR(&mod_sentai_geom_stats_obj) },
+    { MP_ROM_QSTR(MP_QSTR_fwd_hazard),     MP_ROM_PTR(&mod_sentai_geom_fwd_hazard_obj) },
+    { MP_ROM_QSTR(MP_QSTR_pick_pad),       MP_ROM_PTR(&mod_sentai_geom_pick_pad_obj) },
+    // Unified Plane+Parallax Ground Relief (EXP-s289)
+    { MP_ROM_QSTR(MP_QSTR_relief_start),    MP_ROM_PTR(&mod_sentai_geom_relief_start_obj) },
+    { MP_ROM_QSTR(MP_QSTR_relief_stop),     MP_ROM_PTR(&mod_sentai_geom_relief_stop_obj) },
+    { MP_ROM_QSTR(MP_QSTR_relief_running),  MP_ROM_PTR(&mod_sentai_geom_relief_running_obj) },
+    { MP_ROM_QSTR(MP_QSTR_relief_stats),    MP_ROM_PTR(&mod_sentai_geom_relief_stats_obj) },
+    { MP_ROM_QSTR(MP_QSTR_relief_origin),   MP_ROM_PTR(&mod_sentai_geom_relief_origin_obj) },
+    { MP_ROM_QSTR(MP_QSTR_relief_cell),     MP_ROM_PTR(&mod_sentai_geom_relief_cell_obj) },
+    { MP_ROM_QSTR(MP_QSTR_relief_pick_pad), MP_ROM_PTR(&mod_sentai_geom_relief_pick_pad_obj) },
+    { MP_ROM_QSTR(MP_QSTR_relief_dense),    MP_ROM_PTR(&mod_sentai_geom_relief_dense_obj) },
+    { MP_ROM_QSTR(MP_QSTR_relief_info),     MP_ROM_PTR(&mod_sentai_geom_relief_info_obj) },
 };
 static MP_DEFINE_CONST_DICT(sentai_geom_globals, sentai_geom_globals_table);
 

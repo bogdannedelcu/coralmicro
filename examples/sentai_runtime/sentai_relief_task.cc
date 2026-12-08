@@ -491,6 +491,44 @@ __attribute__((section(".sdram_text"), noinline)) int sentai_relief_task_info(in
     return 0;
 }
 
+int sentai_relief_task_running(void) {
+    return __atomic_load_n(&s_active, __ATOMIC_ACQUIRE) != 0u ? 1 : 0;
+}
+
+__attribute__((section(".sdram_text"), noinline)) int sentai_relief_task_pick_pad(
+    float ref_n, float ref_e, float max_r,
+    const float* extra_xy, int n_extra, float excl_r,
+    float* pad_n, float* pad_e, float* side_m) {
+    if (!pad_n || !pad_e || !side_m) return SENTAI_RELIEF_E_ARG;
+    *pad_n = ref_n;
+    *pad_e = ref_e;
+    *side_m = 0.0f;
+    SemaphoreHandle_t mu = ensure_solver_mu();
+    if (!mu || xSemaphoreTake(mu, pdMS_TO_TICKS(200)) != pdTRUE) return -3;
+    SolverLockGuard lock(mu);
+    const int side = sentai_relief_pick_pad_ex(ref_n, ref_e, max_r, extra_xy, n_extra, excl_r, pad_n, pad_e);
+    if (side > 0) {
+        *side_m = static_cast<float>(side) * SENTAI_RELIEF_CELL_M;
+    }
+    return side;
+}
+
+__attribute__((section(".sdram_text"), noinline)) int sentai_relief_task_cell(
+    int gi, int gj, int pct, int min_count, float* h_m, int* safe_out) {
+    if (safe_out) *safe_out = 0;
+    if (gi < 0 || gi >= SENTAI_RELIEF_GRID || gj < 0 || gj >= SENTAI_RELIEF_GRID) return SENTAI_RELIEF_E_ARG;
+    SemaphoreHandle_t mu = ensure_solver_mu();
+    if (!mu || xSemaphoreTake(mu, pdMS_TO_TICKS(50)) != pdTRUE) return -3;
+    SolverLockGuard lock(mu);
+    if (safe_out) *safe_out = sentai_relief_cell_safe(gi, gj);
+    return sentai_relief_cell(gi, gj, pct, min_count, h_m);
+}
+
+int sentai_relief_task_dense(int enable) {
+    if (enable >= 0) s_dense_on = (enable != 0);
+    return s_dense_on ? 1 : 0;
+}
+
 int sentai_relief_task_stop(void) {
     __atomic_store_n(&s_active, 0u, __ATOMIC_RELEASE);
     if (!s_solver_mu) return 0;

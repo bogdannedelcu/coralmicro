@@ -93,6 +93,11 @@ int sentai_relief_cell_safe(int gi, int gj);
 // Centre (world north / east, m) of the largest square of safe cells, the nearest to (ref_n, ref_e) among
 // equals.  Returns the side of the square in cells (0 = none), negative on a bad argument.  One caller at a time.
 int sentai_relief_pick_pad(float ref_n, float ref_e, float* pad_n, float* pad_e);
+// Extended landing pad query: optional search radius max_r (>0 m) around (ref_n, ref_e) and optional dynamic
+// obstacle exclusion points extra_xy[2*n_extra] (e.g. live TPU pedestrians) kept clear by excl_r (>0 m).
+int sentai_relief_pick_pad_ex(float ref_n, float ref_e, float max_r,
+                              const float* extra_xy, int n_extra, float excl_r,
+                              float* pad_n, float* pad_e);
 
 // Raw histogram, SENTAI_RELIEF_GRID * SENTAI_RELIEF_GRID * SENTAI_RELIEF_BINS bytes (north, east, bin).
 const uint8_t* sentai_relief_hist(void);
@@ -159,6 +164,29 @@ void sentai_relief_rectify_fwd(const uint8_t* src320, float roll, float pitch, c
 
 // 2x2 box average, 320x240 -> 160x120.
 void sentai_relief_downsample2(const uint8_t* src320, uint8_t* dst160);
+
+// --- Relief background task API (sentai_relief_task.cc, unified under sentai.geom) -------------------
+// Producer hook called from PrepTask (non-blocking).
+void sentai_relief_offer(int cam, uint32_t seq, const uint8_t* luma);
+// Start/stop the background relief solver task (div_arg = d0 + 16*d1).
+int  sentai_relief_task_start(int div_arg);
+int  sentai_relief_task_stop(void);
+int  sentai_relief_task_running(void);
+// Counters: out20 (cam 0 nadir) and out10 (cam 1 forward).
+void sentai_relief_task_stats(uint32_t* out20);
+void sentai_relief_task_stats_fwd(uint32_t* out10);
+// Grid corner world north (axis=0) or east (axis=1) in cm.
+int  sentai_relief_task_origin_cm(int axis);
+// Diagnostic read-outs (0..27 and dense cell residuals 1000..17383).
+int  sentai_relief_task_info(int what);
+// Mutex-safe landing pad search (returns side in cells >= 0, or <0 on error/lock timeout).
+int  sentai_relief_task_pick_pad(float ref_n, float ref_e, float max_r,
+                                 const float* extra_xy, int n_extra, float excl_r,
+                                 float* pad_n, float* pad_e, float* side_m);
+// Mutex-safe single-cell height + landing-safety query (returns 1 if height valid, 0 if unseen, <0 on bad arg).
+int  sentai_relief_task_cell(int gi, int gj, int pct, int min_count, float* h_m, int* safe_out);
+// Query or set whether dense obstacle evidence is enabled on next start (enable < 0 = query only).
+int  sentai_relief_task_dense(int enable);
 
 #ifdef __cplusplus
 }

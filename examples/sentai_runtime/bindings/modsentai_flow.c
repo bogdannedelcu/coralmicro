@@ -251,14 +251,9 @@ extern void sentai_prep_gray_hi_enable(int on);
 extern int sentai_hirec_start(const char* dir, int div) __attribute__((weak));
 extern int sentai_hirec_stop(void) __attribute__((weak));
 extern void sentai_hirec_stats(uint32_t* out7) __attribute__((weak));
-extern int sentai_relief_task_start(int div) __attribute__((weak));
-extern int sentai_relief_task_stop(void) __attribute__((weak));
-extern void sentai_relief_task_stats(uint32_t* out20) __attribute__((weak));
-extern int sentai_relief_task_origin_cm(int axis) __attribute__((weak));
-extern void sentai_relief_task_stats_fwd(uint32_t* out10) __attribute__((weak));
-extern int sentai_relief_task_info(int what) __attribute__((weak));
-extern int sentai_relief_cell_safe(int gi, int gj) __attribute__((weak));
-extern int sentai_relief_cell(int gi, int gj, int pct, int min_count, float* h_m) __attribute__((weak));
+#ifndef SENTAI_PLATFORM_SIM
+#include "sentai_relief.h"
+#endif
 static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
     // EXP-s287 debug capture: gray_snap(cam, 1, 2) prints the 320x240 snapshot as "H|cam|seq|320|240" plus
     // 240 lines of 640 hex characters and returns seq (None until a frame exists); gray_snap(cam, 1, 3)
@@ -291,22 +286,25 @@ static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
             for (int i = 0; i < 7; ++i) tup[i] = mp_obj_new_int_from_uint(st[i]);
             return mp_obj_new_tuple(7, tup);
         }
-        // EXP-s289 height map (sentai_relief_task.cc), same debug entry: (d0 + 16 * d1, 1, 7) start with every
-        // d0-th frame of camera 0 and every d1-th of the forward camera (d1 = 0: off), (1, 1, 9) -> 10 forward-camera counters, (0, 1, 8) stop, (0, 1, 9) -> 20 counters (see sentai_relief_task_stats),
-        // (cell, 1, 10) with cell = north_index * 128 + east_index -> height in cm at the 90th percentile,
-        // or None when the cell has fewer than 2 points.
+        // Legacy EXP-s289 height-map debug shim (canonical API is now sentai.geom.relief_*).
+        // Kept backwards-compatible for existing s289 host scripts (fly_relief.py, cam_health.py, etc.).
         if (mode >= 7 && mode <= 10) {
-            if (!sentai_relief_task_start || !sentai_relief_task_stop || !sentai_relief_task_stats || !sentai_relief_cell) return mp_const_none;
+#ifdef SENTAI_PLATFORM_SIM
+            (void)cam_id;
+            return mp_const_none;
+#else
             if (mode == 7) {
                 sentai_prep_gray_hi_enable(1);
-                return mp_obj_new_int(sentai_relief_task_start(cam_id));
+                int rc = sentai_relief_task_start(cam_id);
+                if (rc < 0) sentai_prep_gray_hi_enable(0);
+                return mp_obj_new_int(rc);
             }
             if (mode == 8) {
                 const int rc = sentai_relief_task_stop();
                 sentai_prep_gray_hi_enable(0);
                 return mp_obj_new_int(rc);
             }
-            if (mode == 9 && cam_id == 1 && sentai_relief_task_stats_fwd) {   // forward camera: 10 counters
+            if (mode == 9 && cam_id == 1) {   // forward camera: 10 counters
                 uint32_t sf[10];
                 memset(sf, 0, sizeof(sf));
                 sentai_relief_task_stats_fwd(sf);
@@ -323,16 +321,13 @@ static mp_obj_t mod_sentai_flow_gray_snap(size_t n_args, const mp_obj_t* args) {
                 return mp_obj_new_tuple(20, tup);
             }
             float h_m = 0.0f;
-            // cell 16384 / 16385: world north / east of the grid corner, in cm (the task snaps it to the cell size)
-            if ((cam_id == 16384 || cam_id == 16385) && sentai_relief_task_origin_cm) return mp_obj_new_int(sentai_relief_task_origin_cm(cam_id - 16384));
-            // cell 16390 + k: read-out k of sentai_relief_task_info (0 heading correction, 1 heading error left,
-            // both in 0.01 deg; 2 / 3 / 4 landing pad north cm / east cm / side cm, computed at 2)
-            if (cam_id >= 16390 && cam_id < 16390 + 1000 + 16384 && sentai_relief_task_info) return mp_obj_new_int(sentai_relief_task_info(cam_id - 16390));
-            // cell + 65536 * pct: another percentile (pct 1..100); pct 101: 1 when the cell is safe for landing
+            if (cam_id == 16384 || cam_id == 16385) return mp_obj_new_int(sentai_relief_task_origin_cm(cam_id - 16384));
+            if (cam_id >= 16390 && cam_id < 16390 + 1000 + 16384) return mp_obj_new_int(sentai_relief_task_info(cam_id - 16390));
             const int pct = (cam_id >> 16) & 0xFF, cell = cam_id & 0xFFFF;
-            if (pct == 101 && sentai_relief_cell_safe) return mp_obj_new_int(cell < 16384 ? sentai_relief_cell_safe(cell / 128, cell % 128) : 0);
+            if (pct == 101) return mp_obj_new_int(cell < 16384 ? sentai_relief_cell_safe(cell / 128, cell % 128) : 0);
             if (cam_id < 0 || cell >= 16384 || sentai_relief_cell(cell / 128, cell % 128, (pct >= 1 && pct <= 100) ? pct : 90, 2, &h_m) != 1) return mp_const_none;
             return mp_obj_new_int((int)(h_m * 100.0f + (h_m >= 0.0f ? 0.5f : -0.5f)));
+#endif
         }
         sentai_prep_gray_hi_enable(1);
         if (sentai_prep_copy_cam_gray_hi(cam_id, s_tmp_hi, &seq) != 0) return mp_const_none;
