@@ -233,6 +233,7 @@ def main():
         show("  [58eb pose stream] " + str(rates))
         if not rates or not rates[0].startswith("RATES (1,"):    # same rule as the board's own arming gate (EXP-s288)
             raise RuntimeError("pose stream too slow or stale: not arming")
+        HR.snapshot_cfg(r, HERE, TAG, show)
         show("  [58eb pose] " + r.run("print(sentai.link.pose()[:13])", wait=2.0).strip().splitlines()[-2][:150])
 
         def flight():

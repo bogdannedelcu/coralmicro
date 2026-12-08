@@ -261,6 +261,7 @@ add_executable_sim(sentai_sim
                                   # YUV dual invoke, PXP, pin probe, exec guard,
                                   # run-time counter) so the SIM links again
     sentai_mavlink_udp_bridge.cc
+    ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_cfg.cc
     # Phase 5b — SentAI-SORT tracker, shared with ARM (BoT-SORT adapted).
     ${CMAKE_SOURCE_DIR}/examples/sentai_runtime/sentai_tracker.cc
     # ObjectsPlan L2 — persistent world-frame object map (pure data + math,

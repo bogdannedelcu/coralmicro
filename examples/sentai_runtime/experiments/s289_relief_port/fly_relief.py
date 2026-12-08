@@ -248,6 +248,8 @@ def main():
         HR.board_prep(r, show)
         rates = q("sentai.link.pose(1)"); show("  [58eb pose stream] " + str(rates))
         if not rates or not rates[0].startswith("RLF (1,"): raise RuntimeError("pose stream too slow or stale: not arming")
+        with repl_lock:
+            HR.snapshot_cfg(r, HERE, TAG, show)
         st = CD.RS.get_state()["telem"]; x0, y0, yaw0 = st["x"], st["y"], math.radians(st["yaw_deg"])
         ZG = st["z"] + st["alt_rel"]                       # ground level in PX4's local frame, read at rest (see capture_hi.fly_path)
         show("  [ground] local z of the ground %.2f m (z %.2f, alt_rel %.2f, yaw %.1f deg)" % (ZG, st["z"], st["alt_rel"], st["yaw_deg"]))

@@ -26,12 +26,12 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "libs/base/fx_user_fs.h"
 #include "libs/base/timer.h"
 #include "third_party/freertos_kernel/include/FreeRTOS.h"
 #include "third_party/freertos_kernel/include/semphr.h"
 #include "third_party/freertos_kernel/include/task.h"
 
+#include "sentai_cfg.h"
 #include "sentai_link.h"
 #include "sentai_relief.h"
 
@@ -41,10 +41,10 @@ constexpr uint32_t kStackWords = 8192;             // 32 kB: the solver keeps ab
 constexpr int kPoseHist = 24;                      // poses kept (~0.5 s at 50 Hz PX4 stream)
 constexpr uint32_t kPoseGapMs = 120;               // history entries further than this from the wanted time are not used
 constexpr uint32_t kPoseMaxAgeMs = 300;            // a PX4 pose older than this is not used
-constexpr char kReliefIniPath[] = "/sys/relief.ini";
+constexpr float kDeg2Rad = 0.0174532925f;
 
-// Runtime profile & adaptive cadence configuration (auto-selected from PX4 HEARTBEAT HIL bit,
-// optionally overridden by /sys/relief.ini and/or sentai.geom.relief_cfg()).
+// Runtime profile & adaptive cadence configuration (auto-selected from PX4 HEARTBEAT HIL bit
+// via sentai_cfg_load(), optionally overridden by /sys/sentai.ini and/or sentai.geom.relief_cfg()).
 struct ReliefRuntimeCfg {
     int      mode;             // 0=auto, 1=hil, 2=real
     int      active_profile;   // 1=hil, 0=real
@@ -58,9 +58,10 @@ struct ReliefRuntimeCfg {
     float    yaw_off_deg;
     float    cam0_u_off;
     float    cam0_v_off;
+    sentai_cam_extr_t cam[2];  // 6-DOF extrinsics relative to drone Body FRD
 };
 
-// User runtime overrides (applied on top of defaults + /sys/relief.ini).
+// User runtime overrides (applied on top of sentai_cfg_load()).
 struct ReliefOverrides {
     int   mode;           // -1 = unset (use auto / ini)
     int   adaptive;       // -1 = unset
@@ -71,7 +72,8 @@ struct ReliefOverrides {
 };
 
 ReliefRuntimeCfg s_cfg = {
-    0, 0, 0, 1, 25u, 120u, 0.005f, 25.0f, 25.0f * 0.0174532925f, 0.0f, 0.0f, 0.0f
+    0, 0, 0, 1, 25u, 120u, 0.005f, 25.0f, 25.0f * kDeg2Rad, 0.0f, 0.0f, 0.0f,
+    {{0.0f, 0.0f, 0.0f, 0.0f, -90.0f, 0.0f}, {0.06f, 0.0f, 0.0f, 0.0f, -45.0f, 0.0f}}
 };
 ReliefOverrides s_ovr = {-1, -1, -1, -1, -1.0f, -1.0f};
 bool s_yaw_learned = false;
@@ -131,9 +133,9 @@ constexpr uint32_t kQueue1 = 4;                    // frames (4 x 76.8 kB)
 constexpr size_t kFrame1 = 320u * 240u;
 constexpr float kFwdNear = 0.36f, kFwdFar = 1.30f; // ground covered by the forward view, in heights ahead
 constexpr float kFwdMaxYaw = 0.21f;                // frame pairs that differ more in yaw are not used (rad)
-// Forward-camera model: AgentNeon's self-calibration on flight s4 (cam1_fullmodel_s4.json) without the
-// radial term: sx, sy, cx, cy, tilt, roll about the axis, mount yaw (rad), attitude gain.
-const float kFwdModel[8] = {0.458758f, 0.598717f, 0.111081f, 0.013381f, 0.701651f, 0.050899f, -0.125029f, 1.048496f};
+// Forward-camera model: intrinsics (sx, sy, cx, cy) + extrinsics [4..6] (tilt down from horizon,
+// roll about optical axis, mount yaw) populated dynamically from active HIL/REAL sentai_cfg_t.
+float s_fwd_model[8] = {0.458758f, 0.598717f, 0.111081f, 0.013381f, 0.701651f, 0.050899f, -0.125029f, 1.048496f};
 void* s_arena1 = nullptr;
 void* s_dense = nullptr;                            // work area of the dense obstacle evidence
 bool s_dense_on = true;                            // sentai_relief_task_info(7) / (8): off / on from the next start
@@ -248,7 +250,7 @@ void process_fwd(uint32_t slot) {
     const uint32_t c0 = own_cpu_us();
     const uint64_t t0 = coralmicro::TimerMicros();
     sentai_relief_pose_t pose = s_in1_pose[slot];
-    sentai_relief_rectify_fwd(s_in1 + slot * kFrame1, pose.roll, pose.pitch, kFwdModel, kFwdNear, kFwdFar, s_rect);
+    sentai_relief_rectify_fwd(s_in1 + slot * kFrame1, pose.roll, pose.pitch, s_fwd_model, kFwdNear, kFwdFar, s_rect);
     s_rect_us_sum = s_rect_us_sum + static_cast<uint32_t>(coralmicro::TimerMicros() - t0);
     pose.roll = 0.0f; pose.pitch = 0.0f;             // taken out by the resampling
     const int rc = sentai_relief_push(s_rect, &pose);
@@ -411,146 +413,39 @@ bool pose_at_lag(uint32_t now_ms, sentai_relief_pose_t* out, float* omega_out) {
     return true;
 }
 
-__attribute__((section(".sdram_text"), noinline)) void apply_profile_defaults(int is_hil, ReliefRuntimeCfg* c) {
-    c->active_profile = is_hil ? 1 : 0;
-    c->adaptive       = 1;
-    c->min_gap_ms     = 120u;
-    c->step_min       = 0.005f;
-    c->max_omega_dps  = 25.0f;
-    if (is_hil) {
-        // Optical HIL rig: Unreal display + HDMI + OV5640 adds ~250 ms lag; rig-calibrated offsets.
-        c->pose_lag_ms = 250u;
-        c->yaw_off_deg = -7.2f;
-        c->cam0_u_off  = 8.37f;
-        c->cam0_v_off  = -1.54f;
-    } else {
-        // Real drone flight: ~1 camera frame exposure/CSI lag (~25 ms); aligned airframe defaults.
-        c->pose_lag_ms = 25u;
-        c->yaw_off_deg = 0.0f;
-        c->cam0_u_off  = 0.0f;
-        c->cam0_v_off  = 0.0f;
-    }
-}
-
-__attribute__((section(".sdram_text"), noinline)) char* trim_ws(char* s) {
-    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') ++s;
-    size_t len = strlen(s);
-    while (len > 0u && (s[len - 1u] == ' ' || s[len - 1u] == '\t' || s[len - 1u] == '\r' || s[len - 1u] == '\n')) {
-        s[--len] = '\0';
-    }
-    return s;
-}
-
-__attribute__((section(".sdram_text"), noinline)) void apply_ini_kv(const char* key, const char* val,
-                                                                    int pass, ReliefRuntimeCfg* c) {
-    if (pass == 0) {
-        if (strcmp(key, "mode") == 0) {
-            if (strcmp(val, "hil") == 0 || strcmp(val, "1") == 0) c->mode = 1;
-            else if (strcmp(val, "real") == 0 || strcmp(val, "2") == 0) c->mode = 2;
-            else c->mode = 0;
-        }
-        return;
-    }
-    if (strcmp(key, "adaptive") == 0) {
-        c->adaptive = (atoi(val) != 0) ? 1 : 0;
-    } else if (strcmp(key, "pose_lag_ms") == 0) {
-        long v = strtol(val, nullptr, 10);
-        if (v >= 0 && v <= 1000) c->pose_lag_ms = static_cast<uint32_t>(v);
-    } else if (strcmp(key, "min_gap_ms") == 0) {
-        long v = strtol(val, nullptr, 10);
-        if (v >= 0 && v <= 2000) c->min_gap_ms = static_cast<uint32_t>(v);
-    } else if (strcmp(key, "step_min") == 0) {
-        float v = strtof(val, nullptr);
-        if (isfinite(v) && v >= 0.0f && v <= 0.10f) c->step_min = v;
-    } else if (strcmp(key, "max_omega_dps") == 0) {
-        float v = strtof(val, nullptr);
-        if (isfinite(v) && v >= 0.0f && v <= 360.0f) c->max_omega_dps = v;
-    } else if (strcmp(key, "yaw_off_deg") == 0) {
-        float v = strtof(val, nullptr);
-        if (isfinite(v) && v >= -45.0f && v <= 45.0f) c->yaw_off_deg = v;
-    } else if (strcmp(key, "u_off") == 0) {
-        float v = strtof(val, nullptr);
-        if (isfinite(v) && v >= -80.0f && v <= 80.0f) c->cam0_u_off = v;
-    } else if (strcmp(key, "v_off") == 0) {
-        float v = strtof(val, nullptr);
-        if (isfinite(v) && v >= -80.0f && v <= 80.0f) c->cam0_v_off = v;
-    }
-}
-
-__attribute__((section(".sdram_text"), noinline)) void parse_ini_pass(const char* buf, size_t len,
-                                                                      int pass, int want_hil, ReliefRuntimeCfg* c) {
-    // section: 0 = top/[common], 1 = [hil], 2 = [real], 3 = other (ignored)
-    int sec = 0;
-    char line[128];
-    size_t pos = 0;
-    while (pos < len) {
-        size_t n = 0;
-        while (pos < len && buf[pos] != '\n') {
-            if (n + 1u < sizeof(line)) line[n++] = buf[pos];
-            ++pos;
-        }
-        if (pos < len && buf[pos] == '\n') ++pos;
-        line[n] = '\0';
-        // Strip comments (# or ;)
-        for (size_t i = 0; i < n; ++i) {
-            if (line[i] == '#' || line[i] == ';') { line[i] = '\0'; break; }
-        }
-        char* s = trim_ws(line);
-        if (s[0] == '\0') continue;
-        if (s[0] == '[') {
-            char* rb = strchr(s, ']');
-            if (rb) *rb = '\0';
-            char* sn = trim_ws(s + 1);
-            if (strcmp(sn, "common") == 0) sec = 0;
-            else if (strcmp(sn, "hil") == 0) sec = 1;
-            else if (strcmp(sn, "real") == 0) sec = 2;
-            else sec = 3;
-            continue;
-        }
-        if (pass == 0 && sec != 0) continue;
-        if (pass == 1 && !(sec == 0 || (want_hil && sec == 1) || (!want_hil && sec == 2))) continue;
-        char* eq = strchr(s, '=');
-        if (!eq) continue;
-        *eq = '\0';
-        char* k = trim_ws(s);
-        char* v = trim_ws(eq + 1);
-        if (k[0] != '\0' && v[0] != '\0') apply_ini_kv(k, v, pass, c);
-    }
-}
-
 __attribute__((section(".sdram_text"), noinline)) void resolve_relief_config(void) {
-    static char s_ini_buf[2048] __attribute__((section(".sdram_bss")));
+    sentai_cfg_t gc;
+    sentai_cfg_load(&gc, s_ovr.mode);
     ReliefRuntimeCfg c;
     memset(&c, 0, sizeof(c));
-    c.mode = (s_ovr.mode >= 0) ? s_ovr.mode : 0;
-
-    size_t ini_len = 0;
-    if (FxUserIsMounted() && FxUserFileExists(kReliefIniPath)) {
-        ini_len = FxUserReadFile(kReliefIniPath, reinterpret_cast<uint8_t*>(s_ini_buf), sizeof(s_ini_buf) - 1u);
-        s_ini_buf[ini_len] = '\0';
-    }
-    if (ini_len > 0u) {
-        c.ini_loaded = 1;
-        if (s_ovr.mode < 0) parse_ini_pass(s_ini_buf, ini_len, 0, 0, &c);
-    }
-
-    int is_hil = 0;
-    if (c.mode == 1) is_hil = 1;
-    else if (c.mode == 2) is_hil = 0;
-    else is_hil = (sentai_link_is_hil() == 1) ? 1 : 0;
-
-    apply_profile_defaults(is_hil, &c);
-    if (ini_len > 0u) {
-        parse_ini_pass(s_ini_buf, ini_len, 1, is_hil, &c);
-    }
+    c.mode           = gc.mode;
+    c.active_profile = gc.active_profile;
+    c.ini_loaded     = gc.ini_loaded;
+    c.adaptive       = gc.relief_adaptive;
+    c.pose_lag_ms    = gc.pose_lag_ms;
+    c.min_gap_ms     = gc.relief_min_gap_ms;
+    c.step_min       = gc.relief_step_min;
+    c.max_omega_dps  = gc.relief_max_omega_dps;
+    c.yaw_off_deg    = gc.cam[0].yaw_deg;
+    c.cam0_u_off     = gc.cam0_u_off;
+    c.cam0_v_off     = gc.cam0_v_off;
+    c.cam[0]         = gc.cam[0];
+    c.cam[1]         = gc.cam[1];
 
     // Apply explicit runtime overrides from Python (sentai.geom.relief_cfg).
-    if (s_ovr.adaptive >= 0)      c.adaptive = s_ovr.adaptive ? 1 : 0;
-    if (s_ovr.pose_lag_ms >= 0)   c.pose_lag_ms = static_cast<uint32_t>(s_ovr.pose_lag_ms);
-    if (s_ovr.min_gap_ms >= 0)    c.min_gap_ms = static_cast<uint32_t>(s_ovr.min_gap_ms);
-    if (s_ovr.step_min >= 0.0f)   c.step_min = s_ovr.step_min;
+    if (s_ovr.adaptive >= 0)         c.adaptive = s_ovr.adaptive ? 1 : 0;
+    if (s_ovr.pose_lag_ms >= 0)      c.pose_lag_ms = static_cast<uint32_t>(s_ovr.pose_lag_ms);
+    if (s_ovr.min_gap_ms >= 0)       c.min_gap_ms = static_cast<uint32_t>(s_ovr.min_gap_ms);
+    if (s_ovr.step_min >= 0.0f)      c.step_min = s_ovr.step_min;
     if (s_ovr.max_omega_dps >= 0.0f) c.max_omega_dps = s_ovr.max_omega_dps;
-    c.max_omega_rad = c.max_omega_dps * 0.0174532925f;
+    c.max_omega_rad = c.max_omega_dps * kDeg2Rad;
+
+    // Sync forward-camera rectification extrinsics from cam[1] 6-DOF orientation
+    // (tilt is positive downward from horizon = -pitch_deg).
+    s_fwd_model[4] = (-c.cam[1].pitch_deg) * kDeg2Rad;
+    s_fwd_model[5] = c.cam[1].roll_deg * kDeg2Rad;
+    s_fwd_model[6] = c.cam[1].yaw_deg * kDeg2Rad;
+    s_fwd_model[7] = c.active_profile ? 1.048496f : 1.0f;
 
     s_cfg = c;
 }
@@ -872,6 +767,9 @@ void sentai_relief_offer(int cam, uint32_t seq, const uint8_t* luma) {
             s_last_acc_e[1] = pose1.e;
             s_have_last_acc[1] = true;
         }
+        sentai_cfg_cam_world_pos(&s_cfg.cam[1], pose1.n, pose1.e, pose1.alt,
+                                 pose1.roll, pose1.pitch, pose1.yaw,
+                                 &pose1.n, &pose1.e, &pose1.alt);
         memcpy(s_in1 + (put1 % kQueue1) * kFrame1, luma, kFrame1);
         s_in1_pose[put1 % kQueue1] = pose1;
         __atomic_store_n(&s_put1, put1 + 1u, __ATOMIC_RELEASE);
@@ -924,6 +822,12 @@ void sentai_relief_offer(int cam, uint32_t seq, const uint8_t* luma) {
         s_last_acc_e[0] = pose.e;
         s_have_last_acc[0] = true;
     }
+    sentai_cfg_cam_world_pos(&s_cfg.cam[0], pose.n, pose.e, pose.alt,
+                             pose.roll, pose.pitch, pose.yaw,
+                             &pose.n, &pose.e, &pose.alt);
+    // Apply cam0 nadir mount roll/pitch offset relative to pure -90 deg nadir (0 when nominal).
+    pose.roll  += s_cfg.cam[0].roll_deg * kDeg2Rad;
+    pose.pitch += (s_cfg.cam[0].pitch_deg + 90.0f) * kDeg2Rad;
     sentai_relief_downsample2(luma, s_in + (put % kQueue) * kFrame);
     s_in_pose[put % kQueue] = pose;
     taskENTER_CRITICAL();

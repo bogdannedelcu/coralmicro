@@ -366,6 +366,63 @@ static mp_obj_t mod_sentai_sys_fs_wait(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_sys_fs_wait_obj, 0, 1, mod_sentai_sys_fs_wait);
 
+// sentai.sys.cfg([mode]) -> dict
+// Reads unified HIL/REAL configuration + 6-DOF camera extrinsics from /sys/sentai.ini
+// (optional, auto-selects [hil] vs [real] from PX4 HEARTBEAT.base_mode).
+// Optional arg mode: 'auto' (0), 'hil' (1), 'real' (2).
+#include "sentai_cfg.h"
+static mp_obj_t mod_sentai_sys_cfg(size_t n_args, const mp_obj_t *args) {
+    int mode_ovr = -1;
+    if (n_args >= 1 && args[0] != mp_const_none) {
+        if (mp_obj_is_str(args[0])) {
+            const char *ms = mp_obj_str_get_str(args[0]);
+            if (strcmp(ms, "hil") == 0) mode_ovr = 1;
+            else if (strcmp(ms, "real") == 0) mode_ovr = 2;
+            else if (strcmp(ms, "auto") == 0) mode_ovr = 0;
+            else mp_raise_ValueError(MP_ERROR_TEXT("mode must be 'auto', 'hil', or 'real'"));
+        } else {
+            mode_ovr = mp_obj_get_int(args[0]);
+        }
+    }
+    sentai_cfg_t c;
+    sentai_cfg_load(&c, mode_ovr);
+    mp_obj_t d = mp_obj_new_dict(24);
+    const char *prof = c.active_profile ? "hil" : "real";
+    const char *mstr = (c.mode == 1) ? "hil" : ((c.mode == 2) ? "real" : "auto");
+    sys_dict_set(d, "profile", mp_obj_new_str(prof, strlen(prof)));
+    sys_dict_set(d, "mode", mp_obj_new_str(mstr, strlen(mstr)));
+    sys_dict_set(d, "ini", mp_obj_new_int(c.ini_loaded));
+    sys_dict_set(d, "cam_fps", mp_obj_new_int(c.cam_fps));
+    sys_dict_set(d, "cam_vts", mp_obj_new_int(c.cam_vts));
+    sys_dict_set(d, "cam_yuv", mp_obj_new_int(c.cam_yuv));
+    sys_dict_set(d, "cam_ratio", mp_obj_new_tuple(2, (mp_obj_t[]){
+        mp_obj_new_int(c.cam_ratio_a), mp_obj_new_int(c.cam_ratio_b) }));
+    sys_dict_set(d, "cam_flip", mp_obj_new_tuple(2, (mp_obj_t[]){
+        mp_obj_new_int(c.cam_hflip), mp_obj_new_int(c.cam_vflip) }));
+    sys_dict_set(d, "tpu_model", mp_obj_new_str(c.tpu_model, strlen(c.tpu_model)));
+    for (int i = 0; i < 2; ++i) {
+        mp_obj_t p[6] = {
+            mp_obj_new_float(c.cam[i].x),         mp_obj_new_float(c.cam[i].y),
+            mp_obj_new_float(c.cam[i].z),         mp_obj_new_float(c.cam[i].roll_deg),
+            mp_obj_new_float(c.cam[i].pitch_deg), mp_obj_new_float(c.cam[i].yaw_deg),
+        };
+        sys_dict_set(d, i == 0 ? "cam0_pose" : "cam1_pose", mp_obj_new_tuple(6, p));
+    }
+    sys_dict_set(d, "pose_lag_ms", mp_obj_new_int_from_uint(c.pose_lag_ms));
+    sys_dict_set(d, "cam0_uv_off", mp_obj_new_tuple(2, (mp_obj_t[]){
+        mp_obj_new_float(c.cam0_u_off), mp_obj_new_float(c.cam0_v_off) }));
+    sys_dict_set(d, "relief_adaptive", mp_obj_new_bool(c.relief_adaptive != 0));
+    sys_dict_set(d, "relief_step_min", mp_obj_new_float(c.relief_step_min));
+    sys_dict_set(d, "relief_max_omega_dps", mp_obj_new_float(c.relief_max_omega_dps));
+    sys_dict_set(d, "relief_min_gap_ms", mp_obj_new_int_from_uint(c.relief_min_gap_ms));
+    sys_dict_set(d, "relief_dense", mp_obj_new_bool(c.relief_dense != 0));
+    sys_dict_set(d, "takeoff_alt_m", mp_obj_new_float(c.takeoff_alt_m));
+    sys_dict_set(d, "cruise_speed_mps", mp_obj_new_float(c.cruise_speed_mps));
+    sys_dict_set(d, "ped_excl_m", mp_obj_new_float(c.ped_excl_m));
+    return d;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_sys_cfg_obj, 0, 1, mod_sentai_sys_cfg);
+
 // ---- module table ----
 static const mp_rom_map_elem_t sentai_sys_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__),       MP_ROM_QSTR(MP_QSTR_sys) },
@@ -387,6 +444,7 @@ static const mp_rom_map_elem_t sentai_sys_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_sleep_restored),    MP_ROM_PTR(&mod_sentai_sys_sleep_restored_obj) },
     { MP_ROM_QSTR(MP_QSTR_sleep_state),       MP_ROM_PTR(&mod_sentai_sys_sleep_state_obj) },
     { MP_ROM_QSTR(MP_QSTR_sleep_state_clear), MP_ROM_PTR(&mod_sentai_sys_sleep_state_clear_obj) },
+    { MP_ROM_QSTR(MP_QSTR_cfg),               MP_ROM_PTR(&mod_sentai_sys_cfg_obj) },
 };
 static MP_DEFINE_CONST_DICT(sentai_sys_globals, sentai_sys_globals_table);
 static const mp_obj_module_t sentai_sys_module = {

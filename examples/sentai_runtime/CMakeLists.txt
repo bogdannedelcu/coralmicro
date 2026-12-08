@@ -265,6 +265,7 @@ add_executable_m7(sentai_runtime
     # the SIM build).  See the header comment of the file.
     sentai_memfast.c
     sentai_hirec.cc  # EXP-s287 debug recorder (320x240 frames + pose to SD)
+    sentai_cfg.cc    # Unified HIL/REAL runtime config & 6-DOF camera extrinsics (/sys/sentai.ini)
     sentai_relief.cc       # EXP-s289 plane + parallax height map (nadir camera)
     sentai_relief_task.cc  # EXP-s289 its task (debug entry, off by default)
     sentai_explore.cc

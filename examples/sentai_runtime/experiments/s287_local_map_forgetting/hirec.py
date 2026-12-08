@@ -4,7 +4,7 @@ Board side: sentai.flow.gray_snap(div, 1, 4) start into /log/hr, (0, 1, 5) stop,
 Download: HTTP over the USB network (sentai.usb.ip(1), GET http://10.0.0.1/api/raw/log/hr/<file>).
 Record: 96 B header + 320x240 luma (see sentai_hirec_hdr_t).
 Usage: hirec.py test <secs> [div=3]     ground test: record, download, report rates; files removed after."""
-import glob, os, struct, sys, time, urllib.request
+import ast, datetime, glob, json, os, struct, subprocess, sys, time, urllib.request
 import numpy as np
 SCR = "/home/bogdan/.gemini/antigravity-cli/brain/0604e200-2e09-466f-ab1a-3658f4af778c/scratch"
 sys.path.insert(0, SCR)
@@ -23,6 +23,56 @@ def board_prep(r, show=print):
         for x in r.run(l, wait=10.0).splitlines():
             if any(k in x for k in ("INIT45", "PREP_START", "VER ", "Traceback", "Error")) and "print(" not in x: show("  [58eb] " + x.strip()[:120])
     r.run("sentai.fs.mkdir('/log/hr')", wait=3.0); r.run(CLEAN, wait=120.0)
+
+
+def snapshot_cfg(r, out_dir, tag, show=print):
+    """Capture board firmware version, resolved sentai.sys.cfg() dict, and raw /sys/sentai.ini into cfg_<tag>.json."""
+    cmd = (
+        "print('CFG_SNAP', repr({"
+        "'version': sentai.version(),"
+        "'is_hil': sentai.link.is_hil() if hasattr(sentai.link, 'is_hil') else None,"
+        "'cfg': sentai.sys.cfg() if hasattr(sentai.sys, 'cfg') else None,"
+        "'raw_ini': sentai.fs.read_str('/sys/sentai.ini') if sentai.fs.exists('/sys/sentai.ini') else None,"
+        "}))"
+    )
+    snap = None
+    try:
+        out = r.run(cmd, wait=6.0)
+        for line in out.splitlines():
+            if line.startswith("CFG_SNAP "):
+                snap = ast.literal_eval(line[len("CFG_SNAP "):].strip())
+                break
+    except Exception as e:
+        show("  [58eb cfg] snapshot read failed: %r" % (e,))
+        return None
+    if snap is None:
+        show("  [58eb cfg] snapshot missing")
+        return None
+    git_head = None
+    try:
+        git_head = subprocess.check_output(
+            ["git", "-C", os.path.dirname(os.path.abspath(__file__)), "rev-parse", "--short", "HEAD"],
+            text=True, stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        pass
+    rec = {
+        "tag": tag,
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "git_head": git_head,
+        "firmware_version": snap.get("version"),
+        "is_hil": snap.get("is_hil"),
+        "cfg": snap.get("cfg"),
+        "raw_ini": snap.get("raw_ini"),
+    }
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, "cfg_%s.json" % tag)
+    with open(path, "w") as f:
+        json.dump(rec, f, indent=2)
+    c = snap.get("cfg") or {}
+    show("  [58eb cfg] profile=%s ini=%s fps=%s lag=%sms cam0=%s cam1=%s -> %s" % (
+        c.get("profile"), c.get("ini"), c.get("cam_fps"), c.get("pose_lag_ms"),
+        c.get("cam0_pose"), c.get("cam1_pose"), os.path.basename(path)))
+    return rec
 
 
 def rec_start(r, div):
