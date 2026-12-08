@@ -87,9 +87,10 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(mod_sentai_cam_power_rails_obj, 0, 1,
 // repacks the native XYUV frame into Y + UV 4:2:0 planes (no colour math,
 // the RT1176 PXP has no CSC2) and the codec takes them raw.
 extern int sentai_cam_capture_jpeg_yuv(uint8_t* jpeg_buf, int jpeg_buf_size, int quality);
+extern int sentai_camera_get_yuv_mode(void);
 static mp_obj_t mod_sentai_cam_jpeg(size_t n_args, const mp_obj_t *args) {
     int quality = (n_args > 0) ? mp_obj_get_int(args[0]) : 75;
-    int yuv = (n_args > 1) ? mp_obj_get_int(args[1]) : 0;
+    int yuv = (n_args > 1) ? mp_obj_get_int(args[1]) : sentai_camera_get_yuv_mode();
     int w = sentai_cam_get_out_width();
     int h = sentai_cam_get_out_height();
     // SXGA frames are encoded at half size: the RGB staging buffer and the MicroPython
@@ -98,8 +99,9 @@ static mp_obj_t mod_sentai_cam_jpeg(size_t n_args, const mp_obj_t *args) {
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("cam not ready"));
     }
     while ((size_t)w * (size_t)h > 640u * 480u) { w /= 2; h /= 2; }
-    // Max JPEG buffer - typically much smaller than RGB
+    // Max JPEG buffer - typically much smaller than RGB; YUV path always encodes 640x480
     int max_jpeg = w * h;  // generous upper bound
+    if (yuv && max_jpeg < 640 * 480) max_jpeg = 640 * 480;
     uint8_t* buf = (uint8_t*)malloc(max_jpeg);
     if (!buf) {
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("jpeg buf alloc"));
@@ -150,14 +152,17 @@ static mp_obj_t mod_sentai_cam_save_jpeg(size_t n_args, const mp_obj_t *args) {
     int w = sentai_cam_get_out_width();
     int h = sentai_cam_get_out_height();
     while ((size_t)w * (size_t)h > 640u * 480u) { w /= 2; h /= 2; }   // SXGA -> VGA JPEG
+    int yuv = sentai_camera_get_yuv_mode();
     int max_jpeg = w * h;
+    if (yuv && max_jpeg < 640 * 480) max_jpeg = 640 * 480;
     uint8_t* buf = (uint8_t*)malloc(max_jpeg);
     if (!buf) {
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("jpeg buf alloc"));
     }
 
     uint32_t t0 = sentai_ticks_ms();
-    int jpeg_size = sentai_cam_capture_jpeg(buf, max_jpeg, w, h, quality);
+    int jpeg_size = yuv ? sentai_cam_capture_jpeg_yuv(buf, max_jpeg, quality)
+                        : sentai_cam_capture_jpeg(buf, max_jpeg, w, h, quality);
     uint32_t t1 = sentai_ticks_ms();
 
     if (jpeg_size <= 0) {

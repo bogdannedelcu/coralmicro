@@ -462,6 +462,11 @@ extern "C" int sentai_cam_capture_jpeg(uint8_t* jpeg_buf, int jpeg_buf_size,
                                       int width, int height, int quality) {
   if (sentai_detection_is_running()) return -10;  // pipeline owns PXP
   if (!sentai_cam_is_initialized()) return -1;
+  // Auto-route XYUV frames to the native YUV420 JPEG encoder so callers
+  // (save_jpeg, jpeg(q), or C/C++ helpers) never encode XYUV bytes as green RGB.
+  if (sentai_camera_get_yuv_mode() && sentai_cam_hw_is_initialized()) {
+    return sentai_cam_capture_jpeg_yuv(jpeg_buf, jpeg_buf_size, quality);
+  }
   // Source = the runtime sensor geometry (640x480 or 1280x960, W24-T11), not the
   // compile-time VGA constants: with those every SXGA capture failed with -5
   // (EXP-s266).  The RGB staging buffer holds 640x480x3, so the caller asks for
